@@ -1,0 +1,160 @@
+# Toward 3D
+
+This document looks at how well Zero Sprite Engine suits 3D procedural games, what stands in the way, what moving from raylib/OpenGL to Vulkan involves, and whether one engine can serve 2D and 3D games equally well. It describes the code as of commit 9520c7c. File and procedure names refer to that state, and so do the counts (calls, lines), which will drift as the code changes.
+
+## Summary
+
+- **Today the engine is 2D:** it draws one generated fragment shader per screen-space quad, ordered by layer. 3D is possible on top of it, as Light Room shows, but Light Room brings its own 3D renderer to do it: camera, projection, culling, draw order, shadows and reflections, part of the demo's ~5,400 lines.
+- **What works now:** small, enclosed scenes with tens of separate objects. **What doesn't:** terrain, large or interpenetrating objects, many objects, gameplay that needs to know where surfaces are, and running well on integrated GPUs. Light Room takes 2.8 ms of GPU time per frame on an RTX 3070 Laptop GPU but 29.5 ms per frame on an Intel Iris Xe (see the "Merge AlgoGame and Light Room" entry in `CHANGELOG.md`).
+- **The main blockers are engine design, not the graphics API:** there's no 3D scene model, no depth buffer, objects can't see each other, the look language is 2D, and there are no meshes. Vulkan (or OpenGL 4.5) adds the compute shaders and large buffers that the fixes need.
+- **One engine for 2D and 3D is feasible** with a shared core and two scene front ends. "Equally well" is realistic for this engine's niche, procedural visuals described in math, not as a general-purpose 3D engine.
+
+## How 3D works today
+
+Light Room (`src/demos/light_room/`) draws every object in a quad covering its projected bounding box. The object's look casts the camera ray through each pixel and finds the surface itself: the room and the logo in closed form, the other solids by sphere tracing (`march_solid` in `vfx/glsl/prelude.glsl`). The CPU does the rest:
+
+- the camera and the projection of each object's bounding box onto the screen (`camera_looking`, `project`, `screen_quad`);
+- passing the camera to every look as parameters, rewritten on every entity each frame (`set_camera`, `set_shared`);
+- the drawing order: a sorted layer with one distance per quad, the objects grouped into depth "buckets" between the logo's letters (`update_buckets`);
+- shadows and occlusion: each object gets the capsules approximating its 6 nearest neighbors (`find_neighbors`, `update_occluders`), plus screen bins for the room's shadows (`update_shadow_bins`);
+- reflections: the whole scene projected again from a mirrored camera (`View`, `mirrored`).
+
+The engine provides the building blocks (ray-cast nodes, parameter arrays, buffer layers, sorted layers, bloom) but nothing that knows about a 3D scene.
+
+## Blockers for 3D procedural games
+
+### Core design
+
+1. **No 3D scene model.** `Entity` (`src/engine/entity.odin`) has a 2D position, a 2D size, one rotation angle and a layer. The camera lives in game code and reaches shaders as per-entity parameters.
+   *Needed:* 3D transforms (position, quaternion, scale), a camera owned by the engine, view and projection as uniforms, bounding volumes and frustum culling.
+
+2. **No depth buffer.** Nothing in the engine enables depth testing. Visibility is the painter's algorithm: each quad gets one sort key on a sorted layer (`set_layer_sorted`). Light Room's header comment says so, and the demo works around it with its depth buckets. Objects that interpenetrate, terrain, walls, or a character standing in grass can't be ordered by one key per object.
+   *Smallest fix:* turn the ray-march hit distance into `gl_FragDepth` and enable depth testing. Writing depth from the shader disables early-Z; conservative depth and front-to-back ordering win part of that back.
+
+3. **Every object is an isolated distance field in its own quad.** A look only knows its own solid, so the engine can't do smooth blending between objects, objects merging into terrain, or exact shadows and occlusion from other objects. Light Room approximates shadows and occlusion with capsules (`capsule_shadows`, `capsule_occlusion`) that the CPU picks for each object every frame. There is no scene representation on the GPU that any pixel can query: no object buffer, no grid or BVH, no baked scene distance field.
+
+4. **The look language is 2D.** Every node is a function of a 2D position `p`; 3D exists as special ray-cast nodes on top of that. Solids are a fixed list of 9 kinds (`Solid` in `vfx/node.odin`), hard-coded as an `if` chain in `sd_solid` in the GLSL library. A game can't describe a new shape in looks (union, smooth minimum, repetition, displacement by 3D noise, twisting); it has to edit the GLSL library, which defeats the purpose for procedural 3D content.
+   *Needed:* 3D distance-field nodes and operations, plus a `march(subtree)` node. The code generator already turns subtrees into functions it can evaluate at other positions (`at`, `lit`, `shatter`), so `march` fits the existing model.
+
+5. **No meshes.** The vertex shader draws four vertices without attributes (`vfx/glsl/vertex.glsl`). Ray marching per pixel per quad doesn't scale to terrain, open worlds or long view distances, and overlapping quads all march, so overdraw multiplies the cost. The usual procedural answer is to turn distance fields into meshes (marching cubes, surface nets) in chunks with levels of detail. Everything that depends on is missing: vertex and index buffers, a mesh pipeline, chunk streaming.
+
+6. **OpenGL 3.3 limits.** Shaders are `#version 330`, GL is loaded up to 3.3, and instance data goes through a 64 KB uniform buffer window per draw call (`INSTANCE_VEC4S`); `param_array` holds a few hundred values at most. There are no compute shaders, storage buffers, 3D textures (`data_array` is a 2D texture) or indirect draws, which most GPU-side procedural work needs: terrain generation, meshing, culling, particle simulation, baking distance fields.
+
+### Missing subsystems
+
+7. **Lighting.** Scene lights are 2D: xy plus a height, 8 uniforms (`vfx/glsl/header.glsl`, `lights.odin`). Light Room's lights travel as a parameter array copied into every object's record every frame. There are no shadow maps and no light culling.
+   *Needed:* a light buffer, culling per screen tile or cluster, and either shadow maps or soft shadows marched against a global scene.
+
+8. **Collision and gameplay queries.** `collision.odin` handles 2D rectangles and circles only. Looks exist only as GLSL, so the CPU can't ask where a surface is.
+   *Design decision:* evaluate the same look tree on the CPU, through an interpreter or generated Odin code, so that collision, picking, placement and AI agree exactly with what is drawn.
+
+9. **Post-processing and image quality.** The main scene draws straight into the backbuffer, with no HDR target; Light Room tone-maps by passing an `exposure` parameter to every look. Temporal anti-aliasing, motion vectors and temporal reuse are missing. They matter most for ray marching: they hide its noise and aliasing and let its cost be spread over several frames.
+
+10. **Threads and large worlds.** There is one global scene and no job system, so generating chunks in the background has nowhere to run. Positions are f32, so large worlds would need the origin shifted from time to time.
+
+11. **Tools and text.** The editor previews 2D looks only: no 3D viewport or orbit camera. Text is raylib's bitmap font, with no world-space text.
+
+### Design decisions to make first
+
+- **Rendering model.** Four options, roughly in order of effort:
+  - (a) keep ray marching each object in its own quad, and add depth writes (smallest change);
+  - (b) deferred: each object's quad writes depth, normal and material, then one screen-space pass does the lighting, with shadows from shadow maps or a coarse global distance field;
+  - (c) ray march the whole screen against a global scene with an acceleration structure, using compute;
+  - (d) hybrid: meshes generated from the distance fields for terrain and large things, ray marching for detail.
+
+  For a real game, (b) combined with (d) is the recommended direction.
+- **The look language:** whether looks get a typed 3D domain next to today's 2D `p` (see "Supporting 2D and 3D equally well" below).
+- **CPU evaluation of looks** for gameplay (blocker 8).
+- **Scene ownership:** an engine-owned 3D scene, or every game writing its own renderer the way Light Room does.
+
+## Moving to Vulkan
+
+Raylib's rendering layer (rlgl) only targets OpenGL and OpenGL ES, so moving to Vulkan means removing raylib from rendering.
+
+1. **Draw a boundary around the renderer.** Rendering calls are currently spread across `engine.odin` (31 `rl.` calls), `entity.odin` (69 `rl.`, 9 `gl.`), `material.odin` (32 `rl.`, 14 `gl.`), `gpu.odin` (121 `gl.`) and the profiler overlay. The `DrawList` built by batching is already a good seam. What leaks through it: the `RaylibDraw` steps (text and cached looks), `rl.RenderTexture` layers, `BeginBlendMode`, and the matrices read back from rlgl (`gpu_posix.odin`).
+2. **Replace what raylib does besides drawing:**
+   - window: GLFW (`vendor:glfw`, already used directly) or SDL3;
+   - input: engine procedures, since demos currently call `rl.IsKeyPressed` themselves;
+   - colors: an engine `Color` type, since `vfx.Expr` and every demo's `colors.odin` use `rl.Color`;
+   - text: the engine's own font rendering, for example a distance-field atlas built with stb_truetype, which also fits the "no fixed-resolution artwork" rule better;
+   - a small 2D batcher for the profiler overlay and the editor's widgets.
+3. **Compile shaders at runtime.** Looks are generated while the game runs, so the engine needs glslang or shaderc linked in; Odin has no vendor bindings for them, so they need foreign bindings. The generated GLSL changes:
+   - `#version 330` becomes 450;
+   - the `Instances` block and the samplers get set and binding numbers;
+   - `gl_InstanceID` becomes `gl_InstanceIndex`;
+   - the projection follows Vulkan's clip space (depth 0 to 1, y flipped);
+   - the fast path for single instances (parameters read at constant indices, kept in registers) moves to push constants or specialization constants. Indexed reads made Light Room's letters 75% slower on Intel, so this path matters.
+4. **Pipelines.** Vulkan bakes blend mode and target format into each pipeline: one pipeline per (shader, blend mode, single or batched variant, target format), or the dynamic-state extensions. The shader manifest and the `glGetProgramBinary` cache map onto a `VkPipelineCache` saved to disk, keyed by the driver's `pipelineCacheUUID`.
+5. **Resources and synchronization:** 2–3 frames in flight; persistently mapped instance buffers per frame instead of one upload per frame; dynamic rendering (Vulkan 1.3) for layers, bloom and blur targets, with explicit barriers; swapchain recreation on resize, with letterboxing through the viewport; bindless descriptors, which remove the rule that instances share a draw call only if they share a data texture.
+6. **Profiler and vsync.** GL timer queries become `VkQueryPool` timestamps. `VSync` `On`/`Off`/`Auto` becomes a choice between the FIFO, MAILBOX and IMMEDIATE present modes. The WGL path for Windows (`gpu_windows.odin`) goes away.
+7. **Check parity** with the existing screenshot hooks (`ALGO_SHOT`, `ROOM_SHOT`, with `ZSE_FIXED_DT`) against the OpenGL build, and with `src/tools/benchmark.sh`.
+
+**What Vulkan adds for 3D:** compute shaders, async compute for background generation, storage buffers, indirect draws driven by the GPU, multi-threaded command recording, mesh shaders, and hardware ray queries. Ray queries fit this engine particularly well: each distance-field object can be an AABB in a hardware BVH, with an intersection shader that marches it, which would address blockers 3 and 5 for scenes with many objects.
+
+**Caveats:**
+
+- Everything except hardware ray tracing and mesh shaders also exists in OpenGL 4.3–4.6 (macOS stops at 4.1). Vulkan is therefore not the first blocker: blockers 1–5 are engine design. If Vulkan is planned anyway, port before building the 3D renderer, so that it isn't written twice.
+- SDL3's GPU API is a cheaper middle road: it runs on Vulkan, Metal and D3D12 and includes compute, but has no ray tracing and still needs SPIR-V compiled at runtime.
+- Parity is a few weeks of work: roughly 1,600 lines of rendering code rewritten, plus Vulkan setup (device, swapchain, memory, synchronization), text and UI.
+
+## Supporting 2D and 3D equally well
+
+This is feasible through a restructure, not by adding 3D on top of the current entity model: a shared core with two scene front ends.
+
+### What can be shared
+
+Most of the engine's ~7,000 lines don't depend on the number of dimensions:
+
+- the look pipeline: the `walk` hash, parameter slots, code generation, the shader cache, the shader manifest and the program cache (`vfx/codegen.odin`, `material.odin`). 3D looks need exactly this machinery: structure-keyed shaders whose parameters change at runtime;
+- drawing: instance records, the draw list and instanced draws (`gpu.odin`);
+- passes: buffer layers, reduced-resolution layers and bloom are render passes, which 3D needs too;
+- scene time, params, the profiler, autoplay and the benchmarks, the look-script parser.
+
+The 2D-specific parts are small and contained: `Entity`, the letterboxed `Camera2D`, `batching.odin` (its overlap grid exists to keep painter's order), `collision.odin`, and the 2D unpacking (size, rotation, extent, origin) in the generated `main`.
+
+### What needs two versions
+
+| Concern | 2D | 3D |
+|---|---|---|
+| What's visible | Layer order and quad overlap | Depth buffer |
+| Object | A quad, with the look as a function of a 2D `p` | A distance field, a mesh or a volume, with bounds |
+| Camera | Virtual resolution, letterboxed | Perspective, with frustum culling |
+| Lighting | Height fields (`lit`, `lit_scene`) | Light buffers, shadows, possibly global illumination |
+| Physics | Rectangles and circles | 3D shapes, or distance-field queries |
+| Editor | Flat preview | Orbit viewport |
+
+### Proposed structure
+
+1. **A renderer core that knows nothing about 2D or 3D:** passes, targets, draw lists, and a camera per pass as uniforms. A 2D pass is an orthographic camera with depth testing off, so 2D keeps exactly today's cost. That is a requirement, not a nicety: the Intel `v_params` measurements showed that generality added for one case can quietly slow down another.
+2. **Two scene types feeding the same draw list:** `Scene2D`, today's entities unchanged, and `Scene3D`, with transforms, bounds, culling and depth. Light Room already contains a hand-made prototype of `Scene3D` (`View`, `Camera`, `screen_quad`, the depth buckets, the shadow bins). Moving that into the engine is the natural first step, and Light Room then serves as the 3D regression benchmark.
+3. **Typed domains in the look language.** Nodes that work in any dimension (arithmetic, noise, color, mix, distance-field operations) are written once over 2D or 3D. Looks come in three kinds: 2D looks (`p` → color), 3D shapes (`p` → distance and material) and 3D materials (position, normal, uv → color). The code generator's functions for re-evaluated subtrees are the basis for `march(shape)`.
+4. **Mixing the two.** This makes it one engine rather than two in one repository:
+   - a 3D view can be a 2D layer: HUDs over 3D scenes, 3D props in 2D games;
+   - a 2D look can be a 3D surface material, with `p` = the surface's uv, so every existing look (bricks, planets, terrain) becomes a texture for 3D objects with no images involved;
+   - 2.5D effects come almost free: parallax, depth of field, height-field lighting.
+
+### Risks
+
+- **The 3D performance ceiling.** Marching a distance field per pixel doesn't scale to terrain or open worlds. Meshing (chunks, levels of detail, compute) is a large subsystem with no 2D counterpart, and is where most of the 3D effort would go.
+- **Authoring.** "No fixed-resolution artwork" is easy to honor in 2D and hard in 3D: every character and building has to be described in math. Tools decide whether 3D is usable: a 3D editor preview, probably composition through a node graph, and CPU evaluation of looks so that collision matches what is drawn.
+- **Twice the surface to maintain:** two scene APIs, two sets of docs, editor modes and benchmarks. The changelog's rule of measuring every commit helps keep both sides honest.
+- **The global singletons.** `scene` and `engine` would need to become several scenes and views; Light Room already fakes this with its mirrored view.
+
+### Effort, for one developer
+
+| Phase | Work | Size |
+|---|---|---|
+| 0 | Renderer boundary, then the Vulkan port (or OpenGL 4.5) | Weeks |
+| 1 | Depth, cameras, `Scene3D` built from Light Room's code; 2D untouched | Weeks |
+| 2 | 3D look domain, `march(shape)`, 3D preview in the editor | 1–2 months |
+| 3 | Deferred lighting, shadows, HDR, temporal anti-aliasing | 1–2 months |
+| 4 | Meshing for terrain, compute, CPU evaluation of looks, 3D physics | Several months |
+
+After phase 3, the engine would support small and medium SDF-based 3D games about as well as it supports 2D games today. Phase 4 is what large procedural worlds need.
+
+## Recommended path
+
+1. Pin down the 3D target narrowly before starting, for example "SDF scenes of room-to-level size".
+2. Decide on the graphics API first (Vulkan, SDL3 GPU or OpenGL 4.5), and draw the renderer boundary before any 3D work, so that the 3D renderer is written once.
+3. Make phase 1's measure of success "Light Room rebuilt on the engine's `Scene3D`, with the same frames and the same or better timings", checked with `ROOM_SHOT` screenshots and `benchmark.sh`.
+4. Treat the 2D demos' benchmarks as a hard guardrail throughout: no 3D feature may make a 2D frame slower.
