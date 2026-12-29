@@ -87,7 +87,7 @@ Raylib's rendering layer (rlgl) only targets OpenGL and OpenGL ES, so moving to 
 4. **Pipelines.** Vulkan bakes blend mode and target format into each pipeline: one pipeline per (shader, blend mode, single or batched variant, target format), or the dynamic-state extensions. The shader manifest and the `glGetProgramBinary` cache map onto a `VkPipelineCache` saved to disk, keyed by the driver's `pipelineCacheUUID`.
 5. **Resources and synchronization:** 2–3 frames in flight; persistently mapped instance buffers per frame instead of one upload per frame; dynamic rendering (Vulkan 1.3) for layers, bloom and blur targets, with explicit barriers; swapchain recreation on resize, with letterboxing through the viewport; bindless descriptors, which remove the rule that instances share a draw call only if they share a data texture.
 6. **Profiler and vsync.** GL timer queries become `VkQueryPool` timestamps. `VSync` `On`/`Off`/`Auto` becomes a choice between the FIFO, MAILBOX and IMMEDIATE present modes. The WGL path for Windows (`gpu_windows.odin`) goes away.
-7. **Check parity** with the existing screenshot hooks (`ALGO_SHOT`, `ROOM_SHOT`, with `ZSE_FIXED_DT`) against the OpenGL build, and with `src/tools/benchmark.sh`.
+7. **Check parity** with the existing screenshot hooks (`ALGO_SHOT`, `ROOM_SHOT`, with `ZSE_FIXED_DT`) against the OpenGL build, and with `src/tools/benchmark.py`.
 
 ### Progress
 
@@ -191,5 +191,5 @@ After phase 3, the engine would support small and medium SDF-based 3D games abou
 
 1. Pin down the 3D target narrowly before starting, for example "SDF scenes of room-to-level size".
 2. Decide on the graphics API first (Vulkan, SDL3 GPU or OpenGL 4.5), and draw the renderer boundary before any 3D work, so that the 3D renderer is written once.
-3. Make phase 1's measure of success "Light Room rebuilt on the engine's `Scene3D`, with the same frames and the same or better timings", checked with `ROOM_SHOT` screenshots and `benchmark.sh`.
+3. Make phase 1's measure of success "Light Room rebuilt on the engine's `Scene3D`, with the same frames and the same or better timings", checked with `ROOM_SHOT` screenshots and `benchmark.py`.
 4. Treat the 2D demos' benchmarks as a hard guardrail throughout: no 3D feature may make a 2D frame slower.

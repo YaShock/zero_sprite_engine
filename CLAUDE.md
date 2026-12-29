@@ -20,12 +20,12 @@ odin run src/demos/breakout
 
 There is no separate build step — `odin run` compiles and runs in one command. Each demo under `src/demos/` is its own `package main`.
 
-Profile any demo (F3 toggles the overlay, F4 writes a report to `profiles/`):
+Profile any demo (F3 toggles the overlay, F4 writes a JSON report to `profiles/`):
 ```
 ZSE_PROFILE=1 odin run src/demos/galcon            # overlay on, report on exit
 ZSE_PROFILE_SECONDS=20 odin run src/demos/galcon   # benchmark: quit after 20 s and write a report
 ```
-`ZSE_PROFILE_SECONDS` runs first record nothing for a 5 s warm-up (`ZSE_PROFILE_WARMUP=N` changes it; `benchmark.sh` sets 0); `ZSE_PROFILE_OVERLAY=off` measures without drawing the overlay.
+`ZSE_PROFILE_SECONDS` runs first record nothing for a 5 s warm-up (`ZSE_PROFILE_WARMUP=N` changes it; `benchmark.py` sets 0); `ZSE_PROFILE_OVERLAY=off` measures without drawing the overlay; `ZSE_PROFILE_REPORT=<path>` names the report file. Print a report with its zones as a tree: `python3 src/tools/benchmark.py show <report.json>`.
 
 Autoplay: under `ZSE_PROFILE_SECONDS` every game plays itself on a fixed seed (12345), so benchmarks measure play rather than title or serve screens; `ZSE_AUTOPLAY=on` does the same without profiling, to watch it, and `ZSE_AUTOPLAY=off` turns it off under profiling, to compare with commits that had no autoplay (games ask `eng.autoplay()`). Breakout launches and steers the paddle at bricks, Galcon starts a 3-bot game and the bot rules also play blue, tower defense builds towers where they cover the most road, upgrades and calls each wave after 3 s, AlgoGame flies its autopilot and Light Room loops its scenes. Breakout, Galcon and tower defense start a new game a few seconds after a victory or defeat. Seeds: `BREAKOUT_SEED`, `GALCON_SEED`, `TOWER_DEFENSE_SEED`, `ALGO_SEED`, `ROOM_SEED`.
 
@@ -52,14 +52,16 @@ If Xvfb isn't ready in time, raylib fails to open the window and the program exi
 
 Benchmark every demo (20 s each, headless; reports go to `profiles/bench/<label>/`; every demo but the stress test plays itself, see Autoplay above):
 ```
-src/tools/benchmark.sh <label>
+python3 src/tools/benchmark.py run <label>                     # --demos, --seconds, --backend vulkan, --root <worktree>
+python3 src/tools/benchmark.py summary new-1 new-2 --against old-1 old-2
 ```
+`run` prints each demo's results with its CPU zones as a tree and ends with the run's summary; `summary` averages runs into the tables `CHANGELOG.md` uses (per backend, the stress test's stages with the old runs in parentheses, and an old → new table). It needs only Python's standard library; on Linux it runs the demos under Xvfb and, outside the Nix shell, inside `nix develop`, elsewhere in a window. `--root` runs another checkout (a `git worktree` of the previous commit) and collects its reports here, including the text reports of commits from before the JSON format (`<demo>.txt`, which `show` and `summary` read too; give such a folder a `run.json` with `{"backend": "vulkan"}` if it was a Vulkan run).
 
 The OLS language server is configured via `ols.json` at the repo root.
 
 ## Changelog
 
-`CHANGELOG.md` must be updated before each commit: add an entry for the commit with the profiler results, measured as described at the top of that file (run `src/tools/benchmark.sh` for the previous commit, from a `git worktree`, and for the new code, alternately, twice each, in one session) and compared with the previous entry. If the results show an unacceptable performance degradation, don't add the entry or commit; fix the regression first, or ask the user whether the cost is acceptable. Title the entry with the commit's subject (a commit can't contain its own hash); add the hash to that heading when writing the next entry, as in `<hash> — <subject>`.
+`CHANGELOG.md` must be updated before each commit: add an entry for the commit with the profiler results, measured as described at the top of that file (run `src/tools/benchmark.py run` for the previous commit, with `--root` set to a `git worktree` of it, and for the new code, alternately, twice each, in one session; `benchmark.py summary` writes the tables) and compared with the previous entry. If the results show an unacceptable performance degradation, don't add the entry or commit; fix the regression first, or ask the user whether the cost is acceptable. Title the entry with the commit's subject (a commit can't contain its own hash); add the hash to that heading when writing the next entry, as in `<hash> — <subject>`.
 
 ## Architecture document
 
@@ -116,7 +118,7 @@ Special layers (`entity.odin`): `set_layer_resolution` draws a layer into an ima
 
 **Shader manifest** (`shader_manifest.odin`): every shader a game compiles is recorded in `.shader-cache/<title>.shaders` (gitignored) and compiled again at the next startup, before the first frame, so effects first seen mid-game in an earlier run don't stall later runs. Entries are matched by full generated source, so a stale manifest costs only startup time (on Vulkan, entries whose header isn't this build's are skipped, `vfx.vulkan_sources` returns false); entries unused for 5 runs are dropped. `InitOptions.no_shader_manifest` turns it off (the editor does). `precompile()` is still useful for the first run.
 
-**Profiler** (`profiler.odin`): CPU zones form a call tree keyed by (name, parent); the engine times `update`/`render`/`present`/`cleanup` and game code adds `eng.profile_scope("name")`. Under `render`, `offscreen` (caches and layer images) and `flush` are timed apart, since some drivers (NVIDIA on Windows) wait for the display there instead of in the buffer swap; the verdict leaves them out of CPU work. GPU time per look comes from timestamp queries around each material draw, read back a few frames later. Shader compile time and startup are tracked separately from per-frame averages. Tool UIs and the profiler overlay are drawn with plain raylib primitives, not vfx, so they stay cheap and don't distort what is measured.
+**Profiler** (`profiler.odin`): CPU zones form a call tree keyed by (name, parent); the engine times `update`/`render`/`present`/`cleanup` and game code adds `eng.profile_scope("name")`. Under `render`, `offscreen` (caches and layer images) and `flush` are timed apart, since some drivers (NVIDIA on Windows) wait for the display there instead of in the buffer swap; the verdict leaves them out of CPU work. GPU time per look comes from timestamp queries around each material draw, read back a few frames later. Shader compile time and startup are tracked separately from per-frame averages. The overlay draws the zones as a tree under `frame` (connectors drawn as 1-pixel rectangles, since the default font has no box-drawing glyphs, and rectangles keep raylib's 2D batch in one mode); its own drawing is the top-level zone `profiler overlay`, after `render`, so `render` is the game's drawing only and the verdict leaves the overlay out. Reports are JSON (`write_report`: frame times, the zone tree, GPU time per look, memory, shaders, and the game's own rows from `profile_report_row`), written to `ZSE_PROFILE_REPORT` or `profiles/<title>-<date>.json`. Tool UIs and the profiler overlay are drawn with plain raylib primitives, not vfx, so they stay cheap and don't distort what is measured.
 
 ### Tools (`src/tools/`)
 
@@ -128,7 +130,7 @@ Each demo is a self-contained `package main` importing `eng "../../engine"` and 
 
 - `breakout/`: bricks, wall background, paddle, ball, explosions.
 - `tower_defense/`: randomized terrain and road (`terrain_look`), walking golems whose animation, facing, health and status effects are params (`enemy_look`), three towers with level-driven looks, projectiles, shard deaths; balance tables live in `data.odin`.
-- `stress/`: performance test, not a game. Deterministic (fixed seed, no input, uncapped frame rate) and staged: ~400 still looks from six families, +400 animated ones from eight more, +300 rotating movers under 6 moving scene lights with per-frame param and text updates (y-sorted layer), +120 spawned effects per second, then double the animated and mover load. Each family is its own `*_look` function in two structural variants, so the profiler reports it on its own line. After each stage it prints entity count, setup time and frame avg/p99 (`benchmark.sh` keeps that in `<demo>.log`).
+- `stress/`: performance test, not a game. Deterministic (fixed seed, no input, uncapped frame rate) and staged: ~400 still looks from six families, +400 animated ones from eight more, +300 rotating movers under 6 moving scene lights with per-frame param and text updates (y-sorted layer), +120 spawned effects per second, then double the animated and mover load. Each family is its own `*_look` function in two structural variants, so the profiler reports it on its own line. After each stage it prints entity count, setup time and frame avg/p99 and adds it to the profiler report (`eng.profile_report_row`, section `stress_stages`).
 - `algo_game/`: AlgoGame, an underwater cave flyer: cave rock and corals as instanced looks, the ship, sparks and jellyfish as capsule lists (`sd_capsules`, with bins for the long ones), spores and wall glows as instanced light splats, goo as blobs splatted into a buffer layer that its outline look samples, out-of-focus fog and jellyfish layers. `ALGO_STAGE` keeps only what an earlier stage of the port had.
 - `light_room/`: Light Room, a 3D tech demo: a room, a flood and an underwater scene, every object a sphere-traced or capsule look on a sorted layer, with point lights, capsule shadows and occlusion (shadow buffer layer), haze, reflections and bloom (`ROOM_SHADOWS`, `ROOM_AO`, `ROOM_HAZE`, `ROOM_REFLECTIONS`, `ROOM_BLOOM` = off to compare). `ROOM_PART=flood|deep` starts later.
 - `galcon/`: Galcon Fusion clone. Space backdrop, drifting asteroids/debris/comets, planets as rotating lit globes (`sphere` + `planet_surface` per kind, randomized palettes), owner rings and selection driven by params; bot AI lives in `bots.odin`.

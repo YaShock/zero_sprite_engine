@@ -4,7 +4,8 @@ package main
 // variety of shaders, animation, per-frame parameter and text updates, moving scene lights and
 // constant spawning. The frame rate is uncapped, so frame times show the real cost of each
 // stage. After every stage a line with its entity count, setup time and frame times is
-// printed (src/tools/benchmark.sh keeps it next to the profiler report).
+// printed and added to the profiler report (its "stress_stages" rows, which
+// src/tools/benchmark.py tabulates).
 
 import eng "../../engine"
 import "core:fmt"
@@ -270,6 +271,16 @@ next_stage :: proc() {
 			r.avg_ms,
 			r.p99_ms,
 			r.frames,
+		)
+		eng.profile_report_row(
+			"stress_stages",
+			{"stage", stress.stage + 1},
+			{"name", STAGES[stress.stage].name},
+			{"entities", r.entities},
+			{"setup_ms", f64(r.setup_ms)},
+			{"frame_avg_ms", r.avg_ms},
+			{"frame_p99_ms", r.p99_ms},
+			{"frames", r.frames},
 		)
 	}
 	clear(&stress.frame_ms)

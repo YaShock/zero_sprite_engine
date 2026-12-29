@@ -2,7 +2,7 @@
 
 Each entry records a commit with the engine's own profiler results, so performance changes are visible commit by commit.
 
-**How the numbers are measured.** `src/tools/benchmark.sh <label>` runs every demo for 20 s with `ZSE_PROFILE_SECONDS=20` on a virtual X display (see "Run headlessly" in `CLAUDE.md`). To compare two versions, run them alternately, twice each, in one session (the previous commit from a `git worktree`): the laptop heats up over a session, and runs taken minutes apart differ more than most changes do. Tables show the average of both runs and the worst frame of either, and hitches in both runs together. Since the Vulkan backend entry, every game plays itself under `ZSE_PROFILE_SECONDS` (autoplay, fixed seed): Breakout plays, Galcon runs a 3-bot game, tower defense builds towers and calls waves. In earlier entries Breakout and Galcon got no input, so they measured the serve scene and the title screen, and the tower defense run included only its first wave (at 12 s); `ZSE_AUTOPLAY=off` measures that way again, for comparisons with those commits.
+**How the numbers are measured.** `python3 src/tools/benchmark.py run <label>` runs every demo for 20 s with `ZSE_PROFILE_SECONDS=20` on a virtual X display (see "Run headlessly" in `CLAUDE.md`), and `benchmark.py summary <labels> --against <labels>` turns the reports into the tables below (entries before the profiler's JSON reports used `src/tools/benchmark.sh`). To compare two versions, run them alternately, twice each, in one session (the previous commit from a `git worktree`, with `--root`): the laptop heats up over a session, and runs taken minutes apart differ more than most changes do. Tables show the average of both runs and the worst frame of either, and hitches in both runs together. Since the Vulkan backend entry, every game plays itself under `ZSE_PROFILE_SECONDS` (autoplay, fixed seed): Breakout plays, Galcon runs a 3-bot game, tower defense builds towers and calls waves. In earlier entries Breakout and Galcon got no input, so they measured the serve scene and the title screen, and the tower defense run included only its first wave (at 12 s); `ZSE_AUTOPLAY=off` measures that way again, for comparisons with those commits.
 
 - GPU time per frame, startup time and shader compiles are representative, though GPU time drifts with the GPU's clock speed (by up to 2× within one session so far), so only compare entries measured side by side.
 - FPS and CPU usage are not representative: presenting through the virtual display copies every frame back to system memory, which caps Breakout (set to 120 FPS) at about 75 FPS and keeps a CPU core busy. They are still comparable between versions measured the same way.
@@ -10,7 +10,46 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Move the 3D camera into the engine
+## Write profiler reports as JSON and benchmark with Python
+
+The profiler's report is JSON, the benchmark tool is Python, and both the overlay and the tool show the CPU zones as a tree.
+
+- Reports (`profiler.odin`, `write_report`): one JSON document (`"format": "zse-profile"`, version 1) with the frame times, the verdict, the zone tree (average and peak ms, calls, share of the frame, children), GPU time per look, memory, CPU usage, entities and shaders, written to `ZSE_PROFILE_REPORT` if set, otherwise `profiles/<title>-<date>.json`. Games add their own rows with `eng.profile_report_row(section, fields...)`; the stress test reports its stages that way (`stress_stages`), as well as printing them.
+- Overlay: the zones are drawn as a tree under a `frame` row, with connectors like `├──` and `└──` drawn as 1-pixel rectangles (the default font has no box-drawing glyphs, and lines would switch raylib's 2D batch out of quads at every row). The number columns start after the longest name and are right-aligned. The overlay's own drawing is now the top-level zone `profiler overlay`, after `render`, so `render` is the game's drawing only, and the verdict leaves the overlay out.
+- `src/tools/benchmark.py` (standard library only) replaces `benchmark.sh`. `run <label>` profiles every demo, on Linux under Xvfb and inside `nix develop` when needed, elsewhere in a window; it prints each demo's results with its zone tree, and at the end the run's summary in this file's form. `summary <labels> --against <labels>` averages runs into the tables below, per backend, with an old → new table. `show <report>` prints one report. `--root <worktree>` runs another checkout and collects its reports here, including the text reports of commits from before this one, which `summary` and `show` also read. For the previous entry's runs it gives the same tables as were written by hand.
+- `.claude/skills/git-commit`: how commits are written in this repository (no attribution lines).
+
+Measured alternately with cbb8676 (from a worktree, through `benchmark.py run --root`) in one session, two rounds, OpenGL only: the change is CPU code in the profiler, the same on both backends. A short run of Breakout on Vulkan with validation on gave no messages. Both checkouts used the same shader manifest; the main checkout's still held stale entries from before cbb8676's header change, which added up to 50 ms to startup until they were dropped.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 85.5 | 11.23 / 16.82 / 30.87 | 3 | 1.16 | 100% | 55 | 0 (36 from manifest in 31–32 ms) |
+| Tower defense | 59.6 | 16.72 / 18.59 / 23.13 | 0 | 1.94 | 90% | 99 | 0 (42 from manifest in 58–61 ms) |
+| Galcon | 59.5 | 16.75 / 19.14 / 26.59 | 0 | 1.14 | 88% | 34 | 0 (29 from manifest in 11 ms) |
+| AlgoGame | 58.5 | 16.81 / 22.00 / 36.14 | 1 | 1.85 | 100% | 67 | 0 (24 from manifest in 8 ms) |
+| Light Room | 40.8 | 24.31 / 31.28 / 44.28 | 0 | 3.20 | 100% | 213 | 0 (34 from manifest in 46–47 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.63 ms, `brick_look` 0.43 ms; Tower defense: `enemy_look` 1.62 ms, `panel_look` 0.13 ms; Galcon: `space_look` 0.82 ms, `planet_look` 0.26 ms; AlgoGame: `jelly_look` 0.59 ms, `fog_look` 0.21 ms; Light Room: `object_look` 0.90 ms, `room_look` 0.71 ms, `shadow_buffer_look` 0.43 ms.
+
+Compared with cbb8676:
+
+- `render` without the overlay: Breakout 0.18 ms, tower defense 0.35, Galcon 0.38, AlgoGame 0.86, Light Room 0.59, stress test 2.82. cbb8676's `render` included its overlay (0.52, 0.77, 0.73, 1.21, 1.00 and 3.31 ms). The new overlay takes 0.36–0.49 ms, so `render` plus overlay is 0.06–0.09 ms above cbb8676's `render` in the four smaller games, and lower in Light Room (0.98 against 1.00 ms) and the stress test (3.18 against 3.31 ms). The difference is in drawing the overlay, which draws three right-aligned numbers per row instead of one string. `batch` is unchanged (e.g. stress test 1.27 → 1.18 ms, Galcon 0.15 → 0.17 ms).
+- GPU time, `update`, `present`, startup and the stress test's stages are within noise. GPU: Galcon 1.32 → 1.14 ms, Light Room 2.79 → 3.20 ms (no look code changed). Galcon's `update` came out 0.16 → 0.18 ms in both rounds, but not in two shorter comparisons in the same session (0.19 → 0.18 and 0.18 → 0.19 ms).
+- Breakout's FPS is 88.4 → 85.5, lower in both rounds (87.3 and 89.5 against 84.8 and 86.3). It was 88.2 → 88.0 and 91.0 → 89.2 in two shorter comparisons of Breakout, Galcon and AlgoGame (15 s each) earlier in the session. Breakout is the one demo held back by presenting through the virtual display (see the top of this file), and its CPU and GPU work per frame are unchanged. The other games' FPS are within 1.
+
+Stress test, the average of two runs (cbb8676 in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.3 | 21.9 (21.4) | 26.2 (23.8) |
+| 2. animated | 800 | 11.3 | 25.1 (25.1) | 31.2 (31.9) |
+| 3. movers and lights | 1,160 | 7.9 | 26.8 (29.0) | 34.4 (38.9) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 28.0 (29.3) | 34.5 (36.6) |
+| 5. double load | 1,860 | 19.4 | 31.6 (32.2) | 38.1 (38.6) |
+
+Over the whole run: draw calls per frame 597 → 600; GPU 4.99 → 4.95 ms.
+
+## cbb8676 — Move the 3D camera into the engine
 
 First step of phase 1 of `docs/3D_TRANSITION.md`: the 3D camera that Light Room kept in game code is now the engine's.
 

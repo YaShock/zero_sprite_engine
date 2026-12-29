@@ -124,4 +124,4 @@ Engine enhancements proposed so far, roughly in order of value for effort. Each 
     - A tree view of a look in the editor, with the profiler's cost per node
 - Platform
     - Move to a modern graphics API only once a feature needs compute shaders
-    - The engine also builds on Windows (`gpu_windows.odin`, `profiler_windows.odin`), but `benchmark.sh` and the headless runs are Linux-only
+    - The engine also builds on Windows (`gpu_windows.odin`, `profiler_windows.odin`), and `benchmark.py` runs there too (in a window); only the headless runs are Linux-only

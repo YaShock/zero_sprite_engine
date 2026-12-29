@@ -386,8 +386,13 @@ run :: proc(on_update: proc(delta_time: f32)) {
 			engine.shot_at, engine.quitting = 0, true
 		}
 		gpu_end_frame()
-		draw_profiler_overlay()
 		profile_end()
+		// Timed apart, so that `render` is the game's drawing only (left out of the verdict)
+		if profiler.overlay {
+			profile_begin(OVERLAY_ZONE)
+			draw_profiler_overlay()
+			profile_end()
+		}
 
 		// Swapping waits for vsync / the target frame rate, so this is mostly idle time.
 		profile_begin("present")

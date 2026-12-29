@@ -1,10 +1,11 @@
 package engine
 
-// Built-in profiler. F3 toggles the overlay and F4 writes a report; ZSE_PROFILE=1 starts
+// Built-in profiler. F3 toggles the overlay and F4 writes a report (JSON, see Report; read
+// with `python3 src/tools/benchmark.py show <file>`); ZSE_PROFILE=1 starts
 // with the overlay on and writes a report on exit, ZSE_PROFILE_SECONDS=N also quits after
 // N seconds (for repeatable benchmarks), after a warm-up of 5 s that the report leaves out
 // (ZSE_PROFILE_WARMUP=N changes it). ZSE_PROFILE_OVERLAY=off keeps the overlay hidden while
-// profiling.
+// profiling, and ZSE_PROFILE_REPORT=<path> says where the report goes.
 //
 // What it measures:
 // - CPU time per zone: the engine's frame phases plus any profile_scope() in game code
@@ -12,6 +13,7 @@ package engine
 // - frame time consistency: percentiles, hitches and a frame graph
 // - process memory (RSS), CPU usage and allocations per frame
 
+import "core:encoding/json"
 import "core:fmt"
 import "core:math"
 import "core:mem"
@@ -39,6 +41,7 @@ Zone :: struct {
 	avg_calls: f64,
 	total_ms:  f64,
 	frames:    int,
+	name_w:    i32, // the name's width in the overlay, measured once
 }
 
 @(private)
@@ -155,6 +158,7 @@ Profiler :: struct {
 	// Hitches spent almost entirely inside the buffer swap: the compositor or vsync held the
 	// frame back (e.g. while the window isn't visible), not the game's own work.
 	present_stalls:  int,
+	game_rows:       [dynamic]GameRow, // profile_report_row
 }
 
 @(private)
@@ -430,6 +434,8 @@ FLUSH_ZONE :: "flush (may wait for display)"
 // The images drawn before the scene (cached looks, out-of-focus layers): when there are
 // any, they are the frame's first GPU work, and the wait moves there.
 OFFSCREEN_ZONE :: "offscreen (may wait for display)"
+// The overlay's own drawing, a top-level zone after `render` (only while it is shown)
+OVERLAY_ZONE :: "profiler overlay"
 
 // Rolling average of the zone `name` under the top-level zone `parent` ("" = top level).
 @(private)
@@ -607,11 +613,14 @@ draw_profiler_overlay :: proc() {
 	}
 	FONT :: 20
 	LINE :: 22
-	COLUMN :: 300 // where the number columns start
+	INDENT :: 24 // per level of the zone tree
 	x: i32 = 12
 	y: i32 = 12
 	text :: proc(s: string, x, y: i32, color := rl.Color{230, 235, 245, 255}) {
 		gfx_draw_text_simple(s, x, y, FONT, color)
+	}
+	text_width :: proc(s: string) -> i32 {
+		return i32(gfx_measure_text(s, FONT, FONT / 10).x)
 	}
 	dim := rl.Color{150, 160, 180, 255}
 	header := rl.Color{255, 210, 100, 255}
@@ -619,11 +628,48 @@ draw_profiler_overlay :: proc() {
 	zones := zone_tree()
 	looks := look_rows(false, true)
 	looks = looks[:min(len(looks), 8)]
+	// The number columns start past the longest name: zones under the "frame" root are
+	// indented by their depth, looks by nothing (cut to 26 characters)
+	@(static) look_names_w: i32
+	if look_names_w == 0 {
+		look_names_w = text_width("mmmmmmmmmmmmmmmmmmmmmmmmmm")
+	}
+	column := look_names_w
+	for index in zones {
+		z := &profiler.zones[index]
+		if z.name_w == 0 {
+			z.name_w = text_width(z.name)
+		}
+		column = max(column, i32(z.depth + 1) * INDENT + z.name_w)
+	}
+	column += 16
+	// Three number columns, each right-aligned (the font is proportional). Widths are added
+	// up from each character's, measured once, which costs far less than measuring every
+	// number of every row each frame.
+	NUMBER_W :: 76
+	numbers :: proc(x, y: i32, a, b, c: string, color := rl.Color{230, 235, 245, 255}) {
+		@(static) char_w: [128]i32
+		@(static) spacing: i32
+		if spacing == 0 {
+			spacing = i32(FONT / 10)
+			for i in 32 ..< 127 {
+				char_w[i] = text_width(fmt.tprintf("%c", rune(i)))
+			}
+		}
+		for s, i in ([3]string{a, b, c}) {
+			w := -spacing
+			for ch in transmute([]u8)s {
+				w += char_w[ch & 127] + spacing
+			}
+			text(s, x + i32(i + 1) * NUMBER_W - w, y, color)
+		}
+	}
+	width := max(PROFILE_HISTORY * 2 + 120, column + 3 * NUMBER_W)
 	graph_h: i32 = 60
 	extra_lines :=
 		(1 if len(profiler.late_compiles) > 0 else 0) + (1 if profiler.present_stalls > 0 else 0)
-	height := i32(LINE * (11 + len(zones) + len(looks) + extra_lines)) + graph_h + 24
-	gfx_draw_rect(x - 6, y - 6, PROFILE_HISTORY * 2 + 132, height, {8, 10, 16, 215})
+	height := i32(LINE * (12 + len(zones) + len(looks) + extra_lines)) + graph_h + 24
+	gfx_draw_rect(x - 6, y - 6, width + 12, height, {8, 10, 16, 215})
 
 	text("PROFILER   F3 hide   F4 report", x, y, header)
 	y += LINE
@@ -685,30 +731,58 @@ draw_profiler_overlay :: proc() {
 	y += LINE + 4
 
 	text("CPU ZONE", x, y, header)
-	text("   avg     max   calls", x + COLUMN, y, header)
+	numbers(x + column, y, "avg", "max", "calls", header)
 	y += LINE
+	// The call tree, drawn as `benchmark.py` prints it (├──, └──, │), with 1-pixel rectangles
+	// for the connectors, which the default font has no glyphs for (rectangles, not lines, so
+	// that raylib's 2D batch doesn't switch to drawing lines and back at every row)
+	_, _, _, _, frame_worst, _ := frame_stats(profiler.history[:])
+	text("frame", x, y)
+	numbers(
+		x + column,
+		y,
+		fmt.tprintf("%.2f", profiler.avg_frame_ms),
+		fmt.tprintf("%.2f", frame_worst),
+		"1.0",
+	)
+	branch := rl.Color{110, 120, 140, 255}
+	// Per parent (at its index in profiler.zones + 1; the root at 0): where its stem has been
+	// drawn down to so far
+	stem_end := make([]i32, len(profiler.zones) + 1, context.temp_allocator)
+	stem_end[0] = y + FONT
 	for index in zones {
-		z := profiler.zones[index]
-		text(fmt.tprintf("%*s%s", z.depth * 2, "", z.name), x, y)
-		text(fmt.tprintf("% 6.2f  % 6.2f  % 6.1f", z.avg_ms, z.max_ms, z.avg_calls), x + COLUMN, y)
 		y += LINE
+		z := profiler.zones[index]
+		mid := y + FONT / 2
+		stem := x + i32(z.depth) * INDENT + 6 // under the parent's name
+		top := stem_end[z.parent + 1]
+		gfx_draw_rect(stem, top, 1, mid - top, branch)
+		gfx_draw_rect(stem, mid, i32(z.depth + 1) * INDENT - 4 - (stem - x), 1, branch)
+		stem_end[z.parent + 1] = mid
+		stem_end[index + 1] = y + FONT
+		text(z.name, x + i32(z.depth + 1) * INDENT, y)
+		numbers(
+			x + column,
+			y,
+			fmt.tprintf("%.2f", z.avg_ms),
+			fmt.tprintf("%.2f", z.max_ms),
+			fmt.tprintf("%.1f", z.avg_calls),
+		)
 	}
+	y += LINE
 	y += 4
 	text(fmt.tprintf("GPU %.2f ms", profiler.avg_gpu_ms), x, y, header)
-	text("    ms   share  draws", x + COLUMN, y, header)
+	numbers(x + column, y, "ms", "share", "draws", header)
 	y += LINE
 	for r in looks {
 		name := r.name[:min(len(r.name), 26)]
 		text(name, x, y)
-		text(
-			fmt.tprintf(
-				"% 6.2f  % 5.1f%%  % 5.0f",
-				r.ms,
-				r.ms / max(profiler.avg_gpu_ms, 0.0001) * 100,
-				r.draws,
-			),
-			x + COLUMN,
+		numbers(
+			x + column,
 			y,
+			fmt.tprintf("%.2f", r.ms),
+			fmt.tprintf("%.1f%%", r.ms / max(profiler.avg_gpu_ms, 0.0001) * 100),
+			fmt.tprintf("%.0f", r.draws),
 		)
 		y += LINE
 	}
@@ -775,186 +849,155 @@ draw_profiler_overlay :: proc() {
 // ---------------------------------------------------------------------------------------
 // Report
 
-// Writes the session's statistics to profiles/<title>-<date>.txt.
+// A value in a row of the game's own numbers (profile_report_row).
+ReportValue :: union {
+	f64,
+	int,
+	string,
+}
+
+ReportField :: struct {
+	key:   string,
+	value: ReportValue,
+}
+
+@(private)
+GameRow :: struct {
+	section: string,
+	fields:  []ReportField, // owned, with their keys and strings
+}
+
+// Adds a row of the game's own numbers to the report: an object of these fields, appended to
+// the array `section` under "game" (e.g. the stress test's stages). Rows are kept whether or
+// not the profiler is on, and are only written with a report.
+profile_report_row :: proc(section: string, fields: ..ReportField) {
+	row := GameRow{strings.clone(section), make([]ReportField, len(fields))}
+	for f, i in fields {
+		value := f.value
+		if s, is_string := value.(string); is_string {
+			value = strings.clone(s)
+		}
+		row.fields[i] = {strings.clone(f.key), value}
+	}
+	append(&profiler.game_rows, row)
+}
+
+// The report's JSON: format "zse-profile", read by src/tools/benchmark.py. Times are
+// milliseconds, shares fractions of 1, counts per frame unless named otherwise.
+@(private)
+Report :: struct {
+	format:      string,
+	version:     int,
+	title:       string,
+	date:        string, // local time, ISO 8601
+	gpu:         string,
+	backend:     string,
+	window:      [2]i32, // pixels drawn per frame
+	duration_s:  f64,
+	frames:      int,
+	warmup_s:    f64, // seconds before the recording started (ZSE_PROFILE_WARMUP)
+	frame_ms:    struct {
+		average, median, p90, p99, p999, max: f64,
+		fps, low_1pct_fps:                    f64, // the average, and over the slowest 1% of frames
+		hitches:                              int, // frames over twice the median
+		present_stalls:                       int, // of them, spent waiting in present (not game work)
+		longest_stall:                        f64,
+	},
+	verdict:     string,
+	zones:       []ReportZone, // the CPU zones' call tree, children in order of first use
+	gpu_ms:      f64,
+	gpu_frames:  int, // frames the GPU time was measured over
+	draws:       f64,
+	looks:       []ReportLook, // most expensive first
+	memory:      struct {
+		rss_start_mb, rss_end_mb, rss_peak_mb: f64,
+		allocations_per_frame:                 f64,
+		allocations:                           int,
+	},
+	cpu_percent: f64, // of one core
+	entities:    struct {
+		now, peak: int,
+	},
+	shaders:     struct {
+		startup_ms:          f64, // init to the end of the first frame
+		manifest:            struct {
+			count: int, // compiled ahead from the shader manifest
+			ms:    f64,
+			used:  int,
+		},
+		materials, compiled: int, // compiled: distinct shaders, after the manifest's
+		compile_ms:          f64,
+		compile_max_ms:      f64,
+		late:                []LateCompile, // compiled mid-game, each a hitch
+	},
+	game:        json.Object, // profile_report_row: section -> array of objects
+}
+
+@(private)
+ReportZone :: struct {
+	name:        string,
+	avg_ms:      f64,
+	peak_ms:     f64,
+	calls:       f64,
+	frame_share: f64, // of the average frame
+	children:    []ReportZone,
+}
+
+@(private)
+ReportLook :: struct {
+	look:       string, // the function that built it
+	created:    string, // where it was made: calling procedure, file:line
+	ms:         f64,
+	share:      f64, // of the GPU time
+	draws:      f64,
+	megapixels: f64,
+}
+
+// Rounds for the report, so it holds 3.718 rather than 3.7179999999999998
+@(private)
+rounded :: proc(x: f64, places: int = 3) -> f64 {
+	scale := math.pow(10, f64(places))
+	return math.round(x * scale) / scale
+}
+
+// The zones under `parent` (-1: the top level) as a tree
+@(private)
+report_zones :: proc(parent: int, frame_ms: f64) -> []ReportZone {
+	out := make([dynamic]ReportZone, context.temp_allocator)
+	for z, i in profiler.zones {
+		if z.parent != parent || z.total_ms <= 0 {
+			continue
+		}
+		mean := z.total_ms / f64(max(z.frames, 1))
+		append(
+			&out,
+			ReportZone {
+				name = z.name,
+				avg_ms = rounded(mean),
+				peak_ms = rounded(z.max_ms, 2),
+				calls = rounded(z.avg_calls, 1),
+				frame_share = rounded(mean / frame_ms, 4),
+				children = report_zones(i, frame_ms),
+			},
+		)
+	}
+	return out[:]
+}
+
+// Writes the session's statistics as JSON to ZSE_PROFILE_REPORT if set, otherwise to
+// profiles/<title>-<date>.json.
 @(private)
 write_report :: proc() {
 	if len(profiler.frames) == 0 {
 		return
 	}
-	sb := strings.builder_make(context.temp_allocator)
-	w :: fmt.sbprintf
-	seconds := time.duration_seconds(time.tick_diff(profiler.session_start, time.tick_now()))
-	frames := len(profiler.frames)
-	p50, p90, p99, p999, worst, hitches := frame_stats(profiler.frames[:])
-	total: f64
-	for f in profiler.frames {
-		total += f64(f)
-	}
-	avg := total / f64(frames)
-	// 1% low: average FPS over the slowest 1% of frames.
-	sorted := slice.clone(profiler.frames[:], context.temp_allocator)
-	slice.sort(sorted)
-	slowest := sorted[len(sorted) - max(len(sorted) / 100, 1):]
-	slow_sum: f64
-	for f in slowest {
-		slow_sum += f64(f)
-	}
-
-	w(&sb, "Zero Sprite Engine profile: %s\n", profiler.title)
-	render_w, render_h := gfx_render_size()
-	w(&sb, "GPU: %s   window %dx%d\n", gpu_renderer(), render_w, render_h)
-	w(&sb, "Duration %.1f s, %d frames", seconds, frames)
-	if profiler.warmed_up > 0 {
-		w(&sb, " (after %.0f s of warm-up, not recorded)", profiler.warmed_up)
-	}
-	w(&sb, "\n\n")
-
-	w(&sb, "FRAME TIME (ms)\n")
-	w(
-		&sb,
-		"  average %.2f (%.1f FPS)   1%% low %.1f FPS\n",
-		avg,
-		1000 / avg,
-		1000 / (slow_sum / f64(len(slowest))),
-	)
-	w(
-		&sb,
-		"  median %.2f   p90 %.2f   p99 %.2f   p99.9 %.2f   max %.2f\n",
-		p50,
-		p90,
-		p99,
-		p999,
-		worst,
-	)
-	w(
-		&sb,
-		"  hitches (> 2x median): %d (%.2f%% of frames)\n",
-		hitches,
-		f64(hitches) / f64(frames) * 100,
-	)
-	stalls, longest_stall := 0, f32(0)
-	for f, i in profiler.frames {
-		if is_present_stall(f, profiler.presents[i], p50) {
-			stalls += 1
-			longest_stall = max(longest_stall, f)
-		}
-	}
-	if stalls > 0 {
-		w(
-			&sb,
-			"    of which %d were spent waiting in present (longest %.0f ms): the compositor or vsync\n",
-			stalls,
-			longest_stall,
-		)
-		w(
-			&sb,
-			"    held the frame back, e.g. while the window wasn't visible; not the game's own work\n",
-		)
-	}
-	v, _ := verdict()
-	w(&sb, "  %s\n\n", v)
-
-	w(
-		&sb,
-		"CPU ZONES                              avg ms/frame   peak ms   calls/frame   %% of frame\n",
-	)
-	for index in zone_tree() {
-		z := profiler.zones[index]
-		mean := z.total_ms / f64(max(z.frames, 1))
-		name := fmt.tprintf("%*s%s", z.depth * 2, "", z.name)
-		w(
-			&sb,
-			"  %-36s % 10.3f % 9.2f % 13.1f % 11.1f\n",
-			name,
-			mean,
-			z.max_ms,
-			z.avg_calls,
-			mean / avg * 100,
-		)
-	}
-
-	gpu_avg := profiler.total_gpu_ms / f64(max(profiler.gpu_frames, 1))
-	w(&sb, "\nGPU BY LOOK (%.3f ms/frame measured over %d frames)\n", gpu_avg, profiler.gpu_frames)
-	w(
-		&sb,
-		"  %-58s %9s %7s %12s %10s\n",
-		"look (created in, at)",
-		"ms/frame",
-		"share",
-		"draws/frame",
-		"Mpx/frame",
-	)
-	for r in look_rows(true, false) {
-		w(
-			&sb,
-			"  %-58s % 9.3f % 6.1f%% % 12.1f % 10.2f\n",
-			r.name,
-			r.ms,
-			r.ms / max(gpu_avg, 0.0001) * 100,
-			r.draws,
-			r.megapixels,
-		)
-	}
-
-	w(&sb, "\nMEMORY AND CPU\n")
-	w(
-		&sb,
-		"  RSS at start %.1f MB, now %.1f MB, peak %.1f MB\n",
-		megabytes(profiler.rss_start),
-		megabytes(read_rss()),
-		megabytes(profiler.rss_peak),
-	)
-	w(
-		&sb,
-		"  heap allocations %.1f per frame (%d total)\n",
-		f64(profiler.total_allocs) / f64(frames),
-		profiler.total_allocs,
-	)
-	w(
-		&sb,
-		"  CPU usage %.0f%% of one core on average\n",
-		profiler.cpu_sum / f64(max(profiler.cpu_samples, 1)),
-	)
-	w(&sb, "  entities now %d, peak %d\n", len(scene.entities), profiler.max_entities)
-	w(&sb, "\nSHADERS\n")
-	w(&sb, "  startup (init to first frame) %.0f ms\n", profiler.startup_ms)
-	if n := len(manifest.warm); n > 0 {
-		used := 0
-		for s in manifest.warm {
-			used += 1 if s.taken else 0
-		}
-		w(
-			&sb,
-			"  %d shaders compiled ahead from the shader manifest in %.0f ms, %d of them used\n",
-			n,
-			manifest.ms,
-			used,
-		)
-	}
-	w(
-		&sb,
-		"  %d materials made, %d distinct shaders compiled in %.0f ms (slowest %.0f ms)\n",
-		profiler.materials,
-		profiler.compiles,
-		profiler.compile_ms,
-		profiler.compile_max_ms,
-	)
-	if len(profiler.late_compiles) > 0 {
-		w(&sb, "  compiled mid-game, each a hitch; precompile() these at load time:\n")
-		for c in profiler.late_compiles {
-			w(&sb, "    % 8.1f ms  %s\n", c.ms, c.label)
-		}
-	}
-
-	_ = os.make_directory(PROFILE_REPORT_DIR)
+	r: Report
+	r.format, r.version, r.title = "zse-profile", 1, profiler.title
 	now := time.now()
 	year, month, day := time.date(now)
 	hour, minute, second := time.clock(now)
-	safe_title, _ := strings.replace_all(profiler.title, " ", "_", context.temp_allocator)
-	path := fmt.tprintf(
-		"%s/%s-%04d%02d%02d-%02d%02d%02d.txt",
-		PROFILE_REPORT_DIR,
-		safe_title,
+	r.date = fmt.tprintf(
+		"%04d-%02d-%02dT%02d:%02d:%02d",
 		year,
 		int(month),
 		day,
@@ -962,7 +1005,144 @@ write_report :: proc() {
 		minute,
 		second,
 	)
-	if err := os.write_entire_file(path, transmute([]byte)strings.to_string(sb)); err != nil {
+	r.gpu = gpu_renderer()
+	r.backend = "vulkan" if engine.backend == .Vulkan else "opengl"
+	render_w, render_h := gfx_render_size()
+	r.window = {render_w, render_h}
+	r.duration_s = rounded(
+		time.duration_seconds(time.tick_diff(profiler.session_start, time.tick_now())),
+		2,
+	)
+	r.frames = len(profiler.frames)
+	r.warmup_s = profiler.warmed_up
+
+	p50, p90, p99, p999, worst, hitches := frame_stats(profiler.frames[:])
+	total: f64
+	for f in profiler.frames {
+		total += f64(f)
+	}
+	avg := total / f64(r.frames)
+	// 1% low: the average FPS over the slowest 1% of frames
+	sorted := slice.clone(profiler.frames[:], context.temp_allocator)
+	slice.sort(sorted)
+	slowest := sorted[len(sorted) - max(len(sorted) / 100, 1):]
+	slow_sum: f64
+	for f in slowest {
+		slow_sum += f64(f)
+	}
+	stalls, longest_stall := 0, f32(0)
+	for f, i in profiler.frames {
+		if is_present_stall(f, profiler.presents[i], p50) {
+			stalls += 1
+			longest_stall = max(longest_stall, f)
+		}
+	}
+	r.frame_ms = {
+		average        = rounded(avg),
+		median         = rounded(f64(p50)),
+		p90            = rounded(f64(p90)),
+		p99            = rounded(f64(p99)),
+		p999           = rounded(f64(p999)),
+		max            = rounded(f64(worst)),
+		fps            = rounded(1000 / avg, 1),
+		low_1pct_fps   = rounded(1000 / (slow_sum / f64(len(slowest))), 1),
+		hitches        = hitches,
+		present_stalls = stalls,
+		longest_stall  = rounded(f64(longest_stall), 1),
+	}
+	r.verdict, _ = verdict()
+	r.zones = report_zones(-1, avg)
+
+	gpu_avg := profiler.total_gpu_ms / f64(max(profiler.gpu_frames, 1))
+	r.gpu_ms, r.gpu_frames = rounded(gpu_avg), profiler.gpu_frames
+	looks := make([dynamic]ReportLook, context.temp_allocator)
+	draws: f64
+	for row in look_rows(true, false) {
+		look, created := row.name, ""
+		if cut := strings.index(row.name, " ("); cut >= 0 {
+			look, created = row.name[:cut], strings.trim_suffix(row.name[cut + 2:], ")")
+		}
+		append(
+			&looks,
+			ReportLook {
+				look = look,
+				created = created,
+				ms = rounded(row.ms),
+				share = rounded(row.ms / max(gpu_avg, 0.0001), 4),
+				draws = rounded(row.draws, 1),
+				megapixels = rounded(row.megapixels),
+			},
+		)
+		draws += row.draws
+	}
+	r.looks, r.draws = looks[:], rounded(draws, 1)
+
+	r.memory = {
+		rss_start_mb          = rounded(megabytes(profiler.rss_start), 1),
+		rss_end_mb            = rounded(megabytes(read_rss()), 1),
+		rss_peak_mb           = rounded(megabytes(profiler.rss_peak), 1),
+		allocations_per_frame = rounded(f64(profiler.total_allocs) / f64(r.frames), 1),
+		allocations           = profiler.total_allocs,
+	}
+	r.cpu_percent = rounded(profiler.cpu_sum / f64(max(profiler.cpu_samples, 1)), 1)
+	r.entities = {len(scene.entities), profiler.max_entities}
+
+	r.shaders.startup_ms = rounded(profiler.startup_ms, 1)
+	used := 0
+	for s in manifest.warm {
+		used += 1 if s.taken else 0
+	}
+	r.shaders.manifest = {len(manifest.warm), rounded(manifest.ms, 1), used}
+	r.shaders.materials, r.shaders.compiled = profiler.materials, profiler.compiles
+	r.shaders.compile_ms = rounded(profiler.compile_ms, 1)
+	r.shaders.compile_max_ms = rounded(profiler.compile_max_ms, 1)
+	r.shaders.late = profiler.late_compiles[:]
+
+	r.game = make(json.Object, context.temp_allocator)
+	for row in profiler.game_rows {
+		object := make(json.Object, context.temp_allocator)
+		for f in row.fields {
+			switch v in f.value {
+			case f64:
+				object[f.key] = json.Float(rounded(v, 4))
+			case int:
+				object[f.key] = json.Integer(v)
+			case string:
+				object[f.key] = json.String(v)
+			}
+		}
+		section :=
+			r.game[row.section].(json.Array) or_else make(json.Array, context.temp_allocator)
+		append(&section, object)
+		r.game[row.section] = section
+	}
+
+	data, err := json.marshal(
+		r,
+		{pretty = true, use_spaces = true, spaces = 2, sort_maps_by_key = true},
+		context.temp_allocator,
+	)
+	if err != nil {
+		fmt.eprintln("profiler: could not encode the report:", err)
+		return
+	}
+	path := os.get_env("ZSE_PROFILE_REPORT", context.temp_allocator)
+	if path == "" {
+		_ = os.make_directory(PROFILE_REPORT_DIR)
+		safe_title, _ := strings.replace_all(profiler.title, " ", "_", context.temp_allocator)
+		path = fmt.tprintf(
+			"%s/%s-%04d%02d%02d-%02d%02d%02d.json",
+			PROFILE_REPORT_DIR,
+			safe_title,
+			year,
+			int(month),
+			day,
+			hour,
+			minute,
+			second,
+		)
+	}
+	if err := os.write_entire_file(path, data); err != nil {
 		fmt.eprintln("profiler: could not write", path, err)
 		return
 	}

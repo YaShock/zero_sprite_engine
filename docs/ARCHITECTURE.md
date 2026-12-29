@@ -127,7 +127,7 @@ The Vulkan backend draws the way the OpenGL one does, so the two can be compared
 - **3D cameras** (`camera3d.odin`): four slots of `Camera3D` (position, frame, focal length), one per layer, with the projection helpers games use to place quads (`project`, `screen_quad`, `camera_looking`).
 - **Blending:** `Alpha`, `Additive`, `Premultiplied` (one look can draw a solid shape and the light around it) and `Max`.
 - **Collisions** (`collision.odin`): rectangle and circle colliders, centered on their entity.
-- **Profiler** (`profiler.odin`): CPU zones as a call tree, GPU time per look from timestamp queries, shader compile times, memory. F3 toggles its overlay; `ZSE_PROFILE_SECONDS` runs a benchmark and writes a report.
+- **Profiler** (`profiler.odin`): CPU zones as a call tree, GPU time per look from timestamp queries, shader compile times, memory. F3 toggles its overlay, which shows the zones as a tree (its own drawing timed apart, as `profiler overlay`, not in `render`); `ZSE_PROFILE_SECONDS` runs a benchmark and writes a JSON report, which `src/tools/benchmark.py` collects and summarizes.
 - **Monitors:** `fill_monitor` makes the window borderless over a chosen monitor, which raylib can't do on Wayland.
 - **Platforms:** Linux binds a few rlgl symbols and loads OpenGL through the system GLFW that raylib uses (`gpu_posix.odin`); on Windows raylib bundles GLFW, so OpenGL is loaded through WGL (`gpu_windows.odin`) and there is no Vulkan backend yet (a second GLFW would clash with raylib's).
 
