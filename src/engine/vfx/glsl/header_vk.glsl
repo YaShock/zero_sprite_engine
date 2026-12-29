@@ -17,7 +17,7 @@ layout(push_constant) uniform Push {
 	float u_px;       // virtual units per screen pixel
 	float u_time;     // scene time
 	int u_stride;     // vec4s per instance record
-	int u_push_pad;
+	int u_camera;     // the 3D camera this draw sees through (see header.glsl)
 	ivec2 u_instances; // instanced looks: first value and values per record in u_data
 };
 
@@ -34,13 +34,15 @@ vec2 u_size;     // logical object size
 vec2 u_extent;   // drawn quad size (size + padding)
 vec2 u_origin;   // object center in world space
 
-// Scene lights (see header.glsl)
+// Scene lights and 3D cameras (see header.glsl)
 const int MAX_LIGHTS = 8;
+const int MAX_CAMERAS = 4;
 layout(std140, set = 0, binding = 1) uniform Frame {
 	vec4 u_light_pos[MAX_LIGHTS];
 	vec4 u_light_color[MAX_LIGHTS];
 	vec3 u_ambient;
 	int u_light_count;
+	vec4 u_cameras[MAX_CAMERAS * 4];
 };
 
 layout(set = 0, binding = 2) uniform sampler2D u_data;  // the material's data_array values

@@ -37,6 +37,14 @@ uniform vec4 u_light_pos[MAX_LIGHTS];
 uniform vec4 u_light_color[MAX_LIGHTS];
 uniform vec3 u_ambient;
 
+// 3D cameras (engine.set_camera), for looks that cast a ray through each pixel: per camera
+// its position with w = 1 / focal length, then the direction of the ray through the virtual
+// screen's origin and its change per virtual unit right and down (w 0). u_camera is the one
+// this draw sees through, its layer's (engine.set_layer_camera).
+const int MAX_CAMERAS = 4;
+uniform vec4 u_cameras[MAX_CAMERAS * 4];
+uniform int u_camera;
+
 uniform sampler2D u_data;  // the material's data_array values (unbound if it has none)
 uniform sampler2D u_layer; // the buffer layer the look samples (vfx.layer_sample)
 uniform vec2 u_screen;     // virtual screen size, for sampling a layer at a world position

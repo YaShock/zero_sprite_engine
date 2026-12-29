@@ -1,0 +1,126 @@
+package engine
+
+// 3D cameras, for looks that cast a ray through each pixel (vfx.camera_origin, camera_dir,
+// camera_pixel). Positions are in world units with x right, y up and z away from the viewer
+// at rest. A camera sits in one of MAX_CAMERAS slots (set_camera), and each layer draws
+// through one of them (set_layer_camera, slot 0 by default): its looks read that camera's
+// rays from uniforms, so moving it changes no entity, and the batching keeps entities of
+// different cameras in separate draw calls.
+
+import "core:math"
+import "core:math/linalg"
+
+Vec3 :: [3]f32
+
+MAX_CAMERAS :: 4 // matching vfx/glsl/header.glsl
+
+Camera3D :: struct {
+	pos, right, up, fwd: Vec3, // position and an orthonormal frame: right, up, view direction
+	focal:               f32, // distance from the eye to the screen, in virtual units
+	center:              Vector2, // where the view direction meets the screen, virtual units
+}
+
+// A camera at `pos` looking at `aim`, upright (no roll), `fov` degrees high, centered on the
+// virtual screen
+camera_looking :: proc(pos, aim: Vec3, fov: f32) -> (c: Camera3D) {
+	screen := screen_size()
+	c.pos = pos
+	c.fwd = linalg.normalize(aim - c.pos)
+	c.right = linalg.normalize(linalg.cross(Vec3{0, 1, 0}, c.fwd))
+	c.up = linalg.cross(c.fwd, c.right)
+	c.focal = screen.y / 2 / math.tan(fov * math.RAD_PER_DEG / 2)
+	c.center = {screen.x / 2, screen.y / 2}
+	return
+}
+
+// Screen position of a point (virtual units) and its depth along the view direction
+project :: proc(c: Camera3D, p: Vec3) -> (screen: Vector2, depth: f32) {
+	v := p - c.pos
+	depth = linalg.dot(v, c.fwd)
+	screen = c.center + c.focal / depth * Vector2{linalg.dot(v, c.right), -linalg.dot(v, c.up)}
+	return
+}
+
+// The quad a look drawing what lies within these points needs: their screen rectangle
+// clipped to the screen (+ 2 pixels each side for anti-aliasing), the whole screen if some
+// of them lie behind the camera (what they bound reaches round it), ok = false if nothing
+// of it is in view. NEAR_DEPTH is how close in front of the eye a point counts as behind.
+screen_quad :: proc(c: Camera3D, points: []Vec3) -> (center, size: Vector2, ok: bool) {
+	NEAR_DEPTH :: 0.05
+	screen := screen_size()
+	lo := Vector2{math.F32_MAX, math.F32_MAX}
+	hi := -lo
+	behind, ahead := false, false
+	for p in points {
+		s, depth := project(c, p)
+		if depth < NEAR_DEPTH {
+			behind = true
+			continue
+		}
+		ahead = true
+		lo = linalg.min(lo, s)
+		hi = linalg.max(hi, s)
+	}
+	if !ahead {
+		return
+	}
+	if behind {
+		lo, hi = {0, 0}, screen
+	}
+	lo, hi = linalg.max(lo - 2, 0), linalg.min(hi + 2, screen)
+	if hi.x <= lo.x || hi.y <= lo.y {
+		return
+	}
+	return (lo + hi) / 2, hi - lo, true
+}
+
+// The corners of the axis-aligned box from lo to hi (bit 0 of the index picks x, 1 y, 2 z)
+box_corners :: proc(lo, hi: Vec3) -> (corners: [8]Vec3) {
+	for i in 0 ..< 8 {
+		corners[i] = {
+			lo.x if i & 1 == 0 else hi.x,
+			lo.y if i & 2 == 0 else hi.y,
+			lo.z if i & 4 == 0 else hi.z,
+		}
+	}
+	return
+}
+
+// The corners of the cube around a sphere
+sphere_corners :: proc(center: Vec3, r: f32) -> [8]Vec3 {
+	return box_corners(center - r, center + r)
+}
+
+// Puts a camera in slot `index` (0 ..< MAX_CAMERAS), for the layers that draw through it
+set_camera :: proc(index: int, c: Camera3D) {
+	engine.cameras[index] = c
+}
+
+get_camera :: proc(index: int) -> Camera3D {
+	return engine.cameras[index]
+}
+
+// Makes the layer's looks see through the camera in slot `index` (0 by default)
+set_layer_camera :: proc(z_index: int, index: int) {
+	assert(index >= 0 && index < MAX_CAMERAS)
+	scene.layers[z_index].camera = index
+}
+
+// The cameras as the shaders read them (u_cameras in vfx/glsl/header.glsl): per camera its
+// position with w = 1 / focal, then the direction of the ray through the virtual screen's
+// origin and its change per virtual unit right and down (w 0). A ray's direction at screen
+// position (x, y) is a + r·x + d·y, unnormalized.
+@(private)
+camera_uniforms :: proc() -> (u: [MAX_CAMERAS * 4][4]f32) {
+	for c, i in engine.cameras {
+		if c.focal == 0 {
+			continue // never set
+		}
+		a := c.fwd * c.focal - c.right * c.center.x + c.up * c.center.y
+		u[i * 4 + 0] = {c.pos.x, c.pos.y, c.pos.z, 1 / c.focal}
+		u[i * 4 + 1] = {a.x, a.y, a.z, 0}
+		u[i * 4 + 2] = {c.right.x, c.right.y, c.right.z, 0}
+		u[i * 4 + 3] = {-c.up.x, -c.up.y, -c.up.z, 0}
+	}
+	return
+}

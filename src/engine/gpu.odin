@@ -420,6 +420,15 @@ draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: DrawCal
 		gl.Uniform4fv(program.loc_light_color, MAX_LIGHTS, &l.color[0][0])
 		gl.Uniform3fv(program.loc_ambient, 1, &l.ambient[0])
 	}
+	// The same for the 3D cameras; which one this call sees through is set per call.
+	if program.loc_cameras >= 0 {
+		if program.cameras_frame != engine.frame {
+			program.cameras_frame = engine.frame
+			u := camera_uniforms()
+			gl.Uniform4fv(program.loc_cameras, len(u), &u[0][0])
+		}
+		gl.Uniform1i(program.loc_camera, i32(call.camera))
+	}
 	// The samplers' units are set once per program (make_look_program)
 	if call.texture != 0 {
 		gl.ActiveTexture(gl.TEXTURE0 + DATA_UNIT)

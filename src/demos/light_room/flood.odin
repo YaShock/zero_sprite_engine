@@ -200,7 +200,7 @@ flood_camera :: proc(tau: f32) -> Camera {
 	sway := Vec3{noise1(tau * 0.9, 3), noise1(tau * 0.8, 4), noise1(tau * 0.7, 5)} - 0.5
 	pos += sway * (2 * SWAY * held)
 	aim += sway.zxy * (6 * SWAY * held)
-	return camera_looking(pos, aim, fov)
+	return eng.camera_looking(pos, aim, fov)
 }
 
 // A random number in 0..1 from three integers, the same every time
@@ -411,13 +411,13 @@ update_flood :: proc() {
 						reach if k & 4 != 0 else -reach,
 					}
 		}
-		center, size, ok := screen_quad(cam, box[:])
+		center, size, ok := eng.screen_quad(cam, box[:])
 		jet.visible = ok
 		jet.pos, jet.size = center, size
 		axis := Vec3{ROOM_CENTER.x, math.clamp(cam.pos.y, 0, head), ROOM_CENTER.z}
 		room.jet_key = linalg.distance(cam.pos, axis)
 		eng.set_sort_key(room.jet, room.jet_key)
-		set_shared(room.jet, cam)
+		set_shared(room.jet)
 		eng.set_param(room.jet, "jet", [4]f32{head, s, 0, 0})
 	}
 	update_drops(tau)
@@ -446,8 +446,8 @@ update_drops :: proc(tau: f32) {
 				smear = {0, 0.003, 0}
 			}
 			b := p - smear
-			corners := sphere_corners((p + b) / 2, linalg.length(smear) / 2 + r)
-			center, size, in_view := screen_quad(cam, corners[:])
+			corners := eng.sphere_corners((p + b) / 2, linalg.length(smear) / 2 + r)
+			center, size, in_view := eng.screen_quad(cam, corners[:])
 			if !in_view {
 				continue
 			}
@@ -484,7 +484,7 @@ update_drops :: proc(tau: f32) {
 		eng.set_instances(id, "drops", records)
 		eng.get_entity(id).visible = len(side) > 0
 		eng.set_sort_key(id, room.jet_key + (0.01 if k == 0 else -0.01))
-		set_shared(id, cam)
+		set_shared(id)
 	}
 }
 

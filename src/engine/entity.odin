@@ -81,6 +81,7 @@ Layer :: struct {
 	bloom:      bool, // the screen so far, its bright parts blurred and added back (set_layer_bloom)
 	threshold:  f32, // the bloom's: how bright a part must be
 	capture:    rl.RenderTexture2D, // the bloom's copy of the screen
+	camera:     int, // the 3D camera its looks see through (set_layer_camera)
 }
 
 @(private)
@@ -528,6 +529,7 @@ flush_batches :: proc() {
 batch_layer :: proc(b: ^Batcher, z: int) {
 	profile_scope("batch")
 	layer := &scene.layers[z]
+	b.camera = layer.camera
 	ids := layer.entity_ids[:]
 	if layer.y_sorted {
 		ids = slice.clone(ids, context.temp_allocator)

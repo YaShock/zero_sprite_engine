@@ -270,7 +270,10 @@ target_is_float :: proc() -> bool {
 // numbered Vulkan source and the compiler's log
 @(private)
 vk_load_program :: proc(source: string) -> (id: u32, err: string, ok: bool) {
-	vertex, fragment := vfx.vulkan_sources(source, context.temp_allocator)
+	vertex, fragment, generated := vfx.vulkan_sources(source, context.temp_allocator)
+	if !generated {
+		return 0, "not a look shader of this build", false
+	}
 	instanced := vertex == vfx.VERTEX_INSTANCED_SHADER_VK
 	if vkx.look_vertex[0] == 0 {
 		vkx.look_vertex[0] = engine_module(vfx.VERTEX_SHADER_VK, .Vertex)
@@ -316,7 +319,7 @@ VkLookPush :: struct #packed {
 	px:         f32,
 	time:       f32,
 	stride:     i32,
-	pad:        i32,
+	camera:     i32, // the 3D camera slot (u_cameras in the Frame block)
 	instances:  [2]i32,
 }
 
@@ -337,13 +340,17 @@ vk_upload_instances :: proc(records: [][4]f32) {
 	vkx.instances = {buffer, offset}
 }
 
-// The frame's block of lights, written at the first look draw of the frame
+// The frame's block of lights and cameras (Frame in vfx/glsl/header_vk.glsl), written at the
+// first look draw of the frame
+@(private)
+VK_FRAME_BLOCK :: 272 + MAX_CAMERAS * 4 * size_of([4]f32)
+
 @(private)
 frame_block :: proc() -> VkBufferRange {
 	if vkx.frame_block_of != engine.frame {
 		l := light_uniforms()
 		buffer, offset, data := ring_alloc(
-			272,
+			VK_FRAME_BLOCK,
 			int(vkx.props.limits.minUniformBufferOffsetAlignment),
 		)
 		block := ([^]f32)(data)
@@ -355,6 +362,8 @@ frame_block :: proc() -> VkBufferRange {
 		}
 		block[64], block[65], block[66] = l.ambient[0], l.ambient[1], l.ambient[2]
 		([^]i32)(data)[67] = l.count
+		cameras := camera_uniforms()
+		copy(block[68:][:len(cameras) * 4], ([^]f32)(&cameras[0][0])[:len(cameras) * 4])
 		vkx.frame_block = {buffer, offset}
 		vkx.frame_block_of = engine.frame
 	}
@@ -394,6 +403,7 @@ vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: Draw
 		px         = call.px,
 		time       = f32(engine.time),
 		stride     = i32(entry.stride),
+		camera     = i32(call.camera),
 		instances  = {i32(entry.program.instances[0]), i32(entry.program.instances[1])},
 	}
 	vk.CmdPushConstants(cmd, vkx.layout, {.VERTEX, .FRAGMENT}, 0, size_of(push), &push)
@@ -403,7 +413,7 @@ vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: Draw
 			offset = vk.DeviceSize(vkx.instances.offset + call.first * size_of([4]f32)),
 			range = VK_INSTANCE_WINDOW,
 		},
-		{buffer = block.buffer, offset = vk.DeviceSize(block.offset), range = 272},
+		{buffer = block.buffer, offset = vk.DeviceSize(block.offset), range = VK_FRAME_BLOCK},
 	}
 	images := [3]vk.DescriptorImageInfo{image_info(data), image_info(layer), image_info(layer2)}
 	writes := [5]vk.WriteDescriptorSet {

@@ -10,7 +10,60 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Format Light Room, the look language and batching with odinfmt
+## Move the 3D camera into the engine
+
+First step of phase 1 of `docs/3D_TRANSITION.md`: the 3D camera that Light Room kept in game code is now the engine's.
+
+- Cameras (`camera3d.odin`): `Camera3D` (position, right/up/forward, focal length, screen center), four slots (`set_camera`), and a camera slot per layer (`set_layer_camera`, 0 by default). `camera_looking`, `project`, `screen_quad`, `box_corners` and `sphere_corners` moved here from Light Room.
+- Looks read their layer's camera with `vfx.camera_origin`, `camera_dir`, `camera_pixel` and `camera_value`: from uniforms (`u_cameras` and `u_camera` on OpenGL; the `Frame` block and a push constant on Vulkan), uploaded once per frame to each shader that uses them, like the scene lights. They count as animated. `camera_pixel` scales with the layer's pixel size, so a look on a reduced-resolution layer gets anti-aliasing to match.
+- Batching: an entity joins a group only if the group's camera is its layer's, and a draw call has one camera.
+- Light Room uses slot 0 for its camera and slot 1 for the mirrored camera of its reflection layer, instead of writing five params (`cam_pos`, `cam_a`, `cam_r`, `cam_d`, `cam_pix`) into every entity every frame. Its frames are unchanged: at `ZSE_FIXED_DT=0.016667` in scene 1 (4 s), the flood (9 s) and the deep (12 s), identical to 0446e67 on OpenGL outside the frame-rate text, and on Vulkan off by 1/255 in one channel of one pixel. Validation is clean in all three. The other demos' frames are identical too, and all of them still type-check, as does the editor (`--check` passes).
+- Vulkan: shader manifest entries whose header isn't this build's are skipped (`vfx.vulkan_sources` returns false) instead of stopping the game; the header change here made every entry stale.
+
+Measured alternately with 0446e67 (before the formatting commit d3d5ca3, which changes no code) in one session, two rounds, on both backends, after one short warm-up run of every demo on each version to fill its shader caches. GPU clocks were higher than in the previous entry's session (Light Room's GPU time 2.1 ms here against 5.1 ms there), so compare only within this entry.
+
+OpenGL:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 80.8 | 12.25 / 18.22 / 32.19 | 6 | 0.75 | 100% | 82 | 0 (36 from manifest in 47–52 ms) |
+| Tower defense | 57.8 | 17.09 / 21.09 / 30.32 | 0 | 1.41 | 96% | 128 | 0 (42 from manifest in 83–86 ms) |
+| Galcon | 58.0 | 16.88 / 22.77 / 33.60 | 0 | 0.79 | 96% | 55 | 0 (29 from manifest in 22–25 ms) |
+| AlgoGame | 53.3 | 18.57 / 24.54 / 33.41 | 0 | 1.32 | 99% | 95 | 0 (24 from manifest in 14–16 ms) |
+| Light Room | 37.0 | 26.54 / 38.36 / 74.12 | 3 | 2.09 | 99% | 326 | 0 (34 from manifest in 69–78 ms) |
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 79.2 | 12.20 / 19.06 / 384.65 | 7 | 0.53 | 95% | 47 | 0 (36 from manifest in 12–21 ms) |
+| Tower defense | 58.5 | 16.70 / 23.35 / 40.98 | 2 | 0.19 | 90% | 55 | 0 (42 from manifest in 6–18 ms) |
+| Galcon | 59.0 | 16.69 / 22.71 / 36.49 | 2 | 0.52 | 92% | 41 | 0 (29 from manifest in 4–13 ms) |
+| AlgoGame | 54.2 | 18.12 / 26.16 / 34.36 | 0 | 1.53 | 96% | 76 | 0 (24 from manifest in 3–7 ms) |
+| Light Room | 37.9 | 25.94 / 34.69 / 85.64 | 4 | 1.83 | 98% | 233 | 0 (34 from manifest in 17–20 ms) |
+
+Most expensive looks (GPU ms/frame, OpenGL): Breakout: `wall_background_look` 0.41 ms, `brick_look` 0.27 ms; Tower defense: `enemy_look` 1.06 ms, `panel_look` 0.21 ms; Galcon: `space_look` 0.57 ms, `planet_look` 0.18 ms; AlgoGame: `jelly_look` 0.49 ms, `light_splats_look` 0.19 ms; Light Room: `object_look` 0.54 ms, `room_look` 0.39 ms, `shadow_buffer_look` 0.26 ms.
+
+Compared with 0446e67:
+
+- Light Room: CPU time in `update` is lower without the camera params (OpenGL 2.25 → 2.14 ms, Vulkan 2.15 → 2.08 ms; `buckets` 0.20 → 0.17 ms on both). `render`, GPU time and FPS are within noise: GPU 2.14 → 2.09 ms on OpenGL, 1.67 → 1.83 ms on Vulkan (the two runs of this commit spread from 1.62 to 2.04 ms); FPS 36.5 → 37.0 and 37.4 → 37.9.
+- The 2D demos: GPU time, FPS and `render` within noise on both backends (OpenGL `render`: Breakout 0.627 → 0.641 ms, tower defense 0.909 → 0.847, Galcon 0.840 → 0.853, AlgoGame 1.442 → 1.458; stress test 3.72 → 3.58). Batching has one more comparison per entity and per draw call; a first version, which keyed its table of newest groups by camera too (four times larger, and cleared at every batching pass), made the stress test's `batch` zone about 0.05 ms (4%) slower in eight alternating runs per backend, so the table is keyed by shader and blend again. In four more alternating rounds of the final version against 0446e67 per backend, `batch` came out within 0.1 ms of 0446e67's in each round, in both directions, apart from one slow run of each version (0.5 ms slower on OpenGL for this commit, 0.4 ms for 0446e67 on Vulkan); in the runs above it is 1.41 → 1.35 ms on OpenGL and 1.42 → 1.24 ms on Vulkan.
+- Vulkan: one Breakout run had a single 385 ms frame (an 85 ms `render`), the other none; the previous entry saw the same once (298 ms). It isn't tied to this change, and not yet explained.
+- Startup is within the spread between runs: Light Room on OpenGL 300 → 326 ms (runs of 0446e67 254 and 345 ms, of this commit 294 and 357 ms; the manifest's compile 74 ms in both), on Vulkan 367 → 233 ms (one run of 0446e67 took 498 ms); the others within 15 ms.
+
+Stress test, the average of two runs (0446e67 in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms | Vulkan avg / p99 ms |
+|---|---|---|---|---|---|
+| 1. still variety | 400 | 16.7 | 26.1 (26.5) | 30.1 (32.5) | 22.4 / 27.4 (24.7 / 33.1) |
+| 2. animated | 800 | 12.5 | 27.3 (27.9) | 31.9 (32.2) | 24.3 / 28.7 (26.3 / 35.1) |
+| 3. movers and lights | 1,160 | 10.7 | 28.4 (29.5) | 32.1 (32.3) | 25.1 / 30.8 (28.6 / 49.1) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 30.4 (30.6) | 35.2 (34.6) | 26.4 / 30.5 (28.8 / 35.3) |
+| 5. double load | 1,860 | 24.4 | 32.2 (33.7) | 37.5 (37.7) | 28.5 / 37.5 (31.0 / 36.1) |
+
+Over the whole run: 606 draw calls per frame on both versions and backends; GPU 3.85 → 3.60 ms on OpenGL, 1.32 → 1.66 ms on Vulkan.
+
+## d3d5ca3 — Format Light Room, the look language and batching with odinfmt
 
 Source formatting only, with `odinfmt` as the `odin-format` skill uses it: Light Room's `deep.odin`, `deep_looks.odin`, `flood.odin`, `jelly.odin`, `looks.odin` and `water_looks.odin`, and the engine's `vfx/node.odin`, `vfx/codegen.odin` and `batching.odin`, which weren't in odinfmt's style yet. Kept apart from the next commit so that its diff shows only what it changes. No code changes: every demo and the editor type-check, and the demos draw the same frames as 0446e67 (OpenGL, `ZSE_FIXED_DT=0.016667` and `ZSE_SHOT`). Not benchmarked on its own; the next entry compares 0446e67 with the code after both commits.
 

@@ -215,7 +215,7 @@ update_jellies :: proc(t: f32) {
 			place.at +
 			cam.right * (math.sin(t * 0.05 + f.phase) * w) +
 			Vec3{0, math.sin(t * 0.12 + f.phase) * w * 0.25, 0}
-		center_px, depth := project(cam, at)
+		center_px, depth := eng.project(cam, at)
 		if depth < 2 {
 			e.visible = false
 			continue

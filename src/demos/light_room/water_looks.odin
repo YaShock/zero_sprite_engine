@@ -207,7 +207,7 @@ rain :: proc(ray: Ray, exit, water: ^fx.Node) -> ^fx.Node {
 	level, s := component(water, "x"), component(water, "z")
 	total: ^fx.Node = nil
 	// The camera's right and ahead, level: the streaks run straight down the screen
-	cam_r := fx.param("cam_r", [4]f32{1, 0, 0, 0})
+	cam_r := fx.camera_value(.Right)
 	right := fx.swizzle(cam_r, "xz")
 	ahead := fx.vec2(fx.neg(component(cam_r, "z")), component(cam_r, "x"))
 	dxz := fx.swizzle(ray.dir, "xz")

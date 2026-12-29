@@ -382,7 +382,7 @@ deep_camera :: proc(d: f32) -> Camera {
 	// From the flood's last view into the circle
 	start := arc_position(1)
 	pos = math.lerp(start, pos, settle)
-	return camera_looking(
+	return eng.camera_looking(
 		pos,
 		math.lerp(ARC_LOOK, aim, settle),
 		math.lerp(f32(ARC_END_FOV), fov, settle),
@@ -618,10 +618,8 @@ update_deep :: proc(t: f32) {
 	for id in ([2]int{room.cave, room.backdrop}) {
 		e := eng.get_entity(id)
 		e.pos, e.size, e.visible = screen / 2, screen, true
-		if id == room.cave {
-			set_shared(id, cam)
-		} else {
-			set_camera(id, cam) // the backdrop only needs its directions
+		if id == room.cave { 	// the backdrop only needs the camera, which its layer gives it
+			set_shared(id)
 		}
 		eng.set_param(id, "deep", [4]f32{d, t, 0, 0})
 	}
@@ -730,7 +728,7 @@ update_plants :: proc(t: f32) {
 		seed := 1000 + i * 7919
 		id := p.entity
 		e := eng.get_entity(id)
-		set_shared(id, cam)
+		set_shared(id)
 		switch p.kind {
 		case .Coral:
 			cones := make([dynamic]Cone, context.temp_allocator)
@@ -741,7 +739,7 @@ update_plants :: proc(t: f32) {
 				lo = linalg.min(lo, linalg.min(c.a, c.b) - c.ra)
 				hi = linalg.max(hi, linalg.max(c.a, c.b) + c.ra)
 				if c.level == CORAL_DEPTH - 1 && len(tips) < MAX_TIP_GLOWS * DOT_RECORD {
-					at, depth := project(cam, c.b)
+					at, depth := eng.project(cam, c.b)
 					if depth > 0.3 {
 						r := CORAL_GLOW_RADIUS * p.size * cam.focal / depth
 						append(
@@ -786,7 +784,7 @@ update_plants :: proc(t: f32) {
 				box[2 * k] = fan_cup_point(root, along, opens, cup, {u, lo.y})
 				box[2 * k + 1] = fan_cup_point(root, along, opens, cup, {u, hi.y})
 			}
-			center, size, ok := screen_quad(cam, box[:])
+			center, size, ok := eng.screen_quad(cam, box[:])
 			e.visible = ok
 			e.pos, e.size = center, size
 			bins := make([]f32, MAX_FAN_BINS, context.temp_allocator)
@@ -846,7 +844,7 @@ update_spores :: proc(t: f32) {
 				drift.lo.y + 0.2 + math.mod(base.y - drift.lo.y + t * rate, size.y - 0.4),
 				base.z + 0.35 * math.cos(t * 0.09 + phase * 1.3),
 			}
-			at, depth := project(cam, p)
+			at, depth := eng.project(cam, p)
 			if depth < SPORE_NEAREST {
 				continue // nearer, it would be a big blur on the lens
 			}
@@ -879,12 +877,12 @@ update_pipe_letters :: proc() {
 	cam := room.camera
 	for &letter, i in room.logo.letters {
 		id := room.pipe_letters[i]
-		center, size, ok := screen_quad(cam, letter.box[:])
+		center, size, ok := eng.screen_quad(cam, letter.box[:])
 		e := eng.get_entity(id)
 		e.visible = ok
 		e.pos, e.size = center, size
 		eng.set_sort_key(id, linalg.distance(letter.center, cam.pos))
-		set_shared(id, cam)
+		set_shared(id)
 		capsules := room.logo.capsules[letter.capsules[0]:][:letter.capsules[1]]
 		for c, k in capsules {
 			eng.set_param(id, logo_a_names[k], [4]f32{c.a.x, c.a.y, c.a.z, 0})
@@ -920,8 +918,11 @@ cone_records :: proc(cones: []Cone, cam: Camera) -> []f32 {
 	used := 0
 	for f in order {
 		c := f.cone
-		corners := sphere_corners((c.a + c.b) / 2, linalg.distance(c.a, c.b) / 2 + max(c.ra, c.rb))
-		center, size, ok := screen_quad(cam, corners[:])
+		corners := eng.sphere_corners(
+			(c.a + c.b) / 2,
+			linalg.distance(c.a, c.b) / 2 + max(c.ra, c.rb),
+		)
+		center, size, ok := eng.screen_quad(cam, corners[:])
 		if !ok {
 			continue
 		}

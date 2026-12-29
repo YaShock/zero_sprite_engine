@@ -51,6 +51,10 @@ LookProgram :: struct {
 	loc_ambient:     i32,
 	lights_frame:    int, // last frame the lights were uploaded to this program
 	loc_screen:      i32, // looks that sample a buffer layer (vfx.layer_sample)
+	// 3D cameras (only in shaders using vfx.camera_origin and the like; -1 otherwise)
+	loc_cameras:     i32,
+	loc_camera:      i32,
+	cameras_frame:   int, // last frame the cameras were uploaded to this program
 }
 
 @(private)
@@ -227,7 +231,8 @@ add_shader_entry :: proc(shader: rl.Shader, temp: vfx.Program, label: string) ->
 @(private)
 make_look_program :: proc(shader: rl.Shader, entry: ShaderEntry) -> LookProgram {
 	// Vulkan: the program's uniforms are push constants and blocks (vk_draw_instances)
-	when VULKAN_BUILD {if engine.backend == .Vulkan {return {shader = shader, lights_frame = -1}}}
+	when VULKAN_BUILD {if engine.backend ==
+		   .Vulkan {return {shader = shader, lights_frame = -1, cameras_frame = -1}}}
 	// Uniforms are looked up by name: a program from the program cache has no raylib locations.
 	uniform :: proc(id: u32, name: cstring) -> i32 {return gl.GetUniformLocation(id, name)}
 	id := shader.id
@@ -243,6 +248,9 @@ make_look_program :: proc(shader: rl.Shader, entry: ShaderEntry) -> LookProgram 
 		loc_ambient     = uniform(id, "u_ambient"),
 		lights_frame    = -1,
 		loc_screen      = uniform(id, "u_screen"),
+		loc_cameras     = uniform(id, "u_cameras"),
+		loc_camera      = uniform(id, "u_camera"),
+		cameras_frame   = -1,
 	}
 	// Constant per shader: where the instance records are and how long each one is, and the
 	// texture units of its samplers.
@@ -450,6 +458,7 @@ get_param :: proc(id: int, name: string) -> f32 {
 DrawList :: struct {
 	records: [dynamic][4]f32, // instance records, see vfx/glsl/vertex.glsl
 	steps:   [dynamic]DrawStep,
+	camera:  int, // the 3D camera slot of the instances add_instance adds next (set_layer_camera)
 }
 
 @(private)
@@ -466,6 +475,7 @@ DrawCall :: struct {
 	shader:    int,
 	blend:     BlendMode,
 	px:        f32,
+	camera:    int, // the 3D camera its looks see through (set_layer_camera)
 	first:     int,
 	count:     int,
 	pixels:    f32, // screen pixels covered, for the profiler
@@ -516,7 +526,7 @@ draw_now :: proc(
 
 // Adds a material's quad to the list, in the last draw call if it can take it. `quad_scale`
 // maps virtual units to the current drawing space and `px` is the size of one target pixel
-// in virtual units (for anti-aliasing).
+// in virtual units (for anti-aliasing). Its look sees through the 3D camera slot list.camera.
 @(private)
 add_instance :: proc(
 	list: ^DrawList,
@@ -526,6 +536,7 @@ add_instance :: proc(
 	blend: BlendMode,
 	origin: Vector2,
 ) {
+	camera := list.camera
 	entry := &shader_cache.entries[m.shader]
 	instanced := entry.program.instances[1] > 0
 	if instanced && m.instances == 0 {
@@ -540,6 +551,7 @@ add_instance :: proc(
 		   last.shader == m.shader &&
 		   last.blend == blend &&
 		   last.px == px &&
+		   last.camera == camera &&
 		   last.texture == m.texture.id &&
 		   len(list.records) - last.first + stride <= INSTANCE_VEC4S {
 			call = last
@@ -555,6 +567,7 @@ add_instance :: proc(
 				shader = m.shader,
 				blend = blend,
 				px = px,
+				camera = camera,
 				first = len(list.records),
 				texture = m.texture.id,
 				instanced = instanced,

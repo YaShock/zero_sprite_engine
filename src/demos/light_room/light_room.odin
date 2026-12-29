@@ -212,11 +212,11 @@ LAYER_FADE :: 13 // black over everything, fading the sequence in and out
 LAYER_TEXT :: 14
 LAYER_COUNT :: 15
 
-Camera :: struct {
-	pos, right, up, fwd: Vec3,
-	focal:               f32, // pixels
-	center:              [2]f32, // screen
-}
+Camera :: eng.Camera3D
+
+// The engine's camera slots: the camera's, and its mirror image's on LAYER_REFLECTION
+CAMERA_MAIN :: 0
+CAMERA_MIRROR :: 1
 
 Object :: struct {
 	kind:         fx.Solid,
@@ -410,19 +410,11 @@ camera_at :: proc(seconds: f32) -> Camera {
 }
 
 // A camera at `pos` looking at CAMERA_LOOK_AT
-camera_from :: proc(pos: Vec3) -> Camera {return camera_looking(pos, CAMERA_LOOK_AT, CAMERA_FOV)}
-
-// A camera at `pos` looking at `aim`, `fov` degrees high
-camera_looking :: proc(pos, aim: Vec3, fov: f32) -> (c: Camera) {
-	screen := eng.screen_size()
-	c.pos = pos
-	c.fwd = linalg.normalize(aim - c.pos)
-	c.right = linalg.normalize(linalg.cross(Vec3{0, 1, 0}, c.fwd))
-	c.up = linalg.cross(c.fwd, c.right)
-	c.focal = screen.y / 2 / math.tan(fov * math.RAD_PER_DEG / 2)
-	c.center = {screen.x / 2, screen.y / 2}
-	return
-}
+camera_from :: proc(pos: Vec3) -> Camera {return eng.camera_looking(
+		pos,
+		CAMERA_LOOK_AT,
+		CAMERA_FOV,
+	)}
 
 // The camera's mirror image below the floor: what it sees above the floor is what the
 // camera sees reflected in it, at the same place on screen
@@ -432,20 +424,12 @@ mirrored :: proc(c: Camera) -> Camera {
 	return m
 }
 
-// Screen position of a point and its depth along the view direction
-project :: proc(c: Camera, p: Vec3) -> (screen: [2]f32, depth: f32) {
-	v := p - c.pos
-	depth = linalg.dot(v, c.fwd)
-	screen = c.center + c.focal / depth * [2]f32{linalg.dot(v, c.right), -linalg.dot(v, c.up)}
-	return
-}
-
 // Screen rectangle around a set of points, or false if any of them is behind the camera
 project_bounds :: proc(c: Camera, points: []Vec3) -> (center, size: [2]f32, ok: bool) {
 	lo := [2]f32{math.F32_MAX, math.F32_MAX}
 	hi := -lo
 	for p in points {
-		s, depth := project(c, p)
+		s, depth := eng.project(c, p)
 		if depth < 0.05 {
 			return
 		}
@@ -455,73 +439,16 @@ project_bounds :: proc(c: Camera, points: []Vec3) -> (center, size: [2]f32, ok: 
 	return (lo + hi) / 2, hi - lo + 4, true // + 2 pixels each side for anti-aliasing
 }
 
-// The quad a look drawing what lies within these points needs: their screen rectangle
-// clipped to the screen (+ 2 pixels each side for anti-aliasing), the whole screen if some
-// of them lie behind the camera (what they bound reaches round it), ok = false if nothing
-// of it is in view
-screen_quad :: proc(c: Camera, points: []Vec3) -> (center, size: [2]f32, ok: bool) {
-	screen := eng.screen_size()
-	lo := [2]f32{math.F32_MAX, math.F32_MAX}
-	hi := -lo
-	behind, ahead := false, false
-	for p in points {
-		s, depth := project(c, p)
-		if depth < 0.05 {
-			behind = true
-			continue
-		}
-		ahead = true
-		lo = linalg.min(lo, s)
-		hi = linalg.max(hi, s)
-	}
-	if !ahead {
-		return
-	}
-	if behind {
-		lo, hi = {0, 0}, screen
-	}
-	lo, hi = linalg.max(lo - 2, 0), linalg.min(hi + 2, screen)
-	if hi.x <= lo.x || hi.y <= lo.y {
-		return
-	}
-	return (lo + hi) / 2, hi - lo, true
-}
-
-// The screen rectangle of a sphere: its bounding cube's (sphere_corners)
+// The screen rectangle of a sphere: its bounding cube's (eng.sphere_corners)
 project_sphere :: proc(c: Camera, center: Vec3, r: f32) -> (at, size: [2]f32, ok: bool) {
-	corners := sphere_corners(center, r)
+	corners := eng.sphere_corners(center, r)
 	return project_bounds(c, corners[:])
 }
 
-sphere_corners :: proc(center: Vec3, r: f32) -> (corners: [8]Vec3) {
-	for i in 0 ..< 8 {
-		corners[i] =
-			center +
-			r * Vec3{-1 if i & 1 == 0 else 1, -1 if i & 2 == 0 else 1, -1 if i & 4 == 0 else 1}
-	}
-	return
-}
-
-// The camera as the looks read it (camera_ray in looks.odin); `pix` is the size of the
-// look's pixels in screen pixels (2 in a half-resolution layer), 0 for looks without
-// anti-aliased edges (the buffers), which have no cam_pix
-set_camera :: proc(id: int, c: Camera, pix: f32 = 1) {
-	a := c.fwd * c.focal - c.right * c.center.x + c.up * c.center.y
-	if eng.has_param(id, "cam_pos") { 	// a look that only needs the directions (the deep's backdrop) has none
-		eng.set_param(id, "cam_pos", [4]f32{c.pos.x, c.pos.y, c.pos.z, 0})
-	}
-	eng.set_param(id, "cam_a", [4]f32{a.x, a.y, a.z, 0})
-	eng.set_param(id, "cam_r", [4]f32{c.right.x, c.right.y, c.right.z, 0})
-	eng.set_param(id, "cam_d", [4]f32{-c.up.x, -c.up.y, -c.up.z, 0})
-	if pix > 0 && eng.has_param(id, "cam_pix") {
-		eng.set_param(id, "cam_pix", pix / c.focal)
-	}
-}
-
-// The camera, lights and exposure every lit look reads, the flood (water) or the sea it sees
-// things through, the ambient light (the shadow buffer: only the camera and the lights)
-set_shared :: proc(id: int, c: Camera, lit := true, pix: f32 = 1) {
-	set_camera(id, c, pix if lit else 0)
+// The lights and exposure every lit look reads, the flood (water) or the sea it sees things
+// through, the ambient light (the shadow buffer: only the lights). The camera comes from the
+// layer's camera slot (eng.set_camera in on_update).
+set_shared :: proc(id: int, lit := true) {
 	if eng.has_param(id, "lights") {
 		eng.set_param_array(id, "lights", room.light_values[:])
 	}
@@ -1131,11 +1058,11 @@ place_objects :: proc(count: int) {
 			for k in 0 ..= 4 {
 				cam := camera_at(f32(k) / 4 * SCENE1_LEG)
 				center, size, _ := project_sphere(cam, o.center, reach)
-				_, depth := project(cam, o.center)
+				_, depth := eng.project(cam, o.center)
 				logo_center, logo_size, _ := project_bounds(cam, room.logo.box[:])
-				_, logo_depth := project(cam, room.logo.center)
+				_, logo_depth := eng.project(cam, room.logo.center)
 				hatch_center, hatch_size, _ := project_sphere(cam, ROOM_CENTER, HATCH_LID + 0.15)
-				_, hatch_depth := project(cam, ROOM_CENTER)
+				_, hatch_depth := eng.project(cam, ROOM_CENTER)
 				hiding ||= depth < logo_depth && overlaps(center, size, logo_center, logo_size)
 				hiding ||= depth < hatch_depth && overlaps(center, size, hatch_center, hatch_size)
 			}
@@ -1578,7 +1505,7 @@ update_glows :: proc(view: ^View) {
 				vis *= math.smoothstep(f32(-0.04), 0.04, gap - LOGO_TUBE)
 			}
 		}
-		at, depth := project(view.camera, l.pos)
+		at, depth := eng.project(view.camera, l.pos)
 		vis *= l.brightness
 		e.visible = depth > 0.1 && vis > 0.01
 		e.pos = at
@@ -1613,7 +1540,7 @@ update_occluders :: proc() {
 		s := room.occluders[k * fx.CAPSULE3_STRIDE:]
 		a, b := Vec3{s[0], s[1], s[2]}, Vec3{s[4], s[5], s[6]}
 		reach := s[3] * OCCLUSION_REACH + linalg.distance(a, b) / 2
-		at, depth := project(room.camera, (a + b) / 2)
+		at, depth := eng.project(room.camera, (a + b) / 2)
 		radius := room.camera.focal * reach / max(depth - reach, 0.05)
 		if depth - reach < 0.05 {
 			at, radius = screen / 2, linalg.length(screen) // reaching around the camera: everywhere
@@ -1719,7 +1646,7 @@ shadow_extent :: proc(
 			poly = clip_polygon(poly, normals[k], limits[k])
 		}
 		for p in poly.points[:poly.n] {
-			s, _ := project(cam, p)
+			s, _ := eng.project(cam, p)
 			lo = linalg.min(lo, s)
 			hi = linalg.max(hi, s)
 			any = true
@@ -1818,8 +1745,8 @@ update_buckets :: proc(view: ^View) {
 		for next < len(order) && order[next].distance > near_end {
 			o := room.objects[order[next].index]
 			k := next - first
-			corners := sphere_corners(o.pos, o.bound)
-			center, size, ok := screen_quad(cam, corners[:])
+			corners := eng.sphere_corners(o.pos, o.bound)
+			center, size, ok := eng.screen_quad(cam, corners[:])
 			if !ok {
 				size = {}
 			}
@@ -1856,27 +1783,24 @@ update_buckets :: proc(view: ^View) {
 		}
 		eng.set_sort_key(id, (near_end + far_end) / 2)
 		eng.get_entity(id).visible = true
-		set_shared(id, cam, pix = view_pixel(view))
+		set_shared(id)
 	}
 	for id in view.buckets[used:] {
 		eng.get_entity(id).visible = false
 	}
 }
 
-// The size of a view's pixels in screen pixels
-view_pixel :: proc(view: ^View) -> f32 {return REFLECTION_DIVISOR if view.mirror else 1}
-
 // A view's letters: quads, distances, where their capsules and cables are, camera, lights and
 // nearest objects
 update_letters :: proc(view: ^View) {
 	for &letter, i in room.logo.letters {
 		id := view.letters[i]
-		center, size, ok := screen_quad(view.camera, letter.box[:])
+		center, size, ok := eng.screen_quad(view.camera, letter.box[:])
 		e := eng.get_entity(id)
 		e.visible = ok
 		e.pos, e.size = center, size
 		eng.set_sort_key(id, linalg.distance(letter.center, view.camera.pos))
-		set_shared(id, view.camera, pix = view_pixel(view))
+		set_shared(id)
 		capsules := room.logo.capsules[letter.capsules[0]:][:letter.capsules[1]]
 		for c, k in capsules {
 			eng.set_param(id, logo_a_names[k], [4]f32{c.a.x, c.a.y, c.a.z, 0})
@@ -1934,12 +1858,12 @@ update_cables :: proc(view: ^View) {
 				lo.z if k & 4 == 0 else hi.z,
 			}
 		}
-		center, size, ok := screen_quad(view.camera, box[:])
+		center, size, ok := eng.screen_quad(view.camera, box[:])
 		e := eng.get_entity(id)
 		e.visible = ok
 		e.pos, e.size = center, size
 		eng.set_sort_key(id, near if side == 0 else far)
-		set_shared(id, view.camera, pix = view_pixel(view))
+		set_shared(id)
 	}
 }
 
@@ -1947,11 +1871,10 @@ update_room :: proc() {
 	screen := eng.screen_size()
 	e := eng.get_entity(room.room)
 	e.pos, e.size, e.visible = screen / 2, screen, true // hide_drowned may hide it after
-	set_shared(room.room, room.camera)
+	set_shared(room.room)
 	if room.air_buffer >= 0 {
 		b := eng.get_entity(room.air_buffer)
 		b.pos, b.size, b.visible = screen / 2, screen, true
-		set_camera(room.air_buffer, room.camera, 0)
 		if room.effects.haze {
 			eng.set_param_array(room.air_buffer, "lights", room.light_values[:])
 			eng.set_param(room.air_buffer, "light_count", f32(room.lit))
@@ -1968,7 +1891,7 @@ update_room :: proc() {
 	if room.shadow_buffer >= 0 {
 		b := eng.get_entity(room.shadow_buffer)
 		b.pos, b.size, b.visible = screen / 2, screen, true
-		set_shared(room.shadow_buffer, room.camera, lit = false)
+		set_shared(room.shadow_buffer, lit = false)
 		eng.set_param_array(
 			room.shadow_buffer,
 			"occluders",
@@ -2111,6 +2034,11 @@ update_stage :: proc(dt: f32) {
 }
 
 on_update :: proc(dt: f32) {
+	// The looks see through the engine's camera slots, read when the frame is drawn
+	defer {
+		eng.set_camera(CAMERA_MAIN, room.views[0].camera)
+		eng.set_camera(CAMERA_MIRROR, room.views[1].camera)
+	}
 	handle_keys()
 	t := eng.time()
 	update_stage(dt)
@@ -2239,6 +2167,7 @@ main :: proc() {
 	}
 	eng.set_layer_resolution(LAYER_REFLECTION, REFLECTION_DIVISOR, 1, REFLECTION_BLUR)
 	eng.set_layer_sorted(LAYER_REFLECTION, true)
+	eng.set_layer_camera(LAYER_REFLECTION, CAMERA_MIRROR)
 	init_param_names()
 	build_room()
 	if s, ok := strconv.parse_f64(os.get_env("ROOM_SHOT", context.temp_allocator)); ok {

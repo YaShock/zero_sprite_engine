@@ -5,7 +5,9 @@ package engine
 // drawing its shader with its blending, i.e. it may be drawn earlier than its place in the
 // scene order, as long as nothing it then moves in front of overlaps its quad: only the order
 // of overlapping quads is visible. Overlaps are looked up in a grid over the virtual screen
-// that holds the quads placed so far.
+// that holds the quads placed so far. An entity joins a group only if the group's 3D camera
+// (set_layer_camera) is its layer's, since a draw call sees through one camera; a layer of
+// another camera starts new groups, which then become the newest.
 
 import "core:math"
 
@@ -16,6 +18,7 @@ BATCH_GRID :: 32 // cells per axis
 DrawGroup :: struct {
 	shader:  int, // -1 for something raylib draws (text, a cached look): a group of one
 	blend:   BlendMode,
+	camera:  int, // the 3D camera of its members' layers
 	head:    int, // first member, the rest linked through Batcher.next
 	tail:    int,
 	created: int, // members placed before the group was created
@@ -36,6 +39,7 @@ Batcher :: struct {
 	groups:   [dynamic]DrawGroup,
 	newest:   [dynamic]int, // per shader and blend mode: the newest group drawing it, -1 if none
 	cells:    [BATCH_GRID * BATCH_GRID]int, // per cell: the newest entry, -1 if none
+	camera:   int, // the 3D camera of the layer being batched (batch_layer)
 	entries:  [dynamic]GridEntry,
 }
 
@@ -92,10 +96,13 @@ batch_entity :: proc(b: ^Batcher, e: ^Entity) {
 
 	member := len(b.members)
 	group := -1
+	camera := b.camera
 	key := shader * len(BlendMode) + int(e.blend)
 	if shader >= 0 {
 		newest := b.newest[key]
-		if newest >= 0 && (newest == len(b.groups) - 1 || !overlaps_since(b, newest + 1, lo, hi)) {
+		if newest >= 0 &&
+		   b.groups[newest].camera == camera &&
+		   (newest == len(b.groups) - 1 || !overlaps_since(b, newest + 1, lo, hi)) {
 			group = newest
 		}
 	}
@@ -106,6 +113,7 @@ batch_entity :: proc(b: ^Batcher, e: ^Entity) {
 			DrawGroup {
 				shader = shader,
 				blend = e.blend,
+				camera = camera,
 				head = member,
 				tail = member,
 				created = member,
@@ -182,6 +190,7 @@ emit_batches :: proc(b: ^Batcher, list: ^DrawList) {
 			append(&list.steps, RaylibDraw{b.members[g.head].id})
 			continue
 		}
+		list.camera = g.camera
 		for m := g.head; m >= 0; m = b.next[m] {
 			e := b.members[m]
 			add_instance(

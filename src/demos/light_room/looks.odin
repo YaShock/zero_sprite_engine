@@ -38,24 +38,16 @@ Effects :: struct {
 	shadows, occlusion, haze, reflections, bloom: bool,
 }
 
-// The camera ray through this pixel. Game code sets the camera every frame (set_camera):
-// the ray direction is cam_a + cam_r·x + cam_d·y for screen position (x, y), and cam_pix
-// is the angle of one pixel, so pixel-wide anti-aliasing at distance t is t·cam_pix.
+// The camera ray through this pixel, from the camera of the look's layer (eng.set_camera in
+// on_update). camera_pixel is the angle of one pixel, so pixel-wide anti-aliasing at
+// distance t is t·camera_pixel().
 Ray :: struct {
 	origin, dir: ^fx.Node,
 }
 
-camera_ray :: proc() -> Ray {
-	w := fx.world()
-	d := fx.sum(
-		fx.param("cam_a", [4]f32{0, 0, 1, 0}),
-		fx.mul(fx.param("cam_r", [4]f32{1, 0, 0, 0}), component(w, "x")),
-		fx.mul(fx.param("cam_d", [4]f32{0, -1, 0, 0}), component(w, "y")),
-	)
-	return {fx.param("cam_pos", [4]f32{0, 2, 0, 0}), normalize3(d)}
-}
+camera_ray :: proc() -> Ray {return {fx.camera_origin(), fx.camera_dir()}}
 
-camera_pixel :: proc() -> ^fx.Node {return fx.param("cam_pix", f32(0.001))}
+camera_pixel :: proc() -> ^fx.Node {return fx.camera_pixel()}
 
 // The lists every look reads, filled every frame (update_shared): the lights
 // (fx.LIGHT_STRIDE values each, light_count of them in use) and, for the room, every

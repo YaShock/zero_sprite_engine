@@ -91,7 +91,7 @@ Raylib's rendering layer (rlgl) only targets OpenGL and OpenGL ES, so moving to 
 
 ### Progress
 
-Phase 0 has started (after commit 5d3901d). Done so far:
+Phase 0's main part landed in commit 0446e67:
 
 - **The renderer boundary** (steps 1 and 2): `gfx.odin` for drawing, targets and textures, `window.odin` for input, time and monitors. The demos use them instead of raylib, except for colors and math. On OpenGL the screenshots are pixel-identical to before.
 - **A Vulkan backend** behind it (steps 3–6), on Linux, chosen with `ZSE_BACKEND=vulkan`. It uses GLFW, shaderc, Vulkan 1.3 dynamic rendering and pushed descriptors, with two frames in flight and pipelines through a cache saved on disk. Changes from the plan above:
@@ -153,6 +153,20 @@ The 2D-specific parts are small and contained: `Entity`, the letterboxed `Camera
    - a 3D view can be a 2D layer: HUDs over 3D scenes, 3D props in 2D games;
    - a 2D look can be a 3D surface material, with `p` = the surface's uv, so every existing look (bricks, planets, terrain) becomes a texture for 3D objects with no images involved;
    - 2.5D effects come almost free: parallax, depth of field, height-field lighting.
+
+### Progress on phase 1
+
+Phase 1 moves Light Room's 3D renderer into the engine one piece at a time, checking at every step that Light Room draws the same frames (`ROOM_SHOT` with `ZSE_FIXED_DT`, in scene 1, the flood and the deep, on both backends) and runs at the same speed or faster.
+
+Done:
+
+- **Cameras owned by the engine** (`camera3d.odin`). A `Camera3D` goes in one of four slots (`set_camera`), and each layer draws through one of them (`set_layer_camera`). Looks read their layer's camera from uniforms with `vfx.camera_origin`, `camera_dir` and `camera_pixel`, which replace the five per-entity params (`cam_pos`, `cam_a`, `cam_r`, `cam_d`, `cam_pix`) that Light Room rewrote on every entity every frame. Batching keeps entities of different cameras in separate draw calls. Light Room's projection helpers (`project`, `screen_quad`, `sphere_corners`, `camera_looking`) moved into the engine with it. Its frames are unchanged: identical on OpenGL outside the frame-rate text, and on Vulkan off by one channel value in one pixel. Its `update` takes about 0.1 ms less; the 2D demos' timings are unchanged (see `CHANGELOG.md`).
+
+Next:
+
+- **Depth.** Looks write the hit distance as depth (`gl_FragDepth`) and layers can test against it, so that objects that interpenetrate are drawn correctly. Coverage-blended edges (anti-aliasing, glows, the reflection) still need back-to-front order, so the sorted layers stay; depth replaces Light Room's buckets only where objects are opaque.
+- **3D entities.** An entity with 3D bounds (a box or a sphere) whose quad and sort key the engine computes from its layer's camera each frame, instead of game code calling `screen_quad` and `set_sort_key` per entity (Light Room's letters, cables, jet and plants).
+- **Culling** of entities whose bounds are outside the camera's view, which `screen_quad` already detects.
 
 ### Risks
 

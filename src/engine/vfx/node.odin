@@ -111,6 +111,7 @@ Op :: enum u8 {
 	HazeLights,
 	MarchSolid,
 	SolidNormal,
+	Camera, // count[0]: which of the camera's values (camera_value)
 }
 
 MAX_ARGS :: 10
@@ -951,6 +952,41 @@ gate :: proc(condition, value: Expr, loc := #caller_location) -> ^Node {
 // 3D: looks that cast a ray through each pixel and light what it hits (see the light_room
 // demo). Positions and directions are vec4s whose w is 0, so that dot, length and the
 // arithmetic work as in 3D; units are the scene's (meters, say).
+
+// The camera of the entity's layer (engine.set_camera, engine.set_layer_camera): where the
+// ray through this pixel starts, its direction, and the angle one pixel spans, so a pixel is
+// t·camera_pixel() wide at distance t (for anti-aliasing). They come from uniforms, not
+// parameter slots, and count as animated (cameras move).
+camera_origin :: proc(loc := #caller_location) -> ^Node {return origin(camera_value(.Origin), loc)}
+
+camera_dir :: proc(loc := #caller_location) -> ^Node {
+	w := world()
+	d := sum(
+		camera_value(.Corner),
+		mul(camera_value(.Right), swizzle(w, "x")),
+		mul(camera_value(.Down), swizzle(w, "y")),
+	)
+	return origin(div(d, length(d)), loc)
+}
+
+camera_pixel :: proc(loc := #caller_location) -> ^Node {return origin(camera_value(.Pixel), loc)}
+
+// The values a camera gives looks (u_cameras in glsl/header.glsl): its position, the ray
+// direction at the virtual screen's origin and its change per unit right and down (vec4s,
+// w 0), and the angle of one pixel of the target drawn into.
+CameraValue :: enum {
+	Origin,
+	Corner,
+	Right,
+	Down,
+	Pixel,
+}
+
+camera_value :: proc(v: CameraValue, loc := #caller_location) -> ^Node {
+	n := new_node(.Camera, .Float if v == .Pixel else .Vec4)
+	n.count[0] = int(v)
+	return origin(n, loc)
+}
 
 // Values per light in the array read by point_lights, capsule_shadows and haze_lights: x, y,
 // z, range (its light fades to nothing there), r, g, b (linear), intensity.

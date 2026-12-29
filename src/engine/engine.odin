@@ -74,6 +74,7 @@ Engine :: struct {
 	fixed_dt:       f32, // ZSE_FIXED_DT: every frame advances this many seconds (repeatable frames for comparing builds); 0 = real time
 	shot_at:        f64, // ZSE_SHOT: scene time at which to save a screenshot and quit; 0 = none
 	shot_file:      string, // where (ZSE_SHOT_FILE, default <title>.png)
+	cameras:        [MAX_CAMERAS]Camera3D, // 3D cameras for ray-casting looks (camera3d.odin)
 }
 
 // Frame timing gathered while VSync.Auto decides whether vsync holds the game back.

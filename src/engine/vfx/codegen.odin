@@ -525,6 +525,17 @@ node_code :: proc(
 		g.animated = true
 	case .Px:
 		body = "u_px"
+	case .Camera:
+		// See CameraValue; u_cameras[4c].w is 1 / the focal length in virtual units
+		switch CameraValue(n.count[0]) {
+		case .Origin:
+			body = "vec4(u_cameras[u_camera * 4].xyz, 0.0)"
+		case .Corner, .Right, .Down:
+			body = fmt.tprintf("u_cameras[u_camera * 4 + %d]", n.count[0])
+		case .Pixel:
+			body = "u_px * u_cameras[u_camera * 4].w"
+		}
+		g.animated = true
 	case .Add:
 		body = fmt.tprintf("%s + %s", args[0], args[1])
 	case .Sub:

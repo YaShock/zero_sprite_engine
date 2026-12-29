@@ -32,12 +32,14 @@ LAYER2_GL :: "uniform sampler2D u_layer2;"
 LAYER2_VK :: "layout(set = 0, binding = 4) uniform sampler2D u_layer2;"
 
 // The Vulkan vertex and fragment shaders of a generated fragment shader (as compile or
-// batched_source made it), in `allocator`.
+// batched_source made it), in `allocator`; ok = false for any other source, e.g. one
+// generated with another version of the header (a stale shader manifest entry).
 vulkan_sources :: proc(
 	fragment_source: string,
 	allocator := context.allocator,
 ) -> (
 	vertex, fragment: string,
+	ok: bool,
 ) {
 	header_batched := batched_source(FRAGMENT_HEADER, context.temp_allocator)
 	rest: string
@@ -49,7 +51,7 @@ vulkan_sources :: proc(
 		rest = fragment_source[len(header_batched):]
 		header_vk = batched_source(FRAGMENT_HEADER_VK, context.temp_allocator)
 	case:
-		panic("vfx: vulkan_sources needs a generated look shader")
+		return
 	}
 	vertex = VERTEX_SHADER_VK
 	if strings.has_prefix(rest, INSTANCED_MARKER) {
@@ -70,11 +72,12 @@ vulkan_sources :: proc(
 			context.temp_allocator,
 		)
 	}
-	return vertex, strings.concatenate({header_vk, rest}, allocator)
+	return vertex, strings.concatenate({header_vk, rest}, allocator), true
 }
 
 // library_test_source for Vulkan
 library_test_source_vk :: proc(allocator := context.temp_allocator) -> string {
-	_, fragment := vulkan_sources(library_test_source(context.temp_allocator), allocator)
+	_, fragment, ok := vulkan_sources(library_test_source(context.temp_allocator), allocator)
+	assert(ok)
 	return fragment
 }
