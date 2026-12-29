@@ -92,7 +92,7 @@
   <text class="t-title" x="604" y="64">DrawList</text>
   <text class="t-sub" x="604" y="86">records: vec4s per</text>
   <text class="t-sub" x="604" y="104">instance; steps: draw</text>
-  <text class="t-sub" x="604" y="122">calls, raylib draws</text>
+  <text class="t-sub" x="604" y="122">calls, 2D draws</text>
 
   <rect class="box" x="780" y="40" width="200" height="100" rx="8"/>
   <text class="t-title" x="794" y="64">submit_draws</text>
@@ -109,7 +109,7 @@
   <polyline class="ln-hot" points="820,140 820,158 435,158 435,258" marker-end="url(#f3-h)"/>
   <text class="t-label-hot" x="628" y="153" text-anchor="middle">① upload every record, once per list</text>
   <polyline class="ln-hot" points="930,140 930,196 665,196 665,258" marker-end="url(#f3-h)"/>
-  <text class="t-label-hot" x="797" y="214" text-anchor="middle">② glDrawArraysInstanced, once per call</text>
+  <text class="t-label-hot" x="797" y="214" text-anchor="middle">② one instanced draw per call</text>
 
   <!-- GPU side -->
   <text class="t-label" x="20" y="282">Each call runs one program:</text>

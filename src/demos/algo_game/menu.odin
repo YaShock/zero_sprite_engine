@@ -7,7 +7,6 @@ package main
 import eng "../../engine"
 import fx "../../engine/vfx"
 import "core:math"
-import rl "vendor:raylib"
 
 MENU_YES :: 0
 MENU_NO :: 1
@@ -51,10 +50,24 @@ init_menu :: proc() {
 	menu.panel = eng.add_entity(menu_panel_look(), {}, {1, 1}, {z_index = LAYER_MENU})
 	for i in 0 ..< 2 {
 		menu.buttons[i] = eng.add_entity(menu_button_look(), {}, {1, 1}, {z_index = LAYER_MENU})
-		menu.labels[i] = eng.add_text("Yes" if i == MENU_YES else "No", {}, 20, SCORE, LAYER_MENU_TEXT, .Center)
+		menu.labels[i] = eng.add_text(
+			"Yes" if i == MENU_YES else "No",
+			{},
+			20,
+			SCORE,
+			LAYER_MENU_TEXT,
+			.Center,
+		)
 	}
 	menu.title = eng.add_text("Quit the game?", {}, 20, SCORE, LAYER_MENU_TEXT, .Center)
-	menu.keys = eng.add_text("Enter: choose     Esc: back to the game", {}, 14, TEXT, LAYER_MENU_TEXT, .Center)
+	menu.keys = eng.add_text(
+		"Enter: choose     Esc: back to the game",
+		{},
+		14,
+		TEXT,
+		LAYER_MENU_TEXT,
+		.Center,
+	)
 	show_menu(false)
 }
 
@@ -71,7 +84,7 @@ show_menu :: proc(open: bool) {
 // the frame it closes, so the key or click that closed it isn't taken as thrust.
 update_menu :: proc() -> bool {
 	if !menu.open {
-		if !rl.IsKeyPressed(.ESCAPE) {
+		if !eng.key_pressed(.ESCAPE) {
 			return false
 		}
 		show_menu(true)
@@ -92,22 +105,22 @@ update_menu :: proc() -> bool {
 		menu.choice = hovered
 	}
 	menu.mouse = mouse
-	for key in ([?]rl.KeyboardKey{.LEFT, .RIGHT, .UP, .DOWN, .TAB, .A, .D}) {
-		if rl.IsKeyPressed(key) {
+	for key in ([?]eng.Key{.LEFT, .RIGHT, .UP, .DOWN, .TAB, .A, .D}) {
+		if eng.key_pressed(key) {
 			menu.choice = 1 - menu.choice
 		}
 	}
 	chosen := -1
-	if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) || rl.IsKeyPressed(.SPACE) {
+	if eng.key_pressed(.ENTER) || eng.key_pressed(.KP_ENTER) || eng.key_pressed(.SPACE) {
 		chosen = menu.choice
 	}
-	if rl.IsMouseButtonPressed(.LEFT) && hovered >= 0 {
+	if eng.mouse_pressed(.LEFT) && hovered >= 0 {
 		chosen = hovered
 	}
-	if rl.IsKeyPressed(.Y) {
+	if eng.key_pressed(.Y) {
 		chosen = MENU_YES
 	}
-	if rl.IsKeyPressed(.N) || rl.IsKeyPressed(.ESCAPE) {
+	if eng.key_pressed(.N) || eng.key_pressed(.ESCAPE) {
 		chosen = MENU_NO
 	}
 	switch chosen {

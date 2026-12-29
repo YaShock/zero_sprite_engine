@@ -39,11 +39,11 @@ ShaderEntry :: struct {
 // One linked variant of a look shader (see vfx.batched_source) and its uniform locations.
 @(private)
 LookProgram :: struct {
-	shader:         rl.Shader,
-	loc_modelview:  i32,
-	loc_projection: i32,
-	loc_time:       i32,
-	loc_px:         i32,
+	shader:          rl.Shader,
+	loc_modelview:   i32,
+	loc_projection:  i32,
+	loc_time:        i32,
+	loc_px:          i32,
 	// Scene lights (only in shaders using vfx.lit_scene; -1 otherwise)
 	loc_light_count: i32,
 	loc_light_pos:   i32,
@@ -79,7 +79,10 @@ make_material :: proc(look: vfx.Expr, loc := #caller_location) -> Material {
 // Such looks are often drawn several to a call, so the batched variant is compiled too.
 precompile :: proc(look: vfx.Expr, loc := #caller_location) {
 	m := make_material(look, loc)
-	call_program(&shader_cache.entries[m.shader], DrawCall{count = 2, instanced = shader_cache.entries[m.shader].program.instances[1] > 0})
+	call_program(
+		&shader_cache.entries[m.shader],
+		DrawCall{count = 2, instanced = shader_cache.entries[m.shader].program.instances[1] > 0},
+	)
 	delete_material(m)
 }
 
@@ -95,7 +98,10 @@ try_make_material :: proc(look: vfx.Expr, label := "") -> (m: Material, err: str
 	idx, found := shader_cache.by_key[layout.key]
 	if !found {
 		prog := vfx.compile(look, context.temp_allocator, engine.bake_constants)
-		assert(slice.equal(prog.defaults, layout.defaults), "vfx: layout() disagrees with compile() on the parameter slots")
+		assert(
+			slice.equal(prog.defaults, layout.defaults),
+			"vfx: layout() disagrees with compile() on the parameter slots",
+		)
 		loaded: bool
 		idx, err, loaded = load_shader(prog, label)
 		if !loaded {
@@ -104,12 +110,14 @@ try_make_material :: proc(look: vfx.Expr, label := "") -> (m: Material, err: str
 		}
 		shader_cache.by_key[layout.key] = idx
 	}
-	m = Material{shader = idx, params = layout.defaults}
+	m = Material {
+		shader = idx,
+		params = layout.defaults,
+	}
 	if size := shader_cache.entries[idx].program.data_size; size > 0 {
 		rows := (size + 4 * DATA_TEXTURE_WIDTH - 1) / (4 * DATA_TEXTURE_WIDTH)
 		m.data = make([]f32, rows * 4 * DATA_TEXTURE_WIDTH)
-		image := rl.Image{raw_data(m.data), DATA_TEXTURE_WIDTH, i32(rows), 1, .UNCOMPRESSED_R32G32B32A32}
-		m.texture = rl.LoadTextureFromImage(image)
+		m.texture = gfx_load_data_texture(m.data, DATA_TEXTURE_WIDTH, i32(rows))
 	}
 	return m, "", true
 
@@ -142,6 +150,10 @@ load_look_shader :: proc(source, label: string) -> (shader: rl.Shader, err: stri
 			append(&profiler.late_compiles, LateCompile{strings.clone(label), ms})
 		}
 	}
+	when VULKAN_BUILD {if engine.backend == .Vulkan {
+			id, vk_err, vk_ok := vk_load_program(source)
+			return rl.Shader{id = id}, vk_err, vk_ok
+		}}
 	if id := load_cached_program(vertex, source); id != 0 {
 		return rl.Shader{id = id}, "", true
 	}
@@ -164,6 +176,10 @@ load_look_shader :: proc(source, label: string) -> (shader: rl.Shader, err: stri
 // compiled (and saved there).
 @(private)
 load_glsl :: proc(source: string) -> (rl.Shader, bool) {
+	when VULKAN_BUILD {if engine.backend == .Vulkan {
+			id, _, ok := vk_load_program(source)
+			return rl.Shader{id = id}, ok
+		}}
 	vertex := vfx.vertex_shader_of(source)
 	// A cached program needs no raylib locations: looks set their uniforms by name and are
 	// drawn without raylib.
@@ -175,7 +191,10 @@ load_glsl :: proc(source: string) -> (rl.Shader, bool) {
 
 @(private)
 compile_glsl :: proc(vertex, fragment: string) -> (rl.Shader, bool) {
-	shader := rl.LoadShaderFromMemory(strings.clone_to_cstring(vertex, context.temp_allocator), strings.clone_to_cstring(fragment, context.temp_allocator))
+	shader := rl.LoadShaderFromMemory(
+		strings.clone_to_cstring(vertex, context.temp_allocator),
+		strings.clone_to_cstring(fragment, context.temp_allocator),
+	)
 	if !rl.IsShaderValid(shader) || shader.id == rlGetShaderIdDefault() {
 		return shader, false
 	}
@@ -185,9 +204,19 @@ compile_glsl :: proc(vertex, fragment: string) -> (rl.Shader, bool) {
 
 @(private)
 add_shader_entry :: proc(shader: rl.Shader, temp: vfx.Program, label: string) -> int {
-	append(&shader_cache.entries, ShaderEntry{program = vfx.clone_program(temp), label = strings.clone(label), stride = 3 + len(temp.defaults) / 4})
+	append(
+		&shader_cache.entries,
+		ShaderEntry {
+			program = vfx.clone_program(temp),
+			label = strings.clone(label),
+			stride = 3 + len(temp.defaults) / 4,
+		},
+	)
 	entry := &shader_cache.entries[len(shader_cache.entries) - 1]
-	assert(entry.stride <= INSTANCE_VEC4S, "vfx: a look's parameters don't fit in an instance record")
+	assert(
+		entry.stride <= INSTANCE_VEC4S,
+		"vfx: a look's parameters don't fit in an instance record",
+	)
 	for s, i in entry.program.params {
 		entry.slot_of[s.name] = i
 	}
@@ -197,6 +226,8 @@ add_shader_entry :: proc(shader: rl.Shader, temp: vfx.Program, label: string) ->
 
 @(private)
 make_look_program :: proc(shader: rl.Shader, entry: ShaderEntry) -> LookProgram {
+	// Vulkan: the program's uniforms are push constants and blocks (vk_draw_instances)
+	when VULKAN_BUILD {if engine.backend == .Vulkan {return {shader = shader, lights_frame = -1}}}
 	// Uniforms are looked up by name: a program from the program cache has no raylib locations.
 	uniform :: proc(id: u32, name: cstring) -> i32 {return gl.GetUniformLocation(id, name)}
 	id := shader.id
@@ -220,7 +251,11 @@ make_look_program :: proc(shader: rl.Shader, entry: ShaderEntry) -> LookProgram 
 	gl.Uniform1i(uniform(id, "u_data"), DATA_UNIT)
 	gl.Uniform1i(uniform(id, "u_layer"), LAYER_UNIT)
 	gl.Uniform1i(uniform(id, "u_layer2"), LAYER2_UNIT)
-	gl.Uniform2i(uniform(id, "u_instances"), i32(entry.program.instances[0]), i32(entry.program.instances[1]))
+	gl.Uniform2i(
+		uniform(id, "u_instances"),
+		i32(entry.program.instances[0]),
+		i32(entry.program.instances[1]),
+	)
 	gl.UseProgram(0)
 	gl.UniformBlockBinding(id, gl.GetUniformBlockIndex(id, "Instances"), INSTANCE_BINDING)
 	return p
@@ -235,7 +270,10 @@ call_program :: proc(entry: ^ShaderEntry, call: DrawCall) -> ^LookProgram {
 		return &entry.single
 	}
 	if entry.batched.shader.id == 0 {
-		shader, err, ok := load_look_shader(vfx.batched_source(entry.program.source, context.temp_allocator), entry.label)
+		shader, err, ok := load_look_shader(
+			vfx.batched_source(entry.program.source, context.temp_allocator),
+			entry.label,
+		)
 		if !ok {
 			fmt.eprintln(err)
 			panic("vfx: the batched variant of a look shader failed to compile")
@@ -249,7 +287,7 @@ delete_material :: proc(m: Material) {
 	delete(m.params)
 	if m.data != nil {
 		delete(m.data)
-		rl.UnloadTexture(m.texture)
+		gfx_unload_texture(m.texture)
 	}
 }
 
@@ -298,9 +336,9 @@ look_label_at :: proc(look: vfx.Expr, loc: runtime.Source_Code_Location) -> stri
 unload_materials :: proc() {
 	for &e in shader_cache.entries {
 		delete(e.slot_of)
-		rl.UnloadShader(e.single.shader)
+		gfx_unload_look_shader(e.single.shader)
 		if e.batched.shader.id != 0 {
-			rl.UnloadShader(e.batched.shader)
+			gfx_unload_look_shader(e.batched.shader)
 		}
 		vfx.delete_program(e.program)
 		delete(e.label)
@@ -313,7 +351,14 @@ unload_materials :: proc() {
 }
 
 @(private)
-find_param :: proc(id: int, name: string, writing := true) -> (params: []f32, slot: vfx.ParamSlot) {
+find_param :: proc(
+	id: int,
+	name: string,
+	writing := true,
+) -> (
+	params: []f32,
+	slot: vfx.ParamSlot,
+) {
 	e := get_entity(id)
 	e.cache.dirty ||= writing
 	m := &e.drawable.(Material)
@@ -454,7 +499,13 @@ draw_material_at :: proc(
 }
 
 @(private)
-draw_now :: proc(m: ^Material, center, size: Vector2, pad, quad_scale, px, age, rotation: f32, blend: BlendMode, origin: Vector2) {
+draw_now :: proc(
+	m: ^Material,
+	center, size: Vector2,
+	pad, quad_scale, px, age, rotation: f32,
+	blend: BlendMode,
+	origin: Vector2,
+) {
 	list := DrawList {
 		records = make([dynamic][4]f32, context.temp_allocator),
 		steps   = make([dynamic]DrawStep, context.temp_allocator),
@@ -467,7 +518,14 @@ draw_now :: proc(m: ^Material, center, size: Vector2, pad, quad_scale, px, age, 
 // maps virtual units to the current drawing space and `px` is the size of one target pixel
 // in virtual units (for anti-aliasing).
 @(private)
-add_instance :: proc(list: ^DrawList, m: ^Material, center, size: Vector2, pad, quad_scale, px, age, rotation: f32, blend: BlendMode, origin: Vector2) {
+add_instance :: proc(
+	list: ^DrawList,
+	m: ^Material,
+	center, size: Vector2,
+	pad, quad_scale, px, age, rotation: f32,
+	blend: BlendMode,
+	origin: Vector2,
+) {
 	entry := &shader_cache.entries[m.shader]
 	instanced := entry.program.instances[1] > 0
 	if instanced && m.instances == 0 {
@@ -478,7 +536,12 @@ add_instance :: proc(list: ^DrawList, m: ^Material, center, size: Vector2, pad, 
 	call: ^DrawCall
 	if len(list.steps) > 0 && !instanced {
 		last, is_call := &list.steps[len(list.steps) - 1].(DrawCall)
-		if is_call && last.shader == m.shader && last.blend == blend && last.px == px && last.texture == m.texture.id && len(list.records) - last.first + stride <= INSTANCE_VEC4S {
+		if is_call &&
+		   last.shader == m.shader &&
+		   last.blend == blend &&
+		   last.px == px &&
+		   last.texture == m.texture.id &&
+		   len(list.records) - last.first + stride <= INSTANCE_VEC4S {
 			call = last
 		}
 	}
@@ -486,7 +549,17 @@ add_instance :: proc(list: ^DrawList, m: ^Material, center, size: Vector2, pad, 
 		for len(list.records) % instances.align != 0 {
 			append(&list.records, [4]f32{})
 		}
-		append(&list.steps, DrawCall{shader = m.shader, blend = blend, px = px, first = len(list.records), texture = m.texture.id, instanced = instanced})
+		append(
+			&list.steps,
+			DrawCall {
+				shader = m.shader,
+				blend = blend,
+				px = px,
+				first = len(list.records),
+				texture = m.texture.id,
+				instanced = instanced,
+			},
+		)
 		call = &list.steps[len(list.steps) - 1].(DrawCall)
 	}
 	extent := size + 2 * pad
@@ -496,7 +569,10 @@ add_instance :: proc(list: ^DrawList, m: ^Material, center, size: Vector2, pad, 
 	append(&list.records, [4]f32{size.x, size.y, rot, age})
 	append(&list.records, [4]f32{extent.x, extent.y, origin.x, origin.y})
 	for i := 0; i < len(m.params); i += 4 {
-		append(&list.records, [4]f32{m.params[i], m.params[i + 1], m.params[i + 2], m.params[i + 3]})
+		append(
+			&list.records,
+			[4]f32{m.params[i], m.params[i + 1], m.params[i + 2], m.params[i + 3]},
+		)
 	}
 	if instanced {
 		call.count = m.instances
@@ -521,15 +597,27 @@ upload_data :: proc(m: ^Material) {
 	// 4 values per texel, DATA_TEXTURE_WIDTH texels per row
 	row_values := 4 * DATA_TEXTURE_WIDTH
 	first, last := m.dirty_lo / row_values, (m.dirty_hi - 1) / row_values
-	rows := rl.Rectangle{0, f32(first), DATA_TEXTURE_WIDTH, f32(last - first + 1)}
-	rl.UpdateTextureRec(m.texture, rows, &m.data[first * row_values])
+	count := last - first + 1
+	gfx_update_data_rows(
+		m.texture,
+		i32(first),
+		i32(count),
+		m.data[first * row_values:][:count * row_values],
+	)
 	m.dirty_lo, m.dirty_hi = 0, 0
 }
 
 // The box around the quads of an instanced look's records, in the drawing space of the
 // entity at `pos` (rotation in degrees); ok = false when it draws nothing.
 @(private)
-instances_bounds :: proc(m: ^Material, pos: Vector2, rotation: f32) -> (lo, hi: Vector2, ok: bool) {
+instances_bounds :: proc(
+	m: ^Material,
+	pos: Vector2,
+	rotation: f32,
+) -> (
+	lo, hi: Vector2,
+	ok: bool,
+) {
 	prog := &shader_cache.entries[m.shader].program
 	if m.instances == 0 {
 		return
@@ -559,10 +647,10 @@ submit_draws :: proc(list: ^DrawList) {
 			entry := &shader_cache.entries[s.shader]
 			program := call_program(entry, s)
 			gpu_stamp_pending()
-			rlDrawRenderBatchActive() // raylib's queued draws come first
-			begin_blend(s.blend)
+			gfx_flush() // the batched 2D draws come first
+			gfx_begin_blend(s.blend)
 			draw_instances(entry, program, s)
-			end_blend(s.blend)
+			gfx_end_blend(s.blend)
 			gpu_stamp(s.shader, s.pixels)
 			profiler.frame_draws += 1
 		case RaylibDraw:
@@ -580,39 +668,21 @@ submit_draws :: proc(list: ^DrawList) {
 }
 
 @(private)
-begin_blend :: proc(blend: BlendMode) {
-	switch blend {
-	case .Alpha:
-	case .Additive:
-		rl.BeginBlendMode(.ADDITIVE)
-	case .Premultiplied:
-		rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
-	case .Max:
-		// raylib has no max mode: its additive mode, with the equation switched to max
-		rl.BeginBlendMode(.ADDITIVE)
-		gl.BlendEquation(gl.MAX)
-	}
-}
-
-@(private)
-end_blend :: proc(blend: BlendMode) {
-	if blend == .Max {
-		gl.BlendEquation(gl.FUNC_ADD)
-	}
-	if blend != .Alpha {
-		rl.EndBlendMode()
-	}
-}
-
-@(private)
 draw_cached :: proc(e: ^Entity, m: ^Material) {
 	texture := e.cache.texture.texture
 	extent := e.size + 2 * e.pad
 	gpu_stamp_pending()
-	begin_blend(e.blend)
-	source := rl.Rectangle{0, 0, f32(texture.width), -f32(texture.height)} // render textures are upside down
-	rl.DrawTexturePro(texture, source, {e.pos.x, e.pos.y, extent.x, extent.y}, extent / 2, e.rotation, rl.WHITE)
-	end_blend(e.blend)
+	gfx_begin_blend(e.blend)
+	source := rl.Rectangle{0, 0, f32(texture.width), -f32(texture.height)} // targets are upside down
+	gfx_draw_texture_pro(
+		texture,
+		source,
+		{e.pos.x, e.pos.y, extent.x, extent.y},
+		extent / 2,
+		e.rotation,
+		rl.WHITE,
+	)
+	gfx_end_blend(e.blend)
 	gpu_stamp(m.shader, f32(texture.width * texture.height))
 	profiler.frame_draws += 1
 }
@@ -632,18 +702,17 @@ refresh_caches :: proc() {
 		w, h := i32(math.ceil(extent.x * scale)), i32(math.ceil(extent.y * scale))
 		if c.texture.id == 0 || c.texture.texture.width != w || c.texture.texture.height != h {
 			if c.texture.id != 0 {
-				rl.UnloadRenderTexture(c.texture)
+				gfx_unload_target(c.texture)
 			}
-			c.texture = rl.LoadRenderTexture(w, h)
-			rl.SetTextureFilter(c.texture.texture, .BILINEAR)
+			c.texture = gfx_load_target(w, h, false)
 		}
-		rl.BeginTextureMode(c.texture)
-		rl.ClearBackground({0, 0, 0, 0})
+		gfx_begin_target(c.texture)
+		gfx_clear({0, 0, 0, 0})
 		// Write the shader's color and alpha as they are, not blended over the cleared texture.
-		rlDisableColorBlend()
+		gfx_color_blend(false)
 		draw_now(m, {f32(w), f32(h)} / 2, e.size, e.pad, scale, 1 / scale, 0, 0, .Alpha, e.pos)
-		rlEnableColorBlend()
-		rl.EndTextureMode()
+		gfx_color_blend(true)
+		gfx_end_target()
 		c.scale, c.dirty = scale, false
 	}
 }

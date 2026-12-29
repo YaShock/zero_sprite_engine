@@ -2,7 +2,7 @@
 
 Each entry records a commit with the engine's own profiler results, so performance changes are visible commit by commit.
 
-**How the numbers are measured.** `src/tools/benchmark.sh <label>` runs every demo for 20 s with `ZSE_PROFILE_SECONDS=20` on a virtual X display (see "Run headlessly" in `CLAUDE.md`). To compare two versions, run them alternately, twice each, in one session (the previous commit from a `git worktree`): the laptop heats up over a session, and runs taken minutes apart differ more than most changes do. Tables show the average of both runs and the worst frame of either. Breakout and Galcon get no input, so they measure the serve scene and the title screen; the tower defense run includes its first wave (at 12 s).
+**How the numbers are measured.** `src/tools/benchmark.sh <label>` runs every demo for 20 s with `ZSE_PROFILE_SECONDS=20` on a virtual X display (see "Run headlessly" in `CLAUDE.md`). To compare two versions, run them alternately, twice each, in one session (the previous commit from a `git worktree`): the laptop heats up over a session, and runs taken minutes apart differ more than most changes do. Tables show the average of both runs and the worst frame of either, and hitches in both runs together. Since the Vulkan backend entry, every game plays itself under `ZSE_PROFILE_SECONDS` (autoplay, fixed seed): Breakout plays, Galcon runs a 3-bot game, tower defense builds towers and calls waves. In earlier entries Breakout and Galcon got no input, so they measured the serve scene and the title screen, and the tower defense run included only its first wave (at 12 s); `ZSE_AUTOPLAY=off` measures that way again, for comparisons with those commits.
 
 - GPU time per frame, startup time and shader compiles are representative, though GPU time drifts with the GPU's clock speed (by up to 2× within one session so far), so only compare entries measured side by side.
 - FPS and CPU usage are not representative: presenting through the virtual display copies every frame back to system memory, which caps Breakout (set to 120 FPS) at about 75 FPS and keeps a CPU core busy. They are still comparable between versions measured the same way.
@@ -10,7 +10,66 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Merge AlgoGame and Light Room with their engine branch
+## Add a Vulkan backend and autoplay for benchmarks
+
+- Renderer boundary: every window, drawing, texture and render-target call the engine makes goes through `gfx_*` procedures (`gfx.odin`), and games read input, time and monitors through `eng.*` (`window.odin`) instead of raylib, so they run on either backend. All demos were ported. On OpenGL nothing changes: screenshots at a fixed time step are pixel-identical to the previous commit in Breakout, tower defense, Galcon and AlgoGame (Light Room and the stress test differ only in their FPS text).
+- Vulkan backend (`ZSE_BACKEND=vulkan`, Linux only; `vk_*.odin`): Vulkan 1.3 with dynamic rendering and push descriptors, two frames in flight, per-frame ring buffers, pipelines through a pipeline cache saved on disk, SPIR-V compiled with shaderc and cached on disk. It runs the same generated look code (`vfx.vulkan_sources` swaps the header and vertex shaders) and reproduces raylib's matrices, row order, quad corners and default font, so its frames match OpenGL's to rounding (1 of 255, mostly in noise textures). Validation (`ZSE_VALIDATE=on`) is clean in every demo, on NVIDIA and on lavapipe. `ZSE_GPU` picks the GPU. The flake provides the loader, shaderc and the validation layers. The editor stays on OpenGL (`InitOptions.opengl_only`).
+- Autoplay: under `ZSE_PROFILE_SECONDS` (or with `ZSE_AUTOPLAY=on`) Breakout, Galcon and tower defense play themselves on a fixed seed and start a new game after a win or a loss; `ZSE_AUTOPLAY=off` turns it off. Seeds: `BREAKOUT_SEED`, `GALCON_SEED`, `TOWER_DEFENSE_SEED`, `ALGO_SEED`, `ROOM_SEED`.
+- Scene time doesn't advance in the first two frames, whose frame time spans the startup. `ZSE_SHOT=<s>` saves a screenshot at scene time `<s>` and quits, in any game.
+- Source formatted with `odinfmt` (defaults; there is no `odinfmt.json`), and a Claude Code hook (`.claude/settings.json`) formats every `.odin` file Claude edits.
+
+Measured alternately with 5d3901d in one session, two rounds: the previous commit, this one with `ZSE_AUTOPLAY=off` (the same scenes as the previous commit), this one as committed (OpenGL, autoplay), and this one on Vulkan.
+
+OpenGL, with autoplay:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 75.8 | 13.82 / 17.11 / 46.33 | 2 | 2.09 | 99% | 54 | 0 (36 from manifest in 31 ms, 36 used) |
+| Tower defense | 54.0 | 18.64 / 22.11 / 28.61 | 0 | 3.52 | 96% | 105 | 0 (42 from manifest in 67 ms, 42 used) |
+| Galcon | 55.0 | 18.27 / 21.93 / 29.95 | 0 | 2.69 | 96% | 38 | 0 (29 from manifest in 10 ms, 29 used) |
+| AlgoGame | 50.4 | 20.21 / 25.19 / 37.04 | 0 | 3.11 | 100% | 67 | 0 (24 from manifest in 8 ms) |
+| Light Room | 34.8 | 30.45 / 33.89 / 42.61 | 0 | 5.06 | 100% | 212 | 0 (34 from manifest in 46 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 1.11 ms, `brick_look` 0.75 ms, `explosion_look` 0.21 ms; Tower defense: `enemy_look` 3.06 ms, `terrain_look` 0.15 ms; Galcon: `space_look` 1.94 ms, `planet_look` 0.62 ms; AlgoGame: `jelly_look` 0.96 ms, `light_splats_look` 0.34 ms; Light Room: `object_look` 1.59 ms, `room_look` 1.09 ms, `shadow_buffer_look` 0.72 ms.
+
+Vulkan, with autoplay:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 73.0 | 13.75 / 19.68 / 298.32 | 5 | 1.83 | 96% | 34 | 0 (36 from manifest in 4–11 ms) |
+| Tower defense | 57.5 | 17.19 / 21.86 / 52.40 | 2 | 1.04 | 92% | 48 | 0 (42 from manifest in 6–19 ms) |
+| Galcon | 53.5 | 19.00 / 23.16 / 33.80 | 0 | 2.52 | 94% | 30 | 0 (29 from manifest in 3–8 ms) |
+| AlgoGame | 46.3 | 22.35 / 28.57 / 45.65 | 1 | 3.71 | 96% | 71 | 0 (24 from manifest in 3–12 ms) |
+| Light Room | 32.6 | 32.38 / 39.34 / 48.21 | 0 | 5.51 | 98% | 190 | 0 (34 from manifest in 11–33 ms) |
+
+Compared with 5d3901d:
+
+- OpenGL, same scenes (`ZSE_AUTOPLAY=off` for Breakout, tower defense and Galcon; AlgoGame, Light Room and the stress test as committed, since they played themselves before too): GPU time per frame and FPS are within noise. GPU: Breakout 1.69 → 1.81 ms (the runs of each version spread from 1.40 to 1.98 ms), tower defense 2.19 → 2.10 ms, Galcon 2.12 → 2.14 ms, AlgoGame 3.13 → 3.11 ms, Light Room 5.05 → 5.06 ms, stress test 7.28 → 7.42 ms. FPS: 82.2 → 78.2 (one run of 5d3901d at 86.5, the other at 77.9), 56.3 → 56.2, 57.7 → 57.5, 50.8 → 50.4, 34.8 → 34.8, 32.6 → 31.9.
+- CPU time in `render` is slightly higher: 0.01–0.06 ms in the games (Breakout 0.475 → 0.491 ms, tower defense 0.672 → 0.683, Galcon 0.450 → 0.457, AlgoGame 1.250 → 1.312, Light Room 0.963 → 0.982) and 3.11 → 3.29 ms in the stress test (four runs of this commit: 3.18–3.41 ms; two of 5d3901d: 3.05 and 3.17 ms), spread over `batch` and the look draws, and overlapping the spread between runs. Most likely the extra `gfx_*` call and backend check in front of each raylib call, in the unoptimized build `odin run` makes; not profiled further.
+- Startup is 5–20 ms shorter (Breakout 78 → 58 ms, tower defense 110 → 98, Galcon 34 → 28, AlgoGame 77 → 67, Light Room 222 → 212), with the same shaders loaded from the manifest; not explained by this change.
+- What autoplay adds on OpenGL (this commit, autoplay on against off): Breakout's GPU time 1.81 → 2.09 ms (explosions), tower defense 2.10 → 3.52 ms (`enemy_look` 1.43 → 3.06 ms with more golems on the road), Galcon 2.14 → 2.69 ms (the planets and fleets of a game in progress, 3.5 → 19.2 draw calls a frame).
+
+Vulkan against OpenGL, the same autoplayed scenes:
+
+- CPU time in `render` is lower in all but Breakout: tower defense 0.73 → 0.61 ms, Galcon 0.73 → 0.60, AlgoGame 1.31 → 1.29, Light Room 0.98 → 0.94, stress test 3.28 → 2.29 ms (Breakout 0.56 → 0.67 ms, from one run whose `render` peaked at 72 ms; 0.47 ms in the other).
+- Startup is shorter (Breakout 54 → 34 ms, tower defense 105 → 48, Galcon 38 → 30, Light Room 212 → 190, stress test 79 → 72; AlgoGame 67 → 71): manifest shaders load as cached SPIR-V and cached pipelines.
+- GPU time differs by look in both directions: the stress test 7.49 → 4.93 ms, tower defense 3.52 → 1.04 ms (`enemy_look` 3.06 → 0.44 ms; on OpenGL it costs 3 ms for 0.01 Mpx a frame, so its OpenGL shader deserves a look), Breakout 2.09 → 1.83, Galcon 2.69 → 2.52, but AlgoGame 3.11 → 3.71 and Light Room 5.06 → 5.51 ms. The two backends time draws differently (timestamp queries in the command buffer against GL timer queries), so these are less certain than comparisons within a backend.
+- FPS is lower in AlgoGame (50.4 → 46.3) and Light Room (34.8 → 32.6), higher in tower defense and the stress test; under Xvfb every frame is copied back to system memory, which costs Vulkan more in `present`.
+- The first Vulkan run had hitches the second didn't (Breakout 5, worst frame 298 ms with a 72 ms `render`; tower defense 2, AlgoGame 1, stress test 1), most likely pipelines created on first use that weren't in the pipeline cache yet.
+
+Stress test, the average of two runs (5d3901d in parentheses; Vulkan in the last column):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms | Vulkan avg / p99 ms |
+|---|---|---|---|---|---|
+| 1. still variety | 400 | 12.3 | 22.7 (22.2) | 27.1 (25.4) | 21.3 / 27.6 |
+| 2. animated | 800 | 11.2 | 29.1 (29.3) | 35.4 (33.0) | 27.9 / 30.9 |
+| 3. movers and lights | 1,160 | 8.4 | 33.9 (33.1) | 40.6 (42.5) | 31.8 / 38.1 |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 34.9 (33.5) | 46.1 (40.2) | 34.6 / 40.6 |
+| 5. double load | 1,860 | 19.2 | 38.1 (37.3) | 43.0 (43.7) | 35.9 / 43.3 |
+
+Over the whole run: 591 → 590 draw calls per frame on OpenGL, 590 on Vulkan. GPU time per frame is higher in this session than in the previous entry for both versions (5d3901d measured 7.28 ms here, 97d46c3 4.85 ms in its own session), so only compare figures from the same entry.
+
+## 97d46c3 — Merge AlgoGame and Light Room with their engine branch
 
 Merges a branch that diverged at 8b14d71 (developed on Windows) with two new demos, adapting its engine changes to the instanced drawing and structure-keyed shader cache made here since.
 

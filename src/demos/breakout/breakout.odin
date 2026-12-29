@@ -6,6 +6,9 @@ import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:math/rand"
+import "core:os"
+import "core:strconv"
+import "core:time"
 import rl "vendor:raylib"
 
 SCREEN_WIDTH :: 960
@@ -37,6 +40,12 @@ PHYSICS_SUBSTEPS :: 4
 BALL_LIGHT_INTENSITY :: 0.9
 
 LIVES :: 3
+
+// Autoplay (eng.autoplay: benchmarks, ZSE_AUTOPLAY=on)
+AUTO_SEED :: 12345 // BREAKOUT_SEED overrides it
+AUTO_SERVE_DELAY :: 0.6 // seconds on the serve screen before launching
+AUTO_RESTART_DELAY :: 2.5 // seconds on the victory or defeat screen before a new game
+AUTO_MAX_OFFSET :: 0.85 // how far from the paddle's center it lets the ball land (1 = the end)
 
 // Layers, back to front.
 Z_BACKGROUND :: 0
@@ -80,18 +89,21 @@ Brick :: struct {
 }
 
 Game :: struct {
-	state:       GameState,
-	ball_light:  int,
-	paddle:      int,
-	ball:        int,
-	score_text:  int,
-	message:     int,
-	life_orbs:   [dynamic]int,
-	bricks:      [dynamic]Brick,
-	ball_vel:    eng.Vector2,
-	ball_speed:  f32,
-	score:       int,
-	last_mouse:  eng.Vector2,
+	state:      GameState,
+	ball_light: int,
+	paddle:     int,
+	ball:       int,
+	score_text: int,
+	message:    int,
+	life_orbs:  [dynamic]int,
+	bricks:     [dynamic]Brick,
+	ball_vel:   eng.Vector2,
+	ball_speed: f32,
+	score:      int,
+	last_mouse: eng.Vector2,
+	autoplay:   bool,
+	auto_timer: f32, // seconds in the current serve, victory or defeat screen
+	auto_aim:   int, // the brick (entity id) the autoplay aims the next bounce at, or -1
 }
 
 game: Game
@@ -107,8 +119,24 @@ create_level :: proc() {
 	// Cool ambient, a soft key light from the top left, and the ball glowing warm.
 	eng.clear_lights()
 	eng.set_ambient(AMBIENT_BLUE, 0.3)
-	eng.add_light({kind = .Directional, pos = {-0.6, -0.8}, height = 0.9, color = KEY_LIGHT, intensity = 0.8})
-	game.ball_light = eng.add_light({kind = .Point, height = 90, color = BALL_GLOW, intensity = BALL_LIGHT_INTENSITY, radius = 360})
+	eng.add_light(
+		{
+			kind = .Directional,
+			pos = {-0.6, -0.8},
+			height = 0.9,
+			color = KEY_LIGHT,
+			intensity = 0.8,
+		},
+	)
+	game.ball_light = eng.add_light(
+		{
+			kind = .Point,
+			height = 90,
+			color = BALL_GLOW,
+			intensity = BALL_LIGHT_INTENSITY,
+			radius = 360,
+		},
+	)
 
 	eng.add_entity(
 		wall_background_look(),
@@ -116,13 +144,28 @@ create_level :: proc() {
 		{SCREEN_WIDTH, SCREEN_HEIGHT},
 		{z_index = Z_BACKGROUND},
 	)
-	eng.add_entity(hud_band_look(), {SCREEN_WIDTH / 2, HUD_HEIGHT / 2}, {SCREEN_WIDTH, HUD_HEIGHT}, {z_index = Z_FRAME})
+	eng.add_entity(
+		hud_band_look(),
+		{SCREEN_WIDTH / 2, HUD_HEIGHT / 2},
+		{SCREEN_WIDTH, HUD_HEIGHT},
+		{z_index = Z_FRAME},
+	)
 
 	side_height := f32(SCREEN_HEIGHT - HUD_HEIGHT)
 	side_y := f32(HUD_HEIGHT) + side_height / 2
 	eng.add_entity(pipe_look(true), {WALL / 2, side_y}, {WALL, side_height}, {z_index = Z_FRAME})
-	eng.add_entity(pipe_look(true), {SCREEN_WIDTH - WALL / 2, side_y}, {WALL, side_height}, {z_index = Z_FRAME})
-	eng.add_entity(pipe_look(false), {SCREEN_WIDTH / 2, HUD_HEIGHT + WALL / 2}, {SCREEN_WIDTH, WALL}, {z_index = Z_FRAME})
+	eng.add_entity(
+		pipe_look(true),
+		{SCREEN_WIDTH - WALL / 2, side_y},
+		{WALL, side_height},
+		{z_index = Z_FRAME},
+	)
+	eng.add_entity(
+		pipe_look(false),
+		{SCREEN_WIDTH / 2, HUD_HEIGHT + WALL / 2},
+		{SCREEN_WIDTH, WALL},
+		{z_index = Z_FRAME},
+	)
 
 	for row in 0 ..< BRICK_ROWS {
 		kind := ROW_KINDS[row]
@@ -132,7 +175,12 @@ create_level :: proc() {
 				FIELD_LEFT + BRICK_MARGIN + BRICK_WIDTH * (f32(col) + 0.5),
 				BRICKS_TOP + BRICK_HEIGHT * (f32(row) + 0.5),
 			}
-			look := brick_look(kind, seed, fx.param("damage", f32(0)), fx.param("hit_time", f32(-100)))
+			look := brick_look(
+				kind,
+				seed,
+				fx.param("damage", f32(0)),
+				fx.param("hit_time", f32(-100)),
+			)
 			id := eng.add_entity(look, pos, {BRICK_WIDTH, BRICK_HEIGHT}, {z_index = Z_BRICKS})
 			eng.set_collider(id, eng.RectCollider{})
 			append(&game.bricks, Brick{id = id, kind = kind, hp = BRICK_HP[kind], seed = seed})
@@ -146,10 +194,20 @@ create_level :: proc() {
 	eng.precompile(spark_burst_look(SPARK_BLUE, 0, 1, 0, 14))
 	eng.precompile(shockwave_look(ALARM_RED, 500))
 
-	game.paddle = eng.add_entity(paddle_look(), {SCREEN_WIDTH / 2, PADDLE_Y}, PADDLE_SIZE, {z_index = Z_BRICKS, pad = 14})
+	game.paddle = eng.add_entity(
+		paddle_look(),
+		{SCREEN_WIDTH / 2, PADDLE_Y},
+		PADDLE_SIZE,
+		{z_index = Z_BRICKS, pad = 14},
+	)
 	eng.set_collider(game.paddle, eng.RectCollider{})
 
-	game.ball = eng.add_entity(ball_look(BALL_RADIUS), {}, {BALL_RADIUS * 2, BALL_RADIUS * 2}, {z_index = Z_BALL, pad = 48})
+	game.ball = eng.add_entity(
+		ball_look(BALL_RADIUS),
+		{},
+		{BALL_RADIUS * 2, BALL_RADIUS * 2},
+		{z_index = Z_BALL, pad = 48},
+	)
 	eng.set_collider(game.ball, eng.CircleCollider{radius = BALL_RADIUS})
 
 	for i in 0 ..< LIVES {
@@ -163,13 +221,21 @@ create_level :: proc() {
 	}
 
 	game.score_text = eng.add_text("", {24, HUD_HEIGHT / 2}, 24, TEXT_CREAM, Z_TEXT)
-	game.message = eng.add_text("", {SCREEN_WIDTH / 2, SCREEN_HEIGHT * 0.62}, 28, TEXT_LIGHT, Z_TEXT, .Center)
+	game.message = eng.add_text(
+		"",
+		{SCREEN_WIDTH / 2, SCREEN_HEIGHT * 0.62},
+		28,
+		TEXT_LIGHT,
+		Z_TEXT,
+		.Center,
+	)
 	update_score(0)
 	set_state(.Serve)
 }
 
 set_state :: proc(state: GameState) {
 	game.state = state
+	game.auto_timer = 0
 	eng.set_time_scale(0 if state == .Paused else 1)
 	messages := [GameState]string {
 		.Serve   = "SPACE to launch  -  A/D, arrows or mouse to move",
@@ -188,12 +254,16 @@ update_score :: proc(delta: int) {
 
 move_paddle :: proc(dt: f32) {
 	eng.profile_scope("move_paddle")
+	if game.autoplay {
+		auto_paddle(dt)
+		return
+	}
 	paddle := eng.get_entity(game.paddle)
 	dir: f32
-	if rl.IsKeyDown(.A) || rl.IsKeyDown(.LEFT) {
+	if eng.key_down(.A) || eng.key_down(.LEFT) {
 		dir -= 1
 	}
-	if rl.IsKeyDown(.D) || rl.IsKeyDown(.RIGHT) {
+	if eng.key_down(.D) || eng.key_down(.RIGHT) {
 		dir += 1
 	}
 	paddle.pos.x += dir * PADDLE_SPEED * dt
@@ -205,6 +275,60 @@ move_paddle :: proc(dt: f32) {
 	}
 	half := PADDLE_SIZE.x / 2
 	paddle.pos.x = clamp(paddle.pos.x, FIELD_LEFT + half, FIELD_RIGHT - half)
+}
+
+// Autoplay: moves the paddle, at most as fast as the keys do, to where the ball will come
+// down, placed so that the bounce sends the ball towards the aimed brick
+auto_paddle :: proc(dt: f32) {
+	paddle := eng.get_entity(game.paddle)
+	ball := eng.get_entity(game.ball)
+	target := paddle.pos.x
+	if game.state == .Playing && game.ball_vel.y > 0 {
+		land := landing_x(ball.pos, game.ball_vel)
+		offset: f32 // where on the paddle the ball should land, -1 to 1 (see step_ball)
+		if aim, ok := auto_aim_point(); ok {
+			angle := math.atan2(aim.x - land, PADDLE_Y - aim.y)
+			offset = clamp(angle / MAX_BOUNCE_ANGLE, -AUTO_MAX_OFFSET, AUTO_MAX_OFFSET)
+		}
+		target = land - offset * PADDLE_SIZE.x / 2
+	} else if game.state == .Playing {
+		target = ball.pos.x // on its way up: stay under it
+	}
+	step := PADDLE_SPEED * dt
+	half := PADDLE_SIZE.x / 2
+	paddle.pos.x = clamp(
+		paddle.pos.x + clamp(target - paddle.pos.x, -step, step),
+		FIELD_LEFT + half,
+		FIELD_RIGHT - half,
+	)
+}
+
+// Where a ball at `pos` moving down with `vel` reaches the paddle's top, bouncing off the side
+// walls on the way (bricks in its path aren't foreseen)
+landing_x :: proc(pos, vel: eng.Vector2) -> f32 {
+	y := f32(PADDLE_Y) - PADDLE_SIZE.y / 2 - BALL_RADIUS
+	x := pos.x + vel.x * max(y - pos.y, 0) / vel.y
+	lo, hi := f32(FIELD_LEFT + BALL_RADIUS), f32(FIELD_RIGHT - BALL_RADIUS)
+	w := hi - lo
+	u := math.mod(x - lo, 2 * w) // the walls mirror the path
+	if u < 0 {
+		u += 2 * w
+	}
+	return lo + (2 * w - u if u > w else u)
+}
+
+// The center of the brick the autoplay aims at, choosing a new one at random once it's gone
+auto_aim_point :: proc() -> (eng.Vector2, bool) {
+	if len(game.bricks) == 0 {
+		return {}, false
+	}
+	for b in game.bricks {
+		if b.id == game.auto_aim {
+			return eng.get_entity(b.id).pos, true
+		}
+	}
+	game.auto_aim = rand.choice(game.bricks[:]).id
+	return eng.get_entity(game.auto_aim).pos, true
 }
 
 launch_ball :: proc() {
@@ -258,6 +382,7 @@ step_ball :: proc(dt: f32) {
 			game.ball_vel = linalg.reflect(game.ball_vel, contact.normal)
 		}
 		eng.set_param(game.paddle, "hit_time", eng.time())
+		game.auto_aim = -1 // the next bounce aims at another brick
 		contact_point := eng.Vector2{ball.pos.x, paddle.pos.y - PADDLE_SIZE.y / 2}
 		eng.add_entity(
 			spark_burst_look(SPARK_BLUE, -math.PI / 2, 1.0, rand.float32() * 100, 14),
@@ -334,23 +459,24 @@ lose_ball :: proc(pos: eng.Vector2) {
 }
 
 on_update :: proc(dt: f32) {
+	game.auto_timer += dt
 	switch game.state {
 	case .Serve:
-		if rl.IsKeyPressed(.SPACE) || rl.IsMouseButtonPressed(.LEFT) {
+		if game.autoplay ? game.auto_timer >= AUTO_SERVE_DELAY : eng.key_pressed(.SPACE) || eng.mouse_pressed(.LEFT) {
 			launch_ball()
 		}
 	case .Playing:
-		if rl.IsKeyPressed(.SPACE) {
+		if !game.autoplay && eng.key_pressed(.SPACE) {
 			set_state(.Paused)
 			return
 		}
 	case .Paused:
-		if rl.IsKeyPressed(.SPACE) {
+		if eng.key_pressed(.SPACE) {
 			set_state(.Playing)
 		}
 		return
 	case .Won, .Lost:
-		if rl.IsKeyPressed(.R) {
+		if game.autoplay ? game.auto_timer >= AUTO_RESTART_DELAY : eng.key_pressed(.R) {
 			create_level()
 		}
 		return
@@ -390,6 +516,14 @@ main :: proc() {
 			resizable = true,
 		},
 	)
+	// Random launches, or with autoplay (or BREAKOUT_SEED) the same in every run
+	game.autoplay = eng.autoplay()
+	game.auto_aim = -1
+	if s, ok := strconv.parse_u64(os.get_env("BREAKOUT_SEED", context.temp_allocator)); ok {
+		rand.reset(s)
+	} else if game.autoplay {
+		rand.reset(AUTO_SEED)
+	}
 	create_level()
 	eng.run(on_update)
 }

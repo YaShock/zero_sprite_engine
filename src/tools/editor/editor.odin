@@ -72,15 +72,16 @@ main :: proc() {
 	check := slice.contains(os.args, "--check")
 	eng.init_context(
 		eng.InitOptions {
-			width = 1600,
-			height = 900,
-			fps = 60,
-			title = "VFX Editor",
-			num_layers = 1,
-			bg_color = BACKGROUND,
-			resizable = true,
-			match_window = true,
+			width              = 1600,
+			height             = 900,
+			fps                = 60,
+			title              = "VFX Editor",
+			num_layers         = 1,
+			bg_color           = BACKGROUND,
+			resizable          = true,
+			match_window       = true,
 			no_shader_manifest = true,
+			opengl_only        = true, // its UI is drawn with raylib (ui.odin)
 		},
 	)
 	app.zoom = 1
@@ -134,7 +135,13 @@ check_presets :: proc() -> bool {
 		}
 		script, script_err, parsed := fx.parse_script(string(data))
 		if !parsed {
-			fmt.eprintf("FAIL %s:%d:%d: %s\n", filepath.base(path), script_err.line, script_err.col, script_err.message)
+			fmt.eprintf(
+				"FAIL %s:%d:%d: %s\n",
+				filepath.base(path),
+				script_err.line,
+				script_err.col,
+				script_err.message,
+			)
 			all_ok = false
 			continue
 		}
@@ -144,7 +151,12 @@ check_presets :: proc() -> bool {
 			all_ok = false
 			continue
 		}
-		fmt.printf("ok   %-16s % 3d calls  % 2d params\n", filepath.base(path), script.nodes, len(script.params))
+		fmt.printf(
+			"ok   %-16s % 3d calls  % 2d params\n",
+			filepath.base(path),
+			script.nodes,
+			len(script.params),
+		)
 		eng.delete_material(m)
 	}
 	return all_ok
@@ -185,14 +197,18 @@ new_file :: proc() {
 		}
 		n += 1
 	}
-	editor_set_text(&app.editor, "// A new look\nsize 160 160\nparam radius = 50 in [10, 80] animate 3\n\nlet d = sd_circle(coord, radius)\nstack(mask(#ff8a3c, glow(d, 16)), mask(#fff3c4, fill(d)))\n")
+	editor_set_text(
+		&app.editor,
+		"// A new look\nsize 160 160\nparam radius = 50 in [10, 80] animate 3\n\nlet d = sd_circle(coord, radius)\nstack(mask(#ff8a3c, glow(d, 16)), mask(#fff3c4, fill(d)))\n",
+	)
 	app.modified = true
 	recompile()
 	restart()
 }
 
 save_file :: proc() {
-	if err := os.write_entire_file(app.path, transmute([]byte)editor_text(&app.editor)); err != nil {
+	if err := os.write_entire_file(app.path, transmute([]byte)editor_text(&app.editor));
+	   err != nil {
 		show_status(fmt.tprintf("can't save %s: %v", app.path, err))
 		return
 	}
@@ -244,7 +260,12 @@ recompile :: proc() {
 		}
 		for old in app.params {
 			s := old.spec
-			if s.name == sp.name && s.type == sp.type && s.default == sp.default && s.min == sp.min && s.max == sp.max && s.animate == sp.animate {
+			if s.name == sp.name &&
+			   s.type == sp.type &&
+			   s.default == sp.default &&
+			   s.min == sp.min &&
+			   s.max == sp.max &&
+			   s.animate == sp.animate {
 				state.value, state.playing = old.value, old.playing
 			}
 		}
@@ -351,7 +372,13 @@ draw :: proc() {
 draw_toolbar :: proc(r: rl.Rectangle) {
 	panel(r)
 	name := filepath.base(app.path)
-	label_clipped(fmt.tprintf("%s%s", name, " *" if app.modified else ""), 12, r.y + 14, SIDEBAR_W - 16, ACCENT)
+	label_clipped(
+		fmt.tprintf("%s%s", name, " *" if app.modified else ""),
+		12,
+		r.y + 14,
+		SIDEBAR_W - 16,
+		ACCENT,
+	)
 	x := f32(SIDEBAR_W) + 10
 	y := r.y + 8
 	bw: f32 = 86
@@ -392,7 +419,8 @@ draw_sidebar :: proc(r: rl.Rectangle) {
 	y := r.y + 44
 	for path, i in app.presets {
 		name := strings.trim_suffix(filepath.base(path), ".look")
-		if list_item({r.x + 4, y, r.width - 8, LINE + 6}, name, path == app.path) && path != app.path {
+		if list_item({r.x + 4, y, r.width - 8, LINE + 6}, name, path == app.path) &&
+		   path != app.path {
 			if app.modified && app.pending_open != i {
 				app.pending_open = i
 				show_status("unsaved changes: click the preset again to discard them")
@@ -422,13 +450,35 @@ draw_preview :: proc(r: rl.Rectangle) {
 		}
 	}
 	if app.has_look {
-		eng.draw_material_at(&app.material, center, app.look_size, app.pad, app.zoom, eng.time() - app.spawn_time, world_center = eng.Vector2{0, 0})
+		eng.draw_material_at(
+			&app.material,
+			center,
+			app.look_size,
+			app.pad,
+			app.zoom,
+			eng.time() - app.spawn_time,
+			world_center = eng.Vector2{0, 0},
+		)
 		// The logical size, as a faint frame.
 		s := app.look_size * app.zoom
-		rl.DrawRectangleLinesEx({center.x - s.x / 2, center.y - s.y / 2, s.x, s.y}, 1, {255, 255, 255, 40})
+		rl.DrawRectangleLinesEx(
+			{center.x - s.x / 2, center.y - s.y / 2, s.x, s.y},
+			1,
+			{255, 255, 255, 40},
+		)
 	}
 	rl.EndScissorMode()
-	label(fmt.tprintf("%.0f x %.0f   zoom %.0f%% (wheel)", app.look_size.x, app.look_size.y, app.zoom * 100), r.x + 10, r.y + r.height - LINE - 4, DIM)
+	label(
+		fmt.tprintf(
+			"%.0f x %.0f   zoom %.0f%% (wheel)",
+			app.look_size.x,
+			app.look_size.y,
+			app.zoom * 100,
+		),
+		r.x + 10,
+		r.y + r.height - LINE - 4,
+		DIM,
+	)
 	rl.DrawRectangleLinesEx(r, 1, PANEL_EDGE)
 }
 
@@ -456,13 +506,22 @@ draw_params :: proc(r: rl.Rectangle) {
 		case .Vec2:
 			value_text = fmt.tprintf("%.3g, %.3g", p.value[0], p.value[1])
 		case .Vec4:
-			c := [3]u8{u8(clamp(p.value[0], 0, 1) * 255), u8(clamp(p.value[1], 0, 1) * 255), u8(clamp(p.value[2], 0, 1) * 255)}
+			c := [3]u8 {
+				u8(clamp(p.value[0], 0, 1) * 255),
+				u8(clamp(p.value[1], 0, 1) * 255),
+				u8(clamp(p.value[2], 0, 1) * 255),
+			}
 			value_text = fmt.tprintf("#%02x%02x%02x", c[0], c[1], c[2])
 		}
 		button_w: f32 = 70 if p.spec.animate > 0 else 0
 		label_clipped(p.spec.name, x, y, width * 0.5)
 		label(value_text, x + width - button_w - 10 - text_width(value_text), y, DIM)
-		if p.spec.animate > 0 && button({x + width - button_w, y - 3, button_w, LINE + 2}, "hold" if p.playing else "play", !p.playing) {
+		if p.spec.animate > 0 &&
+		   button(
+			   {x + width - button_w, y - 3, button_w, LINE + 2},
+			   "hold" if p.playing else "play",
+			   !p.playing,
+		   ) {
 			p.playing = !p.playing
 		}
 		y += LINE + 4
@@ -475,16 +534,38 @@ draw_params :: proc(r: rl.Rectangle) {
 		case .Vec2:
 			half := (width - 16) / 2
 			for i in 0 ..< 2 {
-				p.value[i] = slider(index * 4 + i, {x + f32(i) * (half + 16), y, half, 14}, p.value[i], p.spec.min, p.spec.max)
+				p.value[i] = slider(
+					index * 4 + i,
+					{x + f32(i) * (half + 16), y, half, 14},
+					p.value[i],
+					p.spec.min,
+					p.spec.max,
+				)
 			}
 		case .Vec4:
-			swatch := rl.Color{u8(clamp(p.value[0], 0, 1) * 255), u8(clamp(p.value[1], 0, 1) * 255), u8(clamp(p.value[2], 0, 1) * 255), 255}
+			swatch := rl.Color {
+				u8(clamp(p.value[0], 0, 1) * 255),
+				u8(clamp(p.value[1], 0, 1) * 255),
+				u8(clamp(p.value[2], 0, 1) * 255),
+				255,
+			}
 			rl.DrawRectangleRec({x, y - 3, 30, 20}, swatch)
 			rl.DrawRectangleLinesEx({x, y - 3, 30, 20}, 1, PANEL_EDGE)
 			third := (width - 40 - 24) / 3
-			channel_colors := [3]rl.Color{{200, 70, 70, 255}, {70, 170, 80, 255}, {70, 110, 210, 255}}
+			channel_colors := [3]rl.Color {
+				{200, 70, 70, 255},
+				{70, 170, 80, 255},
+				{70, 110, 210, 255},
+			}
 			for i in 0 ..< 3 {
-				p.value[i] = slider(index * 4 + i, {x + 40 + f32(i) * (third + 12), y, third, 14}, p.value[i], 0, 1, channel_colors[i])
+				p.value[i] = slider(
+					index * 4 + i,
+					{x + 40 + f32(i) * (third + 12), y, third, 14},
+					p.value[i],
+					0,
+					1,
+					channel_colors[i],
+				)
 			}
 		}
 		if p.value != before {
@@ -553,7 +634,10 @@ call_at_cursor :: proc() -> (fx.Builtin, bool) {
 			}
 			end := i
 			start := end
-			for start > 0 && (text[start - 1] == '_' || (text[start - 1] >= 'a' && text[start - 1] <= 'z') || (text[start - 1] >= '0' && text[start - 1] <= '9')) {
+			for start > 0 &&
+			    (text[start - 1] == '_' ||
+					    (text[start - 1] >= 'a' && text[start - 1] <= 'z') ||
+					    (text[start - 1] >= '0' && text[start - 1] <= '9')) {
 				start -= 1
 			}
 			return fx.find_builtin(text[start:end])
@@ -572,12 +656,27 @@ draw_status :: proc(r: rl.Rectangle) {
 	case rl.GetTime() - app.status_time < 4 && app.status != "":
 		label(app.status, r.x + 12, y, ACCENT)
 	case:
-		label(fmt.tprintf("compiled: %d calls, %d params, %.1f ms", app.nodes, len(app.params), app.compile_ms), r.x + 12, y, SUCCESS)
+		label(
+			fmt.tprintf(
+				"compiled: %d calls, %d params, %.1f ms",
+				app.nodes,
+				len(app.params),
+				app.compile_ms,
+			),
+			r.x + 12,
+			y,
+			SUCCESS,
+		)
 	}
 	y += LINE
 	if b, found := call_at_cursor(); found {
 		label(fmt.tprintf("%s  -  %s", fx.builtin_signature(b), b.help), r.x + 12, y, FUNCTION)
 	} else {
-		label("Ctrl+S save   Ctrl+N new   Ctrl+R restart age   Ctrl+P pause   Ctrl+/ comment   Ctrl+Z / Ctrl+Y undo / redo", r.x + 12, y, DIM)
+		label(
+			"Ctrl+S save   Ctrl+N new   Ctrl+R restart age   Ctrl+P pause   Ctrl+/ comment   Ctrl+Z / Ctrl+Y undo / redo",
+			r.x + 12,
+			y,
+			DIM,
+		)
 	}
 }

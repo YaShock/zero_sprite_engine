@@ -1,0 +1,740 @@
+#+build !windows
+package engine
+
+// The Vulkan backend's drawing: pipelines, look shaders and their draws, and a 2D batch of
+// textured quads and lines that stands in for raylib's (text, layer images, cached looks,
+// the profiler's overlay), drawn with the same shaders, corners and triangles as raylib.
+
+import "core:fmt"
+import "core:hash"
+import "core:math"
+import "core:os"
+import "core:strings"
+import rl "vendor:raylib"
+import vk "vendor:vulkan"
+import "vfx"
+
+@(private)
+VkPipelineKey :: struct {
+	program:     u32, // a look shader's id; 0 for the 2D batch
+	shader:      ImageShader, // the 2D batch's fragment shader
+	lines:       bool,
+	blend:       BlendMode,
+	color_blend: bool,
+	float:       bool, // drawing into a half-float target
+}
+
+@(private)
+VkProgram :: struct {
+	fragment:  vk.ShaderModule,
+	instanced: bool,
+	live:      bool,
+}
+
+// ---------------------------------------------------------------------------------------
+// Pipelines
+
+@(private)
+init_pipeline_cache :: proc() {
+	info := vk.PipelineCacheCreateInfo {
+		sType = .PIPELINE_CACHE_CREATE_INFO,
+	}
+	if path := pipeline_cache_path(); path != "" {
+		if data, err := os.read_entire_file(path, context.temp_allocator); err == nil {
+			info.initialDataSize, info.pInitialData = len(data), raw_data(data)
+		}
+	}
+	if vk.CreatePipelineCache(vkx.device, &info, nil, &vkx.pipeline_cache) != .SUCCESS {
+		// A cache from another driver: start empty
+		info.initialDataSize, info.pInitialData = 0, nil
+		vk_check(
+			vk.CreatePipelineCache(vkx.device, &info, nil, &vkx.pipeline_cache),
+			"vkCreatePipelineCache",
+		)
+	}
+}
+
+@(private)
+pipeline_cache_path :: proc() -> string {
+	if shaderc.dir == "" {
+		return ""
+	}
+	id := fmt.tprintf(
+		"%s|%x|%x",
+		vkx.device_name,
+		vkx.props.driverVersion,
+		vkx.props.pipelineCacheUUID,
+	)
+	return fmt.tprintf("%s/pipelines-%016x.bin", shaderc.dir, hash.fnv64a(transmute([]u8)id))
+}
+
+@(private)
+save_pipeline_cache :: proc() {
+	path := pipeline_cache_path()
+	if path == "" || vkx.pipeline_cache == 0 {
+		return
+	}
+	size: int
+	vk.GetPipelineCacheData(vkx.device, vkx.pipeline_cache, &size, nil)
+	data := make([]u8, size, context.temp_allocator)
+	if vk.GetPipelineCacheData(vkx.device, vkx.pipeline_cache, &size, raw_data(data)) == .SUCCESS {
+		_ = os.write_entire_file(path, data[:size])
+	}
+}
+
+@(private)
+make_module :: proc(spirv: []u32) -> (m: vk.ShaderModule) {
+	vk_check(
+		vk.CreateShaderModule(
+			vkx.device,
+			&vk.ShaderModuleCreateInfo {
+				sType = .SHADER_MODULE_CREATE_INFO,
+				codeSize = len(spirv) * 4,
+				pCode = raw_data(spirv),
+			},
+			nil,
+			&m,
+		),
+		"vkCreateShaderModule",
+	)
+	return
+}
+
+// A shader of the engine's own: it must compile
+@(private)
+engine_module :: proc(source: string, kind: ShadercKind) -> vk.ShaderModule {
+	spirv, err, ok := compile_spirv(source, kind)
+	if !ok {
+		fmt.panicf("Vulkan: an engine shader failed to compile:\n%s\n%s", source, err)
+	}
+	return make_module(spirv)
+}
+
+@(private)
+pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
+	if p, ok := vkx.pipelines[key]; ok {
+		return p
+	}
+	stages: [2]vk.PipelineShaderStageCreateInfo
+	stages[0] = {
+		sType = .PIPELINE_SHADER_STAGE_CREATE_INFO,
+		stage = {.VERTEX},
+		pName = "main",
+	}
+	stages[1] = {
+		sType = .PIPELINE_SHADER_STAGE_CREATE_INFO,
+		stage = {.FRAGMENT},
+		pName = "main",
+	}
+	vertex_input := vk.PipelineVertexInputStateCreateInfo {
+		sType = .PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+	}
+	topology: vk.PrimitiveTopology = .TRIANGLE_STRIP
+	binding := vk.VertexInputBindingDescription {
+		binding   = 0,
+		stride    = size_of(VkSpriteVertex),
+		inputRate = .VERTEX,
+	}
+	attributes := [3]vk.VertexInputAttributeDescription {
+		{
+			location = 0,
+			binding = 0,
+			format = .R32G32_SFLOAT,
+			offset = u32(offset_of(VkSpriteVertex, pos)),
+		},
+		{
+			location = 1,
+			binding = 0,
+			format = .R32G32_SFLOAT,
+			offset = u32(offset_of(VkSpriteVertex, uv)),
+		},
+		{
+			location = 2,
+			binding = 0,
+			format = .R8G8B8A8_UNORM,
+			offset = u32(offset_of(VkSpriteVertex, color)),
+		},
+	}
+	if key.program == 0 {
+		stages[0].module = vkx.sprite_vertex
+		stages[1].module = vkx.sprite_fragment[key.shader]
+		vertex_input.vertexBindingDescriptionCount = 1
+		vertex_input.pVertexBindingDescriptions = &binding
+		vertex_input.vertexAttributeDescriptionCount = len(attributes)
+		vertex_input.pVertexAttributeDescriptions = &attributes[0]
+		topology = .LINE_LIST if key.lines else .TRIANGLE_LIST
+	} else {
+		p := vkx.programs[key.program - 1]
+		stages[0].module = vkx.look_vertex[1 if p.instanced else 0]
+		stages[1].module = p.fragment
+	}
+	assembly := vk.PipelineInputAssemblyStateCreateInfo {
+		sType    = .PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+		topology = topology,
+	}
+	viewport := vk.PipelineViewportStateCreateInfo {
+		sType         = .PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+		viewportCount = 1,
+		scissorCount  = 1,
+	}
+	raster := vk.PipelineRasterizationStateCreateInfo {
+		sType       = .PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+		polygonMode = .FILL,
+		cullMode    = {},
+		frontFace   = .COUNTER_CLOCKWISE,
+		lineWidth   = 1,
+	}
+	multisample := vk.PipelineMultisampleStateCreateInfo {
+		sType                = .PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+		rasterizationSamples = {._1},
+	}
+	// raylib's blend modes, the same factors for color and alpha
+	attachment := vk.PipelineColorBlendAttachmentState {
+		blendEnable    = b32(key.color_blend),
+		colorWriteMask = {.R, .G, .B, .A},
+		colorBlendOp   = .ADD,
+		alphaBlendOp   = .ADD,
+	}
+	src, dst: vk.BlendFactor
+	switch key.blend {
+	case .Alpha:
+		src, dst = .SRC_ALPHA, .ONE_MINUS_SRC_ALPHA
+	case .Additive:
+		src, dst = .SRC_ALPHA, .ONE
+	case .Premultiplied:
+		src, dst = .ONE, .ONE_MINUS_SRC_ALPHA
+	case .Max:
+		src, dst = .SRC_ALPHA, .ONE
+		attachment.colorBlendOp, attachment.alphaBlendOp = .MAX, .MAX
+	}
+	attachment.srcColorBlendFactor, attachment.dstColorBlendFactor = src, dst
+	attachment.srcAlphaBlendFactor, attachment.dstAlphaBlendFactor = src, dst
+	blend := vk.PipelineColorBlendStateCreateInfo {
+		sType           = .PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+		attachmentCount = 1,
+		pAttachments    = &attachment,
+	}
+	dynamic_states := [2]vk.DynamicState{.VIEWPORT, .SCISSOR}
+	dynamic_state := vk.PipelineDynamicStateCreateInfo {
+		sType             = .PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+		dynamicStateCount = 2,
+		pDynamicStates    = &dynamic_states[0],
+	}
+	format: vk.Format = .R16G16B16A16_SFLOAT if key.float else .R8G8B8A8_UNORM
+	rendering := vk.PipelineRenderingCreateInfo {
+		sType                   = .PIPELINE_RENDERING_CREATE_INFO,
+		colorAttachmentCount    = 1,
+		pColorAttachmentFormats = &format,
+	}
+	info := vk.GraphicsPipelineCreateInfo {
+		sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
+		pNext               = &rendering,
+		stageCount          = 2,
+		pStages             = &stages[0],
+		pVertexInputState   = &vertex_input,
+		pInputAssemblyState = &assembly,
+		pViewportState      = &viewport,
+		pRasterizationState = &raster,
+		pMultisampleState   = &multisample,
+		pColorBlendState    = &blend,
+		pDynamicState       = &dynamic_state,
+		layout              = vkx.layout,
+	}
+	p: vk.Pipeline
+	vk_check(
+		vk.CreateGraphicsPipelines(vkx.device, vkx.pipeline_cache, 1, &info, nil, &p),
+		"vkCreateGraphicsPipelines",
+	)
+	vkx.pipelines[key] = p
+	return p
+}
+
+@(private)
+bind_pipeline :: proc(key: VkPipelineKey) {
+	p := pipeline(key)
+	if p != vkx.bound {
+		vk.CmdBindPipeline(vk_cmd(), .GRAPHICS, p)
+		vkx.bound = p
+	}
+}
+
+@(private)
+target_is_float :: proc() -> bool {
+	return vkx.images[vkx.target - 1].format == .R16G16B16A16_SFLOAT
+}
+
+// ---------------------------------------------------------------------------------------
+// Look shaders
+
+// The program of a generated look shader (GL source, see vfx.vulkan_sources); err holds the
+// numbered Vulkan source and the compiler's log
+@(private)
+vk_load_program :: proc(source: string) -> (id: u32, err: string, ok: bool) {
+	vertex, fragment := vfx.vulkan_sources(source, context.temp_allocator)
+	instanced := vertex == vfx.VERTEX_INSTANCED_SHADER_VK
+	if vkx.look_vertex[0] == 0 {
+		vkx.look_vertex[0] = engine_module(vfx.VERTEX_SHADER_VK, .Vertex)
+		vkx.look_vertex[1] = engine_module(vfx.VERTEX_INSTANCED_SHADER_VK, .Vertex)
+	}
+	spirv, log, compiled := compile_spirv(fragment, .Fragment)
+	if !compiled {
+		sb := strings.builder_make(context.temp_allocator)
+		for line, i in strings.split_lines(fragment, context.temp_allocator) {
+			fmt.sbprintf(&sb, "%4d  %s\n", i + 1, line)
+		}
+		fmt.sbprintf(&sb, "\n%s", log)
+		return 0, strings.to_string(sb), false
+	}
+	append(
+		&vkx.programs,
+		VkProgram{fragment = make_module(spirv), instanced = instanced, live = true},
+	)
+	return u32(len(vkx.programs)), "", true
+}
+
+@(private)
+vk_unload_program :: proc(id: u32) {
+	if id == 0 || int(id) > len(vkx.programs) || !vkx.programs[id - 1].live {
+		return
+	}
+	for key, p in vkx.pipelines {
+		if key.program == id {
+			vk_discard({pipeline = p})
+			delete_key(&vkx.pipelines, key)
+		}
+	}
+	vk_discard({module = vkx.programs[id - 1].fragment})
+	vkx.programs[id - 1] = {}
+}
+
+// A look draw's push constants (vfx/glsl/header_vk.glsl)
+@(private)
+VkLookPush :: struct #packed {
+	modelview:  [16]f32,
+	projection: [16]f32,
+	screen:     [2]f32,
+	px:         f32,
+	time:       f32,
+	stride:     i32,
+	pad:        i32,
+	instances:  [2]i32,
+}
+
+#assert(size_of(VkLookPush) == 160)
+
+@(private)
+vk_upload_instances :: proc(records: [][4]f32) {
+	if len(records) == 0 {
+		return
+	}
+	size := len(records) * size_of([4]f32)
+	// Every draw binds a whole window of records, so there's a window of room after the last
+	buffer, offset, data := ring_alloc(
+		size + VK_INSTANCE_WINDOW,
+		int(vkx.props.limits.minUniformBufferOffsetAlignment),
+	)
+	copy(data[:size], ([^]u8)(raw_data(records))[:size])
+	vkx.instances = {buffer, offset}
+}
+
+// The frame's block of lights, written at the first look draw of the frame
+@(private)
+frame_block :: proc() -> VkBufferRange {
+	if vkx.frame_block_of != engine.frame {
+		l := light_uniforms()
+		buffer, offset, data := ring_alloc(
+			272,
+			int(vkx.props.limits.minUniformBufferOffsetAlignment),
+		)
+		block := ([^]f32)(data)
+		for i in 0 ..< MAX_LIGHTS {
+			for k in 0 ..< 4 {
+				block[i * 4 + k] = l.pos[i][k]
+				block[32 + i * 4 + k] = l.color[i][k]
+			}
+		}
+		block[64], block[65], block[66] = l.ambient[0], l.ambient[1], l.ambient[2]
+		([^]i32)(data)[67] = l.count
+		vkx.frame_block = {buffer, offset}
+		vkx.frame_block_of = engine.frame
+	}
+	return vkx.frame_block
+}
+
+@(private)
+vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: DrawCall) {
+	data := i32(call.texture) if call.texture != 0 else i32(vkx.white.id)
+	layer := i32(vkx.white.id)
+	layer2 := i32(vkx.white.id)
+	if l := entry.program.layer; l >= 0 {
+		layer = i32(layer_texture(l).id)
+	}
+	if l := entry.program.layer2; l >= 0 {
+		layer2 = i32(layer_texture(l).id)
+	}
+	vk_prepare_sampled(data)
+	vk_prepare_sampled(layer)
+	vk_prepare_sampled(layer2)
+	vk_flush()
+	vk_ensure_rendering()
+	block := frame_block()
+	bind_pipeline(
+		{
+			program = program.shader.id,
+			blend = vkx.blend,
+			color_blend = vkx.color_blend,
+			float = target_is_float(),
+		},
+	)
+	cmd := vk_cmd()
+	push := VkLookPush {
+		modelview  = vkx.modelview,
+		projection = vk_projection(),
+		screen     = {engine.width, engine.height},
+		px         = call.px,
+		time       = f32(engine.time),
+		stride     = i32(entry.stride),
+		instances  = {i32(entry.program.instances[0]), i32(entry.program.instances[1])},
+	}
+	vk.CmdPushConstants(cmd, vkx.layout, {.VERTEX, .FRAGMENT}, 0, size_of(push), &push)
+	buffers := [2]vk.DescriptorBufferInfo {
+		{
+			buffer = vkx.instances.buffer,
+			offset = vk.DeviceSize(vkx.instances.offset + call.first * size_of([4]f32)),
+			range = VK_INSTANCE_WINDOW,
+		},
+		{buffer = block.buffer, offset = vk.DeviceSize(block.offset), range = 272},
+	}
+	images := [3]vk.DescriptorImageInfo{image_info(data), image_info(layer), image_info(layer2)}
+	writes := [5]vk.WriteDescriptorSet {
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 0,
+			descriptorCount = 1,
+			descriptorType = .UNIFORM_BUFFER,
+			pBufferInfo = &buffers[0],
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 1,
+			descriptorCount = 1,
+			descriptorType = .UNIFORM_BUFFER,
+			pBufferInfo = &buffers[1],
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 2,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &images[0],
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 3,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &images[1],
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 4,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &images[2],
+		},
+	}
+	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vkx.layout, 0, len(writes), &writes[0])
+	vk.CmdDraw(cmd, 4, u32(call.count), 0, 0)
+}
+
+@(private)
+image_info :: proc(id: i32) -> vk.DescriptorImageInfo {
+	img := &vkx.images[id - 1]
+	return {
+		sampler = vkx.samplers[img.sampler],
+		imageView = img.view,
+		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
+	}
+}
+
+// ---------------------------------------------------------------------------------------
+// The 2D batch
+
+@(private)
+VkSpriteVertex :: struct {
+	pos:   [2]f32,
+	uv:    [2]f32,
+	color: [4]u8,
+}
+
+@(private)
+VkBatch :: struct {
+	texture: i32,
+	key:     VkPipelineKey,
+	buffer:  vk.Buffer,
+	offset:  int, // of the first vertex
+	count:   u32,
+}
+
+// The 2D batch's push constants
+@(private)
+VkSpritePush :: struct #packed {
+	mvp:       [16]f32,
+	step:      [2]f32,
+	threshold: f32,
+	pad:       f32,
+	weights:   [5]f32,
+}
+
+@(private)
+SPRITE_VERTEX :: `#version 450
+layout(location = 0) in vec2 a_pos;
+layout(location = 1) in vec2 a_uv;
+layout(location = 2) in vec4 a_color;
+layout(push_constant) uniform Push {
+	mat4 u_mvp;
+	vec2 u_step;
+	float u_threshold;
+	float u_pad;
+	float u_weights[5];
+};
+layout(location = 0) out vec2 fragTexCoord;
+layout(location = 1) out vec4 fragColor;
+void main() {
+	fragTexCoord = a_uv;
+	fragColor = a_color;
+	gl_Position = u_mvp * vec4(a_pos, 0.0, 1.0);
+}
+`
+
+@(private)
+SPRITE_HEADER :: `#version 450
+layout(push_constant) uniform Push {
+	mat4 u_mvp;
+	vec2 u_step;
+	float u_threshold;
+	float u_pad;
+	float u_weights[5];
+};
+layout(set = 0, binding = 2) uniform sampler2D texture0;
+layout(location = 0) in vec2 fragTexCoord;
+layout(location = 1) in vec4 fragColor;
+layout(location = 0) out vec4 finalColor;
+`
+
+// raylib's default shader
+@(private)
+SPRITE_FRAGMENT :: `void main() {
+	finalColor = texture(texture0, fragTexCoord) * fragColor;
+}
+`
+
+@(private)
+create_sprite_shaders :: proc() {
+	vkx.sprite_vertex = engine_module(SPRITE_VERTEX, .Vertex)
+	vkx.sprite_fragment[.None] = engine_module(SPRITE_HEADER + SPRITE_FRAGMENT, .Fragment)
+	// The GL versions' bodies (gpu.odin), after their declarations
+	body :: proc(gl_source: string) -> string {
+		i := strings.index(gl_source, "void main()")
+		return strings.concatenate({SPRITE_HEADER, gl_source[i:]}, context.temp_allocator)
+	}
+	vkx.sprite_fragment[.Soften] = engine_module(body(SOFTEN_SHADER), .Fragment)
+	vkx.sprite_fragment[.Bloom] = engine_module(body(BLOOM_SHADER), .Fragment)
+}
+
+// Room for n vertices of the batch drawn with `texture`; starts a new draw where the state
+// changed
+@(private)
+batch_vertices :: proc(texture: i32, lines: bool, n: int) -> []VkSpriteVertex {
+	vk_prepare_sampled(texture)
+	vk_ensure_rendering()
+	key := VkPipelineKey {
+		shader      = vkx.image_shader,
+		lines       = lines,
+		blend       = vkx.blend,
+		color_blend = vkx.color_blend,
+		float       = target_is_float(),
+	}
+	b := &vkx.batch
+	if b.count > 0 && (b.texture != texture || b.key != key) {
+		vk_flush()
+	}
+	buffer, offset, data := ring_alloc(n * size_of(VkSpriteVertex), 4)
+	if b.count > 0 &&
+	   (buffer != b.buffer || offset != b.offset + int(b.count) * size_of(VkSpriteVertex)) {
+		vk_flush()
+	}
+	if b.count == 0 {
+		b^ = {
+			texture = texture,
+			key     = key,
+			buffer  = buffer,
+			offset  = offset,
+		}
+	}
+	b.count += u32(n)
+	return ([^]VkSpriteVertex)(data)[:n]
+}
+
+// Draws what has been batched
+@(private)
+vk_flush :: proc() {
+	b := &vkx.batch
+	if b.count == 0 {
+		return
+	}
+	cmd := vk_cmd()
+	bind_pipeline(b.key)
+	p := vkx.image_params
+	push := VkSpritePush {
+		mvp       = vk_mvp(),
+		step      = p.step,
+		threshold = p.threshold,
+		weights   = p.weights,
+	}
+	vk.CmdPushConstants(cmd, vkx.layout, {.VERTEX, .FRAGMENT}, 0, size_of(push), &push)
+	image := image_info(b.texture)
+	write := vk.WriteDescriptorSet {
+		sType           = .WRITE_DESCRIPTOR_SET,
+		dstBinding      = 2,
+		descriptorCount = 1,
+		descriptorType  = .COMBINED_IMAGE_SAMPLER,
+		pImageInfo      = &image,
+	}
+	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vkx.layout, 0, 1, &write)
+	offset := vk.DeviceSize(b.offset)
+	vk.CmdBindVertexBuffers(cmd, 0, 1, &b.buffer, &offset)
+	vk.CmdDraw(cmd, b.count, 1, 0, 0)
+	b.count = 0
+}
+
+// A quad from its corners in raylib's order (top left, bottom left, bottom right, top
+// right), as raylib's two triangles
+@(private)
+batch_quad :: proc(texture: i32, corners, uvs: [4][2]f32, color: Color) {
+	v := batch_vertices(texture, false, 6)
+	c := [4]u8{color.r, color.g, color.b, color.a}
+	for k, i in ([6]int{0, 1, 2, 0, 2, 3}) {
+		v[i] = {corners[k], uvs[k], c}
+	}
+}
+
+// raylib's DrawTexturePro
+@(private)
+vk_draw_texture_pro :: proc(
+	t: rl.Texture2D,
+	source, dest: rl.Rectangle,
+	origin: Vector2,
+	rotation: f32,
+	tint: Color,
+) {
+	if t.id == 0 {
+		return
+	}
+	src, dst := source, dest
+	width, height := f32(t.width), f32(t.height)
+	flip_x := false
+	if src.width < 0 {
+		flip_x = true
+		src.width *= -1
+	}
+	if src.height < 0 {
+		src.y -= src.height
+	}
+	dst.width, dst.height = abs(dst.width), abs(dst.height)
+	tl, tr, bl, br: [2]f32
+	if rotation == 0 {
+		x, y := dst.x - origin.x, dst.y - origin.y
+		tl, tr, bl, br =
+			{x, y}, {x + dst.width, y}, {x, y + dst.height}, {x + dst.width, y + dst.height}
+	} else {
+		s, c := math.sin(rotation * math.RAD_PER_DEG), math.cos(rotation * math.RAD_PER_DEG)
+		x, y := dst.x, dst.y
+		dx, dy := -origin.x, -origin.y
+		tl = {x + dx * c - dy * s, y + dx * s + dy * c}
+		tr = {x + (dx + dst.width) * c - dy * s, y + (dx + dst.width) * s + dy * c}
+		bl = {x + dx * c - (dy + dst.height) * s, y + dx * s + (dy + dst.height) * c}
+		br = {
+			x + (dx + dst.width) * c - (dy + dst.height) * s,
+			y + (dx + dst.width) * s + (dy + dst.height) * c,
+		}
+	}
+	u0, u1 := src.x / width, (src.x + src.width) / width
+	if flip_x {
+		u0, u1 = u1, u0
+	}
+	v0, v1 := src.y / height, (src.y + src.height) / height
+	batch_quad(i32(t.id), {tl, bl, br, tr}, {{u0, v0}, {u0, v1}, {u1, v1}, {u1, v0}}, tint)
+}
+
+@(private)
+vk_draw_rect :: proc(r: rl.Rectangle, color: Color) {
+	tl, tr := [2]f32{r.x, r.y}, [2]f32{r.x + r.width, r.y}
+	bl, br := [2]f32{r.x, r.y + r.height}, [2]f32{r.x + r.width, r.y + r.height}
+	batch_quad(i32(vkx.white.id), {tl, bl, br, tr}, {{0, 0}, {0, 1}, {1, 1}, {1, 0}}, color)
+}
+
+@(private)
+vk_draw_line :: proc(x0, y0, x1, y1: i32, color: Color) {
+	v := batch_vertices(i32(vkx.white.id), true, 2)
+	c := [4]u8{color.r, color.g, color.b, color.a}
+	v[0] = {{f32(x0), f32(y0)}, {0, 0}, c}
+	v[1] = {{f32(x1), f32(y1)}, {0, 0}, c}
+}
+
+// ---------------------------------------------------------------------------------------
+// Timestamps (see gpu_stamp): one query pool per frame of the GPU timer
+
+@(private)
+vk_stamp :: proc(index: int) -> bool {
+	if index >= VK_QUERIES {
+		return false
+	}
+	vk_flush()
+	vk.CmdWriteTimestamp2(
+		vk_cmd(),
+		{.ALL_COMMANDS},
+		vkx.queries[gpu_timer.frame % GPU_FRAMES_IN_FLIGHT],
+		u32(index),
+	)
+	return true
+}
+
+// Readies the GPU timer's current pool for this frame's stamps
+@(private)
+vk_reset_stamps :: proc() {
+	vk_end_rendering()
+	vk.CmdResetQueryPool(
+		vk_cmd(),
+		vkx.queries[gpu_timer.frame % GPU_FRAMES_IN_FLIGHT],
+		0,
+		VK_QUERIES,
+	)
+}
+
+// The times of a finished frame's stamps, in nanoseconds; false until they're all there
+@(private)
+vk_read_stamps :: proc(frame: int, times: []u64) -> bool {
+	if len(times) == 0 {
+		return false
+	}
+	pool := vkx.queries[frame % GPU_FRAMES_IN_FLIGHT]
+	if vk.GetQueryPoolResults(
+		   vkx.device,
+		   pool,
+		   0,
+		   u32(len(times)),
+		   len(times) * 8,
+		   raw_data(times),
+		   8,
+		   {._64},
+	   ) !=
+	   .SUCCESS {
+		return false
+	}
+	period := f64(vkx.props.limits.timestampPeriod)
+	for &t in times {
+		t = u64(f64(t & vkx.timestamp_mask) * period)
+	}
+	return true
+}

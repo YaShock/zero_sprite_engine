@@ -9,9 +9,10 @@ import "core:fmt"
 import "core:hash"
 import "core:os"
 import "core:strings"
-import "vfx"
 import gl "vendor:OpenGL"
 import rl "vendor:raylib"
+import stbi "vendor:stb/image"
+import "vfx"
 
 @(private)
 init_gpu :: proc() {
@@ -21,6 +22,7 @@ init_gpu :: proc() {
 }
 
 gpu_renderer :: proc() -> string {
+	when VULKAN_BUILD {if engine.backend == .Vulkan {return vk_renderer()}}
 	return string(gl.GetString(gl.RENDERER))
 }
 
@@ -48,6 +50,22 @@ init_program_cache :: proc() {
 	if formats <= 0 || gl.impl_ProgramBinary == nil || gl.impl_GetProgramBinary == nil {
 		return
 	}
+	dir := fmt.aprintf("%s/zero_sprite_engine/shaders", cache_base_dir())
+	if os.make_directory_all(dir) != nil && !os.exists(dir) {
+		delete(dir)
+		return
+	}
+	program_cache.dir = dir
+	program_cache.identity = fmt.aprintf(
+		"%s|%s",
+		gl.GetString(gl.RENDERER),
+		gl.GetString(gl.VERSION),
+	)
+}
+
+// The user's cache directory (temporary memory)
+@(private)
+cache_base_dir :: proc() -> string {
 	base := os.get_env("LOCALAPPDATA", context.temp_allocator)
 	if base == "" {
 		base = os.get_env("XDG_CACHE_HOME", context.temp_allocator)
@@ -55,19 +73,16 @@ init_program_cache :: proc() {
 	if base == "" {
 		base = fmt.tprintf("%s/.cache", os.get_env("HOME", context.temp_allocator))
 	}
-	dir := fmt.aprintf("%s/zero_sprite_engine/shaders", base)
-	if os.make_directory_all(dir) != nil && !os.exists(dir) {
-		delete(dir)
-		return
-	}
-	program_cache.dir = dir
-	program_cache.identity = fmt.aprintf("%s|%s", gl.GetString(gl.RENDERER), gl.GetString(gl.VERSION))
+	return base
 }
 
 // Where a program of these sources is saved
 @(private)
 program_cache_path :: proc(vertex, fragment: string) -> string {
-	key := strings.concatenate({program_cache.identity, "\x00", vertex, "\x00", fragment}, context.temp_allocator)
+	key := strings.concatenate(
+		{program_cache.identity, "\x00", vertex, "\x00", fragment},
+		context.temp_allocator,
+	)
 	a, b := hash.fnv64a(transmute([]u8)key), hash.fnv64a(transmute([]u8)key, 0x84222325cbf29ce4)
 	return fmt.tprintf("%s/%016x%016x.bin", program_cache.dir, a, b)
 }
@@ -135,21 +150,160 @@ load_float_target :: proc(w, h: i32) -> rl.RenderTexture2D {
 	gl.GenFramebuffers(1, &t.id)
 	gl.BindFramebuffer(gl.FRAMEBUFFER, t.id)
 	gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
-	assert(gl.CheckFramebufferStatus(gl.FRAMEBUFFER) == gl.FRAMEBUFFER_COMPLETE, "float render target incomplete")
+	assert(
+		gl.CheckFramebufferStatus(gl.FRAMEBUFFER) == gl.FRAMEBUFFER_COMPLETE,
+		"float render target incomplete",
+	)
 	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
-	t.texture = {id = tex, width = w, height = h, mipmaps = 1, format = .UNCOMPRESSED_R16G16B16A16}
+	t.texture = {
+		id      = tex,
+		width   = w,
+		height  = h,
+		mipmaps = 1,
+		format  = .UNCOMPRESSED_R16G16B16A16,
+	}
 	return t
+}
+
+@(private)
+save_screenshot_gl :: proc(path: string) {
+	rlDrawRenderBatchActive()
+	w, h := rl.GetRenderWidth(), rl.GetRenderHeight()
+	pixels := make([]u8, int(w * h * 4), context.temp_allocator)
+	gl.ReadPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(pixels))
+	write_png_rows(path, pixels, int(w), int(h), bottom_up = true)
+}
+
+// Writes RGBA pixels as an opaque PNG; `bottom_up` rows (GL's) are flipped
+@(private)
+write_png_rows :: proc(path: string, pixels: []u8, w, h: int, bottom_up: bool) {
+	out := make([]u8, w * h * 4, context.temp_allocator)
+	row := w * 4
+	for y in 0 ..< h {
+		from := (h - 1 - y) if bottom_up else y
+		copy(out[y * row:][:row], pixels[from * row:][:row])
+	}
+	for i := 3; i < len(out); i += 4 {
+		out[i] = 255
+	}
+	if stbi.write_png(
+		   strings.clone_to_cstring(path, context.temp_allocator),
+		   i32(w),
+		   i32(h),
+		   4,
+		   raw_data(out),
+		   i32(row),
+	   ) ==
+	   0 {
+		fmt.eprintln("screenshot: could not write", path)
+	}
+}
+
+// The screen's rectangle x, y, w, h (from its bottom left corner) into a target of its size
+@(private)
+copy_screen_gl :: proc(to: rl.RenderTexture2D, x, y, w, h: i32) {
+	rlDrawRenderBatchActive()
+	gl.BindFramebuffer(gl.READ_FRAMEBUFFER, 0)
+	gl.BindFramebuffer(gl.DRAW_FRAMEBUFFER, to.id)
+	gl.BlitFramebuffer(x, y, x + w, y + h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+}
+
+// raylib has no max blend mode: its additive mode with the equation switched to max
+@(private)
+set_blend_max_gl :: proc(on: bool) {
+	gl.BlendEquation(gl.MAX if on else gl.FUNC_ADD)
+}
+
+// A separable Gaussian blur of a texture along u_step (one texel across or down) over ±4
+// texels, its weights (u_weights, worked out once per pass in soften_image) by sigma. The image holds premultiplied color, so it is
+// averaged as it is.
+@(private)
+SOFTEN_SHADER :: `#version 330
+in vec2 fragTexCoord;
+out vec4 finalColor;
+uniform sampler2D texture0;
+uniform vec2 u_step;
+uniform float u_weights[5]; // for offsets 0..4 (the same on both sides), adding up to 1
+void main() {
+	vec4 sum = texture(texture0, fragTexCoord) * u_weights[0];
+	for (int i = 1; i <= 4; i++) {
+		sum += (texture(texture0, fragTexCoord + u_step * float(i)) + texture(texture0, fragTexCoord - u_step * float(i))) * u_weights[i];
+	}
+	finalColor = sum;
+}
+`
+
+// Keeps what is brighter than u_threshold of a copy of the screen, shrinking it: four
+// bilinear reads u_step apart (half the small pixel each way) each average 2 × 2 screen
+// pixels, together the 4 × 4 under a small pixel at divisor 4
+@(private)
+BLOOM_SHADER :: `#version 330
+in vec2 fragTexCoord;
+out vec4 finalColor;
+uniform sampler2D texture0;
+uniform vec2 u_step;
+uniform float u_threshold;
+void main() {
+	vec3 sum = vec3(0.0);
+	for (int i = 0; i < 4; i++) {
+		vec2 o = vec2(float(i & 1), float(i >> 1)) * 2.0 - 1.0;
+		sum += max(texture(texture0, fragTexCoord + o * u_step).rgb - u_threshold, 0.0);
+	}
+	finalColor = vec4(sum / (4.0 * (1.0 - u_threshold)), 1.0);
+}
+`
+
+@(private)
+begin_image_shader_gl :: proc(shader: ImageShader, params: ImageShaderParams) {
+	@(static) programs: [ImageShader]rl.Shader
+	if shader == .None {
+		return
+	}
+	p := &programs[shader]
+	if p.id == 0 {
+		p^ = rl.LoadShaderFromMemory(nil, SOFTEN_SHADER if shader == .Soften else BLOOM_SHADER)
+	}
+	rl.BeginShaderMode(p^)
+	params := params
+	rl.SetShaderValue(p^, rl.GetShaderLocation(p^, "u_step"), &params.step, .VEC2)
+	switch shader {
+	case .None:
+	case .Soften:
+		rl.SetShaderValueV(
+			p^,
+			rl.GetShaderLocation(p^, "u_weights"),
+			&params.weights[0],
+			.FLOAT,
+			len(params.weights),
+		)
+	case .Bloom:
+		rl.SetShaderValue(p^, rl.GetShaderLocation(p^, "u_threshold"), &params.threshold, .FLOAT)
+	}
 }
 
 // Compiles a fragment shader on its own to get the driver's verdict and error log; raylib
 // only prints the log, it doesn't return it.
 @(private)
-check_fragment_shader :: proc(source: string, allocator := context.temp_allocator) -> (ok: bool, log: string) {
+check_fragment_shader :: proc(
+	source: string,
+	allocator := context.temp_allocator,
+) -> (
+	ok: bool,
+	log: string,
+) {
 	return check_shader(gl.FRAGMENT_SHADER, source, allocator)
 }
 
 @(private)
-check_shader :: proc(kind: u32, source: string, allocator := context.temp_allocator) -> (ok: bool, log: string) {
+check_shader :: proc(
+	kind: u32,
+	source: string,
+	allocator := context.temp_allocator,
+) -> (
+	ok: bool,
+	log: string,
+) {
 	shader := gl.CreateShader(kind)
 	defer gl.DeleteShader(shader)
 	src := strings.clone_to_cstring(source, context.temp_allocator)
@@ -179,7 +333,9 @@ check_glsl_library :: proc() -> (ok: bool, log: string) {
 	if ok, log = check_fragment_shader(vfx.library_test_source()); !ok {
 		return
 	}
-	return check_fragment_shader(vfx.batched_source(vfx.library_test_source(), context.temp_allocator))
+	return check_fragment_shader(
+		vfx.batched_source(vfx.library_test_source(), context.temp_allocator),
+	)
 }
 
 // Instance records of look draws (see vfx/glsl/vertex.glsl), in a uniform buffer: each draw
@@ -210,7 +366,10 @@ init_instances :: proc() {
 	max_block, align: i32
 	gl.GetIntegerv(gl.MAX_UNIFORM_BLOCK_SIZE, &max_block)
 	gl.GetIntegerv(gl.UNIFORM_BUFFER_OFFSET_ALIGNMENT, &align)
-	assert(max_block >= INSTANCE_VEC4S * size_of([4]f32), "the GPU's uniform blocks are too small for the instance records")
+	assert(
+		max_block >= INSTANCE_VEC4S * size_of([4]f32),
+		"the GPU's uniform blocks are too small for the instance records",
+	)
 	instances.align = max(int(align) / size_of([4]f32), 1)
 	gl.GenBuffers(1, &instances.buffer)
 	gl.GenVertexArrays(1, &instances.vao)
@@ -218,6 +377,7 @@ init_instances :: proc() {
 
 @(private)
 upload_instances :: proc(records: [][4]f32) {
+	when VULKAN_BUILD {if engine.backend == .Vulkan {vk_upload_instances(records); return}}
 	if len(records) == 0 {
 		return
 	}
@@ -235,7 +395,15 @@ upload_instances :: proc(records: [][4]f32) {
 // flushed before.
 @(private)
 draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: DrawCall) {
-	gl.BindBufferRange(gl.UNIFORM_BUFFER, INSTANCE_BINDING, instances.buffer, call.first * size_of([4]f32), INSTANCE_VEC4S * size_of([4]f32))
+	when VULKAN_BUILD {if engine.backend ==
+		   .Vulkan {vk_draw_instances(entry, program, call); return}}
+	gl.BindBufferRange(
+		gl.UNIFORM_BUFFER,
+		INSTANCE_BINDING,
+		instances.buffer,
+		call.first * size_of([4]f32),
+		INSTANCE_VEC4S * size_of([4]f32),
+	)
 	gl.UseProgram(program.shader.id)
 	modelview := rl.MatrixToFloatV(rlGetMatrixModelview())
 	projection := rl.MatrixToFloatV(rlGetMatrixProjection())
@@ -322,9 +490,17 @@ gpu_stamp :: proc(shader: int, pixels: f32) {
 	if !gpu_timer.active {
 		return
 	}
-	rlDrawRenderBatchActive()
 	f := gpu_current()
 	i := len(f.stamps)
+	when VULKAN_BUILD {if engine.backend == .Vulkan {
+			// The query is the stamp's index in the frame's pool
+			if vk_stamp(i) {
+				append(&f.stamps, GpuStamp{u32(i), shader, pixels})
+			}
+			gpu_timer.dirty = false
+			return
+		}}
+	rlDrawRenderBatchActive()
 	if i >= len(f.queries) {
 		q: u32
 		gl.GenQueries(1, &q)
@@ -348,6 +524,7 @@ gpu_begin_frame :: proc(active: bool) {
 	gpu_timer.frame += 1
 	clear(&gpu_current().stamps)
 	gpu_timer.active = active
+	when VULKAN_BUILD {if engine.backend == .Vulkan && active {vk_reset_stamps()}}
 	gpu_timer.dirty = false
 	gpu_stamp(-1, 0)
 }
@@ -370,6 +547,19 @@ gpu_read_finished :: proc() -> (stamps: []GpuStamp, durations: []u64, ok: bool) 
 	if len(f.stamps) < 2 {
 		return
 	}
+	when VULKAN_BUILD {if engine.backend == .Vulkan {
+			times := make([]u64, len(f.stamps), context.temp_allocator)
+			if !vk_read_stamps(gpu_timer.frame + 1, times) {
+				return
+			}
+			durations = make([]u64, len(f.stamps), context.temp_allocator)
+			for i in 1 ..< len(times) {
+				durations[i] = times[i] - times[i - 1]
+			}
+			stamps = f.stamps[:]
+			clear(&f.stamps)
+			return stamps, durations, true
+		}}
 	available: i32
 	gl.GetQueryObjectiv(f.stamps[len(f.stamps) - 1].query, gl.QUERY_RESULT_AVAILABLE, &available)
 	if available == 0 {

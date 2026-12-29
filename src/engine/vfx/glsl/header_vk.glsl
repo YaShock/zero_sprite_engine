@@ -1,0 +1,47 @@
+#version 450
+// header.glsl for the Vulkan backend (see vfx.vulkan_sources): the same inputs, with explicit
+// locations and bindings, and the loose uniforms moved into the push constants (per draw) and
+// the Frame block (per frame).
+
+layout(location = 0) in vec2 fragTexCoord;
+layout(location = 1) flat in vec4 v_shape;  // logical size, rotation, age
+layout(location = 2) flat in vec4 v_frame;  // drawn extent, world origin
+layout(location = 3) flat in int v_params;  // index of the instance's first parameter vec4 in u_inst
+layout(location = 0) out vec4 finalColor;
+
+// Per draw call (the engine's VkLookPush)
+layout(push_constant) uniform Push {
+	mat4 u_modelview;
+	mat4 u_projection; // raylib's, with z sent to 0 (Vulkan clips z to 0..1)
+	vec2 u_screen;    // virtual screen size, for sampling a layer at a world position
+	float u_px;       // virtual units per screen pixel
+	float u_time;     // scene time
+	int u_stride;     // vec4s per instance record
+	int u_push_pad;
+	ivec2 u_instances; // instanced looks: first value and values per record in u_data
+};
+
+// This draw call's instance records (see header.glsl)
+layout(std140, set = 0, binding = 0) uniform Instances {
+	vec4 u_inst[4096];
+};
+#define u_p(i) u_inst[3 + (i)]
+
+// Per-instance values, set at the start of main() from the inputs above.
+float u_age;     // seconds since the object spawned
+float u_rot;     // object rotation, radians
+vec2 u_size;     // logical object size
+vec2 u_extent;   // drawn quad size (size + padding)
+vec2 u_origin;   // object center in world space
+
+// Scene lights (see header.glsl)
+const int MAX_LIGHTS = 8;
+layout(std140, set = 0, binding = 1) uniform Frame {
+	vec4 u_light_pos[MAX_LIGHTS];
+	vec4 u_light_color[MAX_LIGHTS];
+	vec3 u_ambient;
+	int u_light_count;
+};
+
+layout(set = 0, binding = 2) uniform sampler2D u_data;  // the material's data_array values
+layout(set = 0, binding = 3) uniform sampler2D u_layer; // the buffer layer the look samples

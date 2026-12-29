@@ -89,6 +89,27 @@ Raylib's rendering layer (rlgl) only targets OpenGL and OpenGL ES, so moving to 
 6. **Profiler and vsync.** GL timer queries become `VkQueryPool` timestamps. `VSync` `On`/`Off`/`Auto` becomes a choice between the FIFO, MAILBOX and IMMEDIATE present modes. The WGL path for Windows (`gpu_windows.odin`) goes away.
 7. **Check parity** with the existing screenshot hooks (`ALGO_SHOT`, `ROOM_SHOT`, with `ZSE_FIXED_DT`) against the OpenGL build, and with `src/tools/benchmark.sh`.
 
+### Progress
+
+Phase 0 has started (after commit 5d3901d). Done so far:
+
+- **The renderer boundary** (steps 1 and 2): `gfx.odin` for drawing, targets and textures, `window.odin` for input, time and monitors. The demos use them instead of raylib, except for colors and math. On OpenGL the screenshots are pixel-identical to before.
+- **A Vulkan backend** behind it (steps 3–6), on Linux, chosen with `ZSE_BACKEND=vulkan`. It uses GLFW, shaderc, Vulkan 1.3 dynamic rendering and pushed descriptors, with two frames in flight and pipelines through a cache saved on disk. Changes from the plan above:
+  - The generated GLSL is kept as it is; only its header and vertex shaders are swapped (`vfx.vulkan_sources`).
+  - Single-instance draws still read their parameters at constant indices of the `Instances` block, so the fast path is unchanged.
+  - Vulkan draws with raylib's matrices and bottom-up rows, and blits the screen upside down at present, so its frames match OpenGL's.
+  - Text keeps raylib's default font, reproduced in `vk_font.odin`.
+- **Parity checks:** every demo was checked against the OpenGL build with `ZSE_SHOT` and `ZSE_FIXED_DT` (step 7), on NVIDIA and on lavapipe, with no validation errors. The frames differ only by rounding (mostly 1/255, inside noise textures).
+
+Still to do:
+
+- benchmark both backends on a real display;
+- the editor (still OpenGL, since its UI is drawn with raylib);
+- Windows;
+- an engine `Color` type, then removing raylib;
+- bindless data textures;
+- the font of step 2.
+
 **What Vulkan adds for 3D:** compute shaders, async compute for background generation, storage buffers, indirect draws driven by the GPU, multi-threaded command recording, mesh shaders, and hardware ray queries. Ray queries fit this engine particularly well: each distance-field object can be an AABB in a hardware BVH, with an intersection shader that marches it, which would address blockers 3 and 5 for scenes with many objects.
 
 **Caveats:**

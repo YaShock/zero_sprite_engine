@@ -38,6 +38,7 @@ package main
 //   ROOM_VSYNC=off ...                                    frames as fast as possible
 //   ROOM_SHOT=4 ZSE_FIXED_DT=0.016667 ...                 save light_room.png at time 4 s and quit
 //   ZSE_PROFILE_SECONDS=20 ...                            benchmark (seed 12345), then a report
+//   ZSE_AUTOPLAY=on ...                                   the benchmark's seed and autoplay, no report
 //   ROOM_PART=flood ...                                   straight into the flood (looping with the two above)
 //   ROOM_PART=deep ...                                    straight to the bubble screen, then scene 2 (deep.odin)
 //
@@ -393,7 +394,14 @@ orbit_at :: proc(seconds: f32) -> f32 {
 // Where the camera is at `sweep` (0..1) round the room's center
 orbit_position :: proc(sweep: f32) -> Vec3 {
 	angle := -f32(ORBIT_SWEEP) * math.RAD_PER_DEG * sweep // to the left
-	return ROOM_CENTER + Vec3{ORBIT_RADIUS * math.sin(angle), CAMERA_HEIGHT + CAMERA_RISE * math.sin(math.PI * sweep), -ORBIT_RADIUS * math.cos(angle)}
+	return(
+		ROOM_CENTER +
+		Vec3 {
+				ORBIT_RADIUS * math.sin(angle),
+				CAMERA_HEIGHT + CAMERA_RISE * math.sin(math.PI * sweep),
+				-ORBIT_RADIUS * math.cos(angle),
+			} \
+	)
 }
 
 // The camera `seconds` into scene 1
@@ -487,7 +495,9 @@ project_sphere :: proc(c: Camera, center: Vec3, r: f32) -> (at, size: [2]f32, ok
 
 sphere_corners :: proc(center: Vec3, r: f32) -> (corners: [8]Vec3) {
 	for i in 0 ..< 8 {
-		corners[i] = center + r * Vec3{-1 if i & 1 == 0 else 1, -1 if i & 2 == 0 else 1, -1 if i & 4 == 0 else 1}
+		corners[i] =
+			center +
+			r * Vec3{-1 if i & 1 == 0 else 1, -1 if i & 2 == 0 else 1, -1 if i & 4 == 0 else 1}
 	}
 	return
 }
@@ -497,7 +507,7 @@ sphere_corners :: proc(center: Vec3, r: f32) -> (corners: [8]Vec3) {
 // anti-aliased edges (the buffers), which have no cam_pix
 set_camera :: proc(id: int, c: Camera, pix: f32 = 1) {
 	a := c.fwd * c.focal - c.right * c.center.x + c.up * c.center.y
-	if eng.has_param(id, "cam_pos") { // a look that only needs the directions (the deep's backdrop) has none
+	if eng.has_param(id, "cam_pos") { 	// a look that only needs the directions (the deep's backdrop) has none
 		eng.set_param(id, "cam_pos", [4]f32{c.pos.x, c.pos.y, c.pos.z, 0})
 	}
 	eng.set_param(id, "cam_a", [4]f32{a.x, a.y, a.z, 0})
@@ -623,7 +633,11 @@ round_corners :: proc(points: [][2]f32, bend, step: f32) -> Polyline {
 			append(&line, p)
 			continue
 		}
-		reach := min(bend * math.tan(turn / 2), 0.45 * linalg.length(p - points[i - 1]), 0.45 * linalg.length(points[i + 1] - p))
+		reach := min(
+			bend * math.tan(turn / 2),
+			0.45 * linalg.length(p - points[i - 1]),
+			0.45 * linalg.length(points[i + 1] - p),
+		)
 		radius := reach / math.tan(turn / 2)
 		left := u.x * v.y - u.y * v.x > 0 // turning counterclockwise
 		inward := [2]f32{-u.y, u.x} if left else [2]f32{u.y, -u.x}
@@ -681,7 +695,12 @@ logo_lines :: proc(step: f32) -> (letters: [LOGO_LETTERS][dynamic]Polyline) {
 // The capsules along a letter's lines, in the room, each knowing its neighbors on its line
 // (whose directions smooth its shading across the joints), counted from the letter's
 // first capsule. Returns where they are in `out` (first, count).
-letter_capsules :: proc(out: ^[dynamic]Capsule, lines: [dynamic]Polyline, origin, right: Vec3, width: f32) -> [2]int {
+letter_capsules :: proc(
+	out: ^[dynamic]Capsule,
+	lines: [dynamic]Polyline,
+	origin, right: Vec3,
+	width: f32,
+) -> [2]int {
 	to_room :: proc(origin, right: Vec3, width: f32, p: [2]f32) -> Vec3 {
 		return origin + right * (p.x - width / 2) + Vec3{0, p.y, 0}
 	}
@@ -689,12 +708,15 @@ letter_capsules :: proc(out: ^[dynamic]Capsule, lines: [dynamic]Polyline, origin
 	for line in lines {
 		for i in 0 ..< len(line) - 1 {
 			k := len(out) - first
-			append(out, Capsule {
-				a    = to_room(origin, right, width, line[i]),
-				b    = to_room(origin, right, width, line[i + 1]),
-				prev = k - 1 if i > 0 else -1,
-				next = k + 1 if i < len(line) - 2 else -1,
-			})
+			append(
+				out,
+				Capsule {
+					a = to_room(origin, right, width, line[i]),
+					b = to_room(origin, right, width, line[i + 1]),
+					prev = k - 1 if i > 0 else -1,
+					next = k + 1 if i < len(line) - 2 else -1,
+				},
+			)
 		}
 	}
 	return {first, len(out) - first}
@@ -736,7 +758,13 @@ place_logo :: proc() {
 			}
 			cable.top = top
 			cable.anchor = {x, 0, origin.z + side * CABLE_SPREAD}
-			add_prop(.Cylinder, {0.045, 0.02, 0, 0.008}, 0.05, cable.anchor + {0, 0.02, 0}, linear3(STEEL))
+			add_prop(
+				.Cylinder,
+				{0.045, 0.02, 0, 0.008},
+				0.05,
+				cable.anchor + {0, 0.02, 0},
+				linear3(STEEL),
+			)
 		}
 	}
 	assert(len(logo.placed[1]) <= MAX_LOGO_PROXIES, "raise MAX_LOGO_PROXIES")
@@ -766,7 +794,11 @@ update_logo :: proc(t: f32, still := false) {
 	move :: proc(p: Vec3, m: Pose) -> Vec3 {
 		v := p - m.pivot
 		v = {m.lean[0] * v.x - m.lean[1] * v.y, m.lean[1] * v.x + m.lean[0] * v.y, v.z}
-		return m.pivot + m.lift + Vec3{m.turn[0] * v.x + m.turn[1] * v.z, v.y, -m.turn[1] * v.x + m.turn[0] * v.z}
+		return(
+			m.pivot +
+			m.lift +
+			Vec3{m.turn[0] * v.x + m.turn[1] * v.z, v.y, -m.turn[1] * v.x + m.turn[0] * v.z} \
+		)
 	}
 	for &letter in logo.letters {
 		phase := LETTER_PACE * t + letter.bob_phase
@@ -783,7 +815,12 @@ update_logo :: proc(t: f32, still := false) {
 			for c in logo.placed[0] {
 				lowest = min(lowest, c.a.y, c.b.y)
 			}
-			pose = {pivot = letter.pivot, lift = {0, LOGO_TUBE - PIPE_SINK - lowest, 0}, lean = {1, 0}, turn = {1, 0}}
+			pose = {
+				pivot = letter.pivot,
+				lift  = {0, LOGO_TUBE - PIPE_SINK - lowest, 0},
+				lean  = {1, 0},
+				turn  = {1, 0},
+			}
 		}
 		letter.facing = {-pose.turn[1], 0, -pose.turn[0]} // (0, 0, -1) turned: towards the camera's starting point
 		for group in 0 ..< 2 {
@@ -808,7 +845,11 @@ update_logo :: proc(t: f32, still := false) {
 			cable.at = move(cable.top, pose)
 		}
 		for k in 0 ..< 8 {
-			letter.box[k] = {lo.x if k & 1 == 0 else hi.x, lo.y if k & 2 == 0 else hi.y, lo.z if k & 4 == 0 else hi.z}
+			letter.box[k] = {
+				lo.x if k & 1 == 0 else hi.x,
+				lo.y if k & 2 == 0 else hi.y,
+				lo.z if k & 4 == 0 else hi.z,
+			}
 		}
 	}
 }
@@ -816,25 +857,38 @@ update_logo :: proc(t: f32, still := false) {
 // A fixed part of the scene (the hatch, the lamp, the cables' weights): an object that
 // neither moves nor turns, `angle` degrees around `axis` from upright, rusty steel unless
 // told otherwise
-add_prop :: proc(kind: fx.Solid, size: [4]f32, bound: f32, center: Vec3, color: Vec3, pattern := Pattern.Rust, axis := Vec3{0, 1, 0}, angle: f32 = 0, emission: f32 = 0) {
-	append(&room.objects, Object {
-		kind = kind,
-		size = size,
-		bound = bound,
-		center = center,
-		pos = center,
-		prop = true,
-		pattern = pattern,
-		col_a = color,
-		col_b = linear3(RUST),
-		scale = RUST_SCALE * bound, // rust patches the same size on every prop
-		seed = rand.float32_range(0, 50),
-		specular = 0.15,
-		shininess = 12,
-		axis = axis,
-		spin_phase = angle * math.RAD_PER_DEG,
-		emission = emission,
-	})
+add_prop :: proc(
+	kind: fx.Solid,
+	size: [4]f32,
+	bound: f32,
+	center: Vec3,
+	color: Vec3,
+	pattern := Pattern.Rust,
+	axis := Vec3{0, 1, 0},
+	angle: f32 = 0,
+	emission: f32 = 0,
+) {
+	append(
+		&room.objects,
+		Object {
+			kind       = kind,
+			size       = size,
+			bound      = bound,
+			center     = center,
+			pos        = center,
+			prop       = true,
+			pattern    = pattern,
+			col_a      = color,
+			col_b      = linear3(RUST),
+			scale      = RUST_SCALE * bound, // rust patches the same size on every prop
+			seed       = rand.float32_range(0, 50),
+			specular   = 0.15,
+			shininess  = 12,
+			axis       = axis,
+			spin_phase = angle * math.RAD_PER_DEG,
+			emission   = emission,
+		},
+	)
 }
 
 // The hatch in the middle of the floor: a rim half sunk in the floor, the lid, a handwheel
@@ -843,14 +897,42 @@ place_hatch :: proc() {
 	c := ROOM_CENTER
 	add_prop(.Torus, {HATCH_LID + 0.08, 0.055, 0, 0}, HATCH_LID + 0.14, c, linear3(STEEL))
 	room.lid_first = len(room.objects) // the rest is the lid, which flies off (place_lid)
-	add_prop(.Cylinder, {HATCH_LID, 0.035, 0, 0.012}, HATCH_LID + 0.01, c + {0, 0.035, 0}, linear3(STEEL))
+	add_prop(
+		.Cylinder,
+		{HATCH_LID, 0.035, 0, 0.012},
+		HATCH_LID + 0.01,
+		c + {0, 0.035, 0},
+		linear3(STEEL),
+	)
 	add_prop(.Cylinder, {0.07, 0.05, 0, 0.012}, 0.09, c + {0, 0.12, 0}, linear3(STEEL))
 	add_prop(.Torus, {0.3, 0.022, 0, 0}, 0.33, c + {0, 0.17, 0}, linear3(STEEL))
-	add_prop(.Capsule, {0.016, 0.29, 0, 0}, 0.31, c + {0, 0.17, 0}, linear3(STEEL), axis = {1, 0, 0}, angle = 90)
-	add_prop(.Capsule, {0.016, 0.29, 0, 0}, 0.31, c + {0, 0.17, 0}, linear3(STEEL), axis = {0, 0, 1}, angle = 90)
+	add_prop(
+		.Capsule,
+		{0.016, 0.29, 0, 0},
+		0.31,
+		c + {0, 0.17, 0},
+		linear3(STEEL),
+		axis = {1, 0, 0},
+		angle = 90,
+	)
+	add_prop(
+		.Capsule,
+		{0.016, 0.29, 0, 0},
+		0.31,
+		c + {0, 0.17, 0},
+		linear3(STEEL),
+		axis = {0, 0, 1},
+		angle = 90,
+	)
 	for k in 0 ..< 12 {
 		a := f32(k) * math.TAU / 12
-		add_prop(.Sphere, {0.02, 0, 0, 0}, 0.02, c + {0.53 * math.cos(a), 0.07, 0.53 * math.sin(a)}, linear3(STEEL))
+		add_prop(
+			.Sphere,
+			{0.02, 0, 0, 0},
+			0.02,
+			c + {0.53 * math.cos(a), 0.07, 0.53 * math.sin(a)},
+			linear3(STEEL),
+		)
 	}
 	assert(len(room.objects) - room.lid_first == LID_PARTS)
 }
@@ -860,10 +942,32 @@ place_lamp :: proc() {
 	top := LAMP_POS.y + 0.09 // of the shade
 	cord := (ROOM_HEIGHT - top) / 2
 	room.lamp_first = len(room.objects)
-	add_prop(.Capsule, {0.008, cord, 0, 0}, cord + 0.008, {LAMP_POS.x, top + cord, LAMP_POS.z}, linear3(LAMP_METAL), pattern = .Plain)
-	add_prop(.Cylinder, {0.2, 0.09, 0, 0.02}, 0.22, LAMP_POS, linear3(LAMP_METAL), pattern = .Plain)
+	add_prop(
+		.Capsule,
+		{0.008, cord, 0, 0},
+		cord + 0.008,
+		{LAMP_POS.x, top + cord, LAMP_POS.z},
+		linear3(LAMP_METAL),
+		pattern = .Plain,
+	)
+	add_prop(
+		.Cylinder,
+		{0.2, 0.09, 0, 0.02},
+		0.22,
+		LAMP_POS,
+		linear3(LAMP_METAL),
+		pattern = .Plain,
+	)
 	bulb := LAMP_POS - {0, 0.12, 0}
-	add_prop(.Sphere, {0.08, 0, 0, 0}, 0.08, bulb, LAMP_COLOR * 0.8, pattern = .Plain, emission = BULB_GLOW)
+	add_prop(
+		.Sphere,
+		{0.08, 0, 0, 0},
+		0.08,
+		bulb,
+		LAMP_COLOR * 0.8,
+		pattern = .Plain,
+		emission = BULB_GLOW,
+	)
 	room.lamp = Light {
 		color = {LAMP_COLOR.x, LAMP_COLOR.y, LAMP_COLOR.z, LAMP_INTENSITY},
 		range = LAMP_RANGE,
@@ -960,13 +1064,20 @@ place_objects :: proc(count: int) {
 			if o.floating {
 				y = rand.float32_range(r + 0.5, ROOM_HEIGHT - r - 0.5)
 			}
-			o.center = {rand.float32_range(-ROOM_HALF_WIDTH + r + 0.2, ROOM_HALF_WIDTH - r - 0.2), y, rand.float32_range(r + 0.5, ROOM_DEPTH - r - 0.2)}
+			o.center = {
+				rand.float32_range(-ROOM_HALF_WIDTH + r + 0.2, ROOM_HALF_WIDTH - r - 0.2),
+				y,
+				rand.float32_range(r + 0.5, ROOM_DEPTH - r - 0.2),
+			}
 			reach := r + (BOB_AMPLITUDE if o.floating else 0)
 			if linalg.length(o.center.xz - ROOM_CENTER.xz) < reach + HATCH_CLEARANCE {
 				continue
 			}
 			// Low ones also keep clear of the way the lid flies and slides in the transition
-			lid_way := linalg.distance(o.center.xz, nearest_on_segment(o.center, LID_HOME, LID_REST).xz)
+			lid_way := linalg.distance(
+				o.center.xz,
+				nearest_on_segment(o.center, LID_HOME, LID_REST).xz,
+			)
 			if o.center.y - reach < 1 && lid_way < reach + HATCH_LID + 0.2 {
 				continue
 			}
@@ -974,26 +1085,42 @@ place_objects :: proc(count: int) {
 			for k in 0 ..= 20 {
 				sweep := f32(k) / 20
 				// The path of scene 1's camera, and of the flood's as it arcs down (arc_position)
-				if linalg.distance(o.center, orbit_position(sweep)) < reach + CAMERA_CLEARANCE || linalg.distance(o.center, arc_position(sweep)) < reach + CAMERA_CLEARANCE {
+				if linalg.distance(o.center, orbit_position(sweep)) < reach + CAMERA_CLEARANCE ||
+				   linalg.distance(o.center, arc_position(sweep)) < reach + CAMERA_CLEARANCE {
 					clear_of_path = false
 					break
 				}
 				if k % 5 == 0 {
-					center, size, ok := project_sphere(camera_at(sweep * SCENE1_LEG), o.center, reach)
+					center, size, ok := project_sphere(
+						camera_at(sweep * SCENE1_LEG),
+						o.center,
+						reach,
+					)
 					lo, hi := center - size / 2, center + size / 2
-					in_view ||= ok && lo.x > 0.02 * screen.x && hi.x < 0.98 * screen.x && lo.y > 0.05 * screen.y && hi.y < 0.98 * screen.y
+					in_view ||=
+						ok &&
+						lo.x > 0.02 * screen.x &&
+						hi.x < 0.98 * screen.x &&
+						lo.y > 0.05 * screen.y &&
+						hi.y < 0.98 * screen.y
 				}
 			}
 			if !clear_of_path || !in_view {
 				continue
 			}
-			if d, _ := nearest_on_logo(o.center); d < reach + LOGO_TUBE + OBJECT_GAP + LETTER_ROOM {
+			if d, _ := nearest_on_logo(o.center);
+			   d < reach + LOGO_TUBE + OBJECT_GAP + LETTER_ROOM {
 				continue
 			}
 			near_cable := false
 			for letter in room.logo.letters {
 				for cable in letter.cables {
-					near_cable ||= linalg.distance(o.center, nearest_on_segment(o.center, cable.at, cable.anchor)) < reach + OBJECT_GAP
+					near_cable ||=
+						linalg.distance(
+							o.center,
+							nearest_on_segment(o.center, cable.at, cable.anchor),
+						) <
+						reach + OBJECT_GAP
 				}
 			}
 			if near_cable {
@@ -1017,7 +1144,10 @@ place_objects :: proc(count: int) {
 			}
 			free_spot := true
 			for other in room.objects {
-				margin := f32(OBJECT_GAP) + (BOB_AMPLITUDE if o.floating else 0) + (BOB_AMPLITUDE if other.floating else 0)
+				margin :=
+					f32(OBJECT_GAP) +
+					(BOB_AMPLITUDE if o.floating else 0) +
+					(BOB_AMPLITUDE if other.floating else 0)
 				if linalg.distance(o.center, other.center) < o.bound + other.bound + margin {
 					free_spot = false
 					break
@@ -1034,7 +1164,12 @@ place_objects :: proc(count: int) {
 			o.spin_phase = rand.float32_range(0, math.TAU)
 			hue := rand.float32()
 			a := hue_color(hue, rand.float32_range(0.55, 0.9)) * rand.float32_range(0.35, 0.8)
-			b := hue_color(math.mod(hue + rand.float32_range(0.08, 0.5), 1), rand.float32_range(0.1, 0.6)) * rand.float32_range(0.5, 0.9)
+			b :=
+				hue_color(
+					math.mod(hue + rand.float32_range(0.08, 0.5), 1),
+					rand.float32_range(0.1, 0.6),
+				) *
+				rand.float32_range(0.5, 0.9)
 			o.col_a, o.col_b = a * a, b * b // to linear
 			#partial switch o.pattern {
 			case .Marble:
@@ -1074,8 +1209,16 @@ make_lights :: proc() {
 				rand.float32_range(0.6, ROOM_HEIGHT / 2 - 0.35),
 				rand.float32_range(1.5, (ROOM_DEPTH - 2) / 2 - 0.4),
 			},
-			freq  = {rand.float32_range(0.3, 0.9), rand.float32_range(0.3, 0.9), rand.float32_range(0.3, 0.9)},
-			phase = {rand.float32_range(0, math.TAU), rand.float32_range(0, math.TAU), rand.float32_range(0, math.TAU)},
+			freq  = {
+				rand.float32_range(0.3, 0.9),
+				rand.float32_range(0.3, 0.9),
+				rand.float32_range(0.3, 0.9),
+			},
+			phase = {
+				rand.float32_range(0, math.TAU),
+				rand.float32_range(0, math.TAU),
+				rand.float32_range(0, math.TAU),
+			},
 		}
 	}
 }
@@ -1103,11 +1246,21 @@ build_room :: proc() {
 	fx_on := room.effects
 	room.shadow_buffer = -1
 	if fx_on.shadows {
-		room.shadow_buffer = eng.add_entity(shadow_buffer_look(), {}, {1, 1}, {z_index = LAYER_SHADOW_BUFFER, blend = .Premultiplied})
+		room.shadow_buffer = eng.add_entity(
+			shadow_buffer_look(),
+			{},
+			{1, 1},
+			{z_index = LAYER_SHADOW_BUFFER, blend = .Premultiplied},
+		)
 	}
 	room.air_buffer = -1
 	if fx_on.occlusion || fx_on.haze {
-		room.air_buffer = eng.add_entity(air_buffer_look(fx_on), {}, {1, 1}, {z_index = LAYER_AIR_BUFFER, blend = .Premultiplied})
+		room.air_buffer = eng.add_entity(
+			air_buffer_look(fx_on),
+			{},
+			{1, 1},
+			{z_index = LAYER_AIR_BUFFER, blend = .Premultiplied},
+		)
 	}
 	room.room = eng.add_entity(room_look(fx_on), {}, {1, 1}, {z_index = LAYER_ROOM})
 	eng.set_layer_bloom(LAYER_BLOOM, BLOOM_THRESHOLD, BLOOM_STRENGTH if fx_on.bloom else 0)
@@ -1123,22 +1276,44 @@ build_room :: proc() {
 		looks := fx_on
 		if view.mirror {
 			layer, blend, glow_blend = LAYER_REFLECTION, .Premultiplied, .Premultiplied
-			looks = {haze = fx_on.haze}
+			looks = {
+				haze = fx_on.haze,
+			}
 		}
 		for &b in view.buckets {
-			b = eng.add_entity(object_look(looks, view.mirror), {}, {1, 1}, {z_index = layer, blend = blend})
+			b = eng.add_entity(
+				object_look(looks, view.mirror),
+				{},
+				{1, 1},
+				{z_index = layer, blend = blend},
+			)
 		}
 		for letter, i in room.logo.letters {
 			capsules := room.logo.capsules[letter.capsules[0]:][:letter.capsules[1]]
-			id := eng.add_entity(logo_look(capsules, looks, view.mirror), {}, {1, 1}, {z_index = layer, blend = blend})
+			id := eng.add_entity(
+				logo_look(capsules, looks, view.mirror),
+				{},
+				{1, 1},
+				{z_index = layer, blend = blend},
+			)
 			view.letters[i] = id
 		}
 		for &id, side in view.cables {
 			count := FRONT_CABLES if side == 0 else CABLES - FRONT_CABLES
-			id = eng.add_entity(cables_look(count * LOGO_LETTERS, looks, view.mirror), {}, {1, 1}, {z_index = layer, blend = blend})
+			id = eng.add_entity(
+				cables_look(count * LOGO_LETTERS, looks, view.mirror),
+				{},
+				{1, 1},
+				{z_index = layer, blend = blend},
+			)
 		}
 		for l, i in room.lights {
-			id := eng.add_entity(light_glow_look(looks, view.mirror), {}, {1, 1}, {z_index = LAYER_REFLECTION if view.mirror else LAYER_GLOWS, blend = glow_blend})
+			id := eng.add_entity(
+				light_glow_look(looks, view.mirror),
+				{},
+				{1, 1},
+				{z_index = LAYER_REFLECTION if view.mirror else LAYER_GLOWS, blend = glow_blend},
+			)
 			view.glows[i] = id
 			eng.set_param(id, "glow", l.glow)
 			eng.set_sort_key(id, -1e9) // in the reflection's sorted layer, over the objects
@@ -1169,14 +1344,27 @@ find_neighbors :: proc() {
 	for &o, i in room.objects {
 		gaps := make([dynamic]Gap, context.temp_allocator)
 		for other, k in room.objects {
-			apart := (o.presence == .Before && other.presence == .Deep) || (o.presence == .Deep && other.presence == .Before) // never in a scene together
+			apart :=
+				(o.presence == .Before && other.presence == .Deep) ||
+				(o.presence == .Deep && other.presence == .Before) // never in a scene together
 			if k != i && !apart {
-				append(&gaps, Gap{linalg.distance(o.center, other.center) - o.bound - other.bound, k})
+				append(
+					&gaps,
+					Gap{linalg.distance(o.center, other.center) - o.bound - other.bound, k},
+				)
 			}
 		}
 		for c, k in room.logo.proxies {
 			if o.presence != .Deep {
-				append(&gaps, Gap{linalg.distance(o.center, nearest_on_segment(o.center, c.a, c.b)) - o.bound - LOGO_TUBE, n + k})
+				append(
+					&gaps,
+					Gap {
+						linalg.distance(o.center, nearest_on_segment(o.center, c.a, c.b)) -
+						o.bound -
+						LOGO_TUBE,
+						n + k,
+					},
+				)
 			}
 		}
 		slice.sort_by(gaps[:], by_gap)
@@ -1220,7 +1408,7 @@ Meter :: struct {
 
 update_text :: proc() {
 	m := &room.meter
-	now := rl.GetTime()
+	now := eng.get_time()
 	if now < METER_SKIP {
 		m.window_start, m.run_start = now, now
 		return
@@ -1253,7 +1441,7 @@ update_objects :: proc(t: f32) {
 	place_lid(transition_length() if in_deep() else transition_time()) // in the deep, where it landed
 	lid := room.lid_first
 	for &o, i in room.objects {
-		if i < lid || i >= lid + LID_PARTS { // the lid's parts are placed already
+		if i < lid || i >= lid + LID_PARTS { 	// the lid's parts are placed already
 			o.pos = o.center
 			if o.floating {
 				o.pos.y += BOB_AMPLITUDE * math.sin(o.bob_freq * t + o.bob_phase)
@@ -1306,17 +1494,37 @@ update_lights :: proc(t: f32) {
 			}
 		}
 		if d, at := nearest_on_logo(l.pos); d < LOGO_TUBE + LIGHT_CLEARANCE {
-			l.pos = at + ((l.pos - at) / d if d > 1e-4 else Vec3{0, 1, 0}) * (LOGO_TUBE + LIGHT_CLEARANCE)
+			l.pos =
+				at +
+				((l.pos - at) / d if d > 1e-4 else Vec3{0, 1, 0}) * (LOGO_TUBE + LIGHT_CLEARANCE)
 		}
 		// and out of the camera's way
 		if v := l.pos - room.camera.pos; linalg.length(v) < CAMERA_CLEARANCE {
 			l.pos = room.camera.pos + linalg.normalize0(v) * CAMERA_CLEARANCE
 		}
-		values := [fx.LIGHT_STRIDE]f32{l.pos.x, l.pos.y, l.pos.z, l.range, l.color.r, l.color.g, l.color.b, l.color.a * l.brightness}
+		values := [fx.LIGHT_STRIDE]f32 {
+			l.pos.x,
+			l.pos.y,
+			l.pos.z,
+			l.range,
+			l.color.r,
+			l.color.g,
+			l.color.b,
+			l.color.a * l.brightness,
+		}
 		copy(room.light_values[i * fx.LIGHT_STRIDE:], values[:])
 	}
 	lamp := room.lamp
-	values := [fx.LIGHT_STRIDE]f32{lamp.pos.x, lamp.pos.y, lamp.pos.z, lamp.range, lamp.color.r, lamp.color.g, lamp.color.b, lamp.color.a}
+	values := [fx.LIGHT_STRIDE]f32 {
+		lamp.pos.x,
+		lamp.pos.y,
+		lamp.pos.z,
+		lamp.range,
+		lamp.color.r,
+		lamp.color.g,
+		lamp.color.b,
+		lamp.color.a,
+	}
 	copy(room.light_values[room.lit * fx.LIGHT_STRIDE:], values[:])
 	for &view in room.views {
 		if view.on {
@@ -1360,7 +1568,8 @@ update_glows :: proc(view: ^View) {
 		vis: f32 = 1
 		for _, k in room.objects {
 			s := room.occluders[k * fx.CAPSULE3_STRIDE:]
-			if ray_t, gap := ray_segment(cam, dir, {s[0], s[1], s[2]}, {s[4], s[5], s[6]}); ray_t > 0 && ray_t < dist {
+			if ray_t, gap := ray_segment(cam, dir, {s[0], s[1], s[2]}, {s[4], s[5], s[6]});
+			   ray_t > 0 && ray_t < dist {
 				vis *= math.smoothstep(f32(-0.04), 0.04, gap - s[3])
 			}
 		}
@@ -1373,7 +1582,8 @@ update_glows :: proc(view: ^View) {
 		vis *= l.brightness
 		e.visible = depth > 0.1 && vis > 0.01
 		e.pos = at
-		glow_size := 2 * GLOW_RADIUS * view.camera.focal / max(depth, 0.1) * (0.6 + 0.4 * l.brightness)
+		glow_size :=
+			2 * GLOW_RADIUS * view.camera.focal / max(depth, 0.1) * (0.6 + 0.4 * l.brightness)
 		e.size = {glow_size, glow_size}
 		eng.set_param(id, "vis", vis)
 		if view.mirror {
@@ -1411,7 +1621,13 @@ update_occluders :: proc() {
 		circle := [fx.GLOW_STRIDE]f32{at.x, at.y, radius, 0}
 		copy(room.reach[k * fx.GLOW_STRIDE:], circle[:])
 	}
-	used := eng.bin_shapes(room.bins[:], room.reach[:room.occluder_n * fx.GLOW_STRIDE], .Glow_Points, 2, BIN_CELL)
+	used := eng.bin_shapes(
+		room.bins[:],
+		room.reach[:room.occluder_n * fx.GLOW_STRIDE],
+		.Glow_Points,
+		2,
+		BIN_CELL,
+	)
 	eng.set_param_array(room.air_buffer, "occlusion_bins", room.bins[:used])
 }
 
@@ -1463,7 +1679,14 @@ room_faces :: proc() -> (faces: [6]Polygon) {
 // each face clipped to the shadow (a pyramid of SHADOW_FAN sides around the cone from the
 // light over the sphere, from the sphere's near side on) and to the front of the camera.
 // `everywhere` if the light is inside the sphere.
-shadow_extent :: proc(faces: []Polygon, l, c: Vec3, radius: f32) -> (lo, hi: [2]f32, any, everywhere: bool) {
+shadow_extent :: proc(
+	faces: []Polygon,
+	l, c: Vec3,
+	radius: f32,
+) -> (
+	lo, hi: [2]f32,
+	any, everywhere: bool,
+) {
 	to := c - l
 	d := linalg.length(to)
 	if d <= radius * 1.01 {
@@ -1517,7 +1740,7 @@ update_shadow_bins :: proc() {
 		a, b := Vec3{s[0], s[1], s[2]}, Vec3{s[4], s[5], s[6]}
 		radius := s[3] + linalg.distance(a, b) / 2 + LIGHT_SIZE
 		lo, hi := [2]f32{math.F32_MAX, math.F32_MAX}, [2]f32{-math.F32_MAX, -math.F32_MAX}
-		for k in 0 ..< min(room.lit + 1, 4) { // with the lamp, when it comes among the first four
+		for k in 0 ..< min(room.lit + 1, 4) { 	// with the lamp, when it comes among the first four
 			l := room.lights[k].pos if k < room.lit else room.lamp.pos
 			l_lo, l_hi, any, everywhere := shadow_extent(faces[:], l, (a + b) / 2, radius)
 			if everywhere {
@@ -1535,7 +1758,13 @@ update_shadow_bins :: proc() {
 		rect := [fx.CAPSULE_STRIDE]f32{lo.x, lo.y, hi.x, hi.y, 0, 0, 0, 0}
 		copy(room.shadow_rects[k * fx.CAPSULE_STRIDE:], rect[:])
 	}
-	used := eng.bin_shapes(room.shadow_bins[:], room.shadow_rects[:room.occluder_n * fx.CAPSULE_STRIDE], .Capsules, 2, BIN_CELL)
+	used := eng.bin_shapes(
+		room.shadow_bins[:],
+		room.shadow_rects[:room.occluder_n * fx.CAPSULE_STRIDE],
+		.Capsules,
+		2,
+		BIN_CELL,
+	)
 	eng.set_param_array(room.shadow_buffer, "shadow_bins", room.shadow_bins[:used])
 }
 
@@ -1577,7 +1806,8 @@ update_buckets :: proc(view: ^View) {
 	next, used := 0, 0
 	for stretch := 0; stretch <= len(dividers) && next < len(order); stretch += 1 {
 		// Between dividers[stretch - 1] and dividers[stretch]
-		near_end: f32 = dividers[stretch] if stretch < len(dividers) && used < len(view.buckets) - 1 else -1e6
+		near_end: f32 =
+			dividers[stretch] if stretch < len(dividers) && used < len(view.buckets) - 1 else -1e6
 		far_end: f32 = dividers[stretch - 1] if stretch > 0 else 1e6
 		if order[next].distance <= near_end {
 			continue // nothing between
@@ -1598,7 +1828,8 @@ update_buckets :: proc(view: ^View) {
 			rec[4], rec[5], rec[6], rec[7] = o.pos.x, o.pos.y, o.pos.z, o.bound
 			for r, j in o.rows {
 				data := [3]f32{f32(o.kind), f32(o.pattern), f32(o.mask)}
-				rec[8 + 4 * j], rec[9 + 4 * j], rec[10 + 4 * j], rec[11 + 4 * j] = r.x, r.y, r.z, data[j]
+				rec[8 + 4 * j], rec[9 + 4 * j], rec[10 + 4 * j], rec[11 + 4 * j] =
+					r.x, r.y, r.z, data[j]
 			}
 			rec[20], rec[21], rec[22], rec[23] = o.size[0], o.size[1], o.size[2], o.size[3]
 			rec[24], rec[25], rec[26], rec[27] = o.col_a.x, o.col_a.y, o.col_a.z, o.scale
@@ -1617,7 +1848,11 @@ update_buckets :: proc(view: ^View) {
 		count := next - first
 		eng.set_instances(id, "objects", records[:count * OBJECT_RECORD])
 		if shaded {
-			eng.set_param_array(id, "neighbors", neighbors[:count * NEIGHBORS * fx.CAPSULE3_STRIDE])
+			eng.set_param_array(
+				id,
+				"neighbors",
+				neighbors[:count * NEIGHBORS * fx.CAPSULE3_STRIDE],
+			)
 		}
 		eng.set_sort_key(id, (near_end + far_end) / 2)
 		eng.get_entity(id).visible = true
@@ -1654,7 +1889,8 @@ update_letters :: proc(view: ^View) {
 		if !view.mirror && (room.effects.shadows || room.effects.occlusion) {
 			values: [NEIGHBORS * fx.CAPSULE3_STRIDE]f32
 			for nb, j in letter.neighbors {
-				src := room.occluders[nb * fx.CAPSULE3_STRIDE:][:fx.CAPSULE3_STRIDE] if nb >= 0 else far_away[:]
+				src :=
+					room.occluders[nb * fx.CAPSULE3_STRIDE:][:fx.CAPSULE3_STRIDE] if nb >= 0 else far_away[:]
 				copy(values[j * fx.CAPSULE3_STRIDE:], src)
 			}
 			eng.set_param_array(id, "neighbors", values[:])
@@ -1680,7 +1916,11 @@ update_cables :: proc(view: ^View) {
 					continue
 				}
 				eng.set_param(id, cable_a_names[n], [4]f32{cable.at.x, cable.at.y, cable.at.z, 0})
-				eng.set_param(id, cable_b_names[n], [4]f32{cable.anchor.x, cable.anchor.y, cable.anchor.z, 0})
+				eng.set_param(
+					id,
+					cable_b_names[n],
+					[4]f32{cable.anchor.x, cable.anchor.y, cable.anchor.z, 0},
+				)
 				lo = linalg.min(lo, linalg.min(cable.at, cable.anchor) - CABLE_RADIUS)
 				hi = linalg.max(hi, linalg.max(cable.at, cable.anchor) + CABLE_RADIUS)
 				n += 1
@@ -1688,7 +1928,11 @@ update_cables :: proc(view: ^View) {
 		}
 		box: [8]Vec3
 		for k in 0 ..< 8 {
-			box[k] = {lo.x if k & 1 == 0 else hi.x, lo.y if k & 2 == 0 else hi.y, lo.z if k & 4 == 0 else hi.z}
+			box[k] = {
+				lo.x if k & 1 == 0 else hi.x,
+				lo.y if k & 2 == 0 else hi.y,
+				lo.z if k & 4 == 0 else hi.z,
+			}
 		}
 		center, size, ok := screen_quad(view.camera, box[:])
 		e := eng.get_entity(id)
@@ -1713,7 +1957,11 @@ update_room :: proc() {
 			eng.set_param(room.air_buffer, "light_count", f32(room.lit))
 		}
 		if room.effects.occlusion {
-			eng.set_param_array(room.air_buffer, "occluders", room.occluders[:room.occluder_n * fx.CAPSULE3_STRIDE])
+			eng.set_param_array(
+				room.air_buffer,
+				"occluders",
+				room.occluders[:room.occluder_n * fx.CAPSULE3_STRIDE],
+			)
 			eng.set_param(room.air_buffer, "occluder_count", f32(room.occluder_n))
 		}
 	}
@@ -1721,40 +1969,50 @@ update_room :: proc() {
 		b := eng.get_entity(room.shadow_buffer)
 		b.pos, b.size, b.visible = screen / 2, screen, true
 		set_shared(room.shadow_buffer, room.camera, lit = false)
-		eng.set_param_array(room.shadow_buffer, "occluders", room.occluders[:room.occluder_n * fx.CAPSULE3_STRIDE])
+		eng.set_param_array(
+			room.shadow_buffer,
+			"occluders",
+			room.occluders[:room.occluder_n * fx.CAPSULE3_STRIDE],
+		)
 		eng.set_param(room.shadow_buffer, "occluder_count", f32(room.occluder_n))
 	}
 }
 
 handle_keys :: proc() {
 	rebuild := false
-	if rl.IsKeyPressed(.UP) && room.light_count < MAX_LIGHTS - 1 { // the lamp takes the last
+	if eng.key_pressed(.UP) && room.light_count < MAX_LIGHTS - 1 { 	// the lamp takes the last
 		room.light_count += 1 // only a param: no rebuild
 	}
-	if rl.IsKeyPressed(.DOWN) && room.light_count > 1 {
+	if eng.key_pressed(.DOWN) && room.light_count > 1 {
 		room.light_count -= 1
 	}
-	if rl.IsKeyPressed(.RIGHT) && room.object_count < MAX_OBJECTS {
+	if eng.key_pressed(.RIGHT) && room.object_count < MAX_OBJECTS {
 		room.object_count = min(random_objects() + 8, MAX_OBJECTS)
 		rebuild = true
 	}
-	if rl.IsKeyPressed(.LEFT) && room.object_count > 8 {
+	if eng.key_pressed(.LEFT) && room.object_count > 8 {
 		room.object_count = max(random_objects() - 8, 8)
 		rebuild = true
 	}
-	if rl.IsKeyPressed(.R) {
+	if eng.key_pressed(.R) {
 		room.seed = u64(rand.int63())
 		rebuild = true
 	}
-	toggles := [5]rl.KeyboardKey{.ONE, .TWO, .THREE, .FOUR, .FIVE}
-	flags := [5]^bool{&room.effects.shadows, &room.effects.occlusion, &room.effects.haze, &room.effects.reflections, &room.effects.bloom}
+	toggles := [5]eng.Key{.ONE, .TWO, .THREE, .FOUR, .FIVE}
+	flags := [5]^bool {
+		&room.effects.shadows,
+		&room.effects.occlusion,
+		&room.effects.haze,
+		&room.effects.reflections,
+		&room.effects.bloom,
+	}
 	for key, i in toggles {
-		if rl.IsKeyPressed(key) {
+		if eng.key_pressed(key) {
 			flags[i]^ = !flags[i]^
 			rebuild = true
 		}
 	}
-	if rl.IsKeyPressed(.SPACE) {
+	if eng.key_pressed(.SPACE) {
 		#partial switch room.stage {
 		case .Waiting:
 			room.stage, room.stage_time, room.scene_time = .Playing, 0, 0
@@ -1768,10 +2026,10 @@ handle_keys :: proc() {
 			}
 		}
 	}
-	if rl.IsKeyPressed(.C) {
+	if eng.key_pressed(.C) {
 		room.clock_running = !room.clock_running
 	}
-	if rl.IsKeyPressed(.ESCAPE) {
+	if eng.key_pressed(.ESCAPE) {
 		eng.quit()
 	}
 	if rebuild {
@@ -1887,8 +2145,7 @@ on_update :: proc(dt: f32) {
 // Saves light_room.png once the scene time reaches ROOM_SHOT seconds, then quits
 take_shot :: proc() {
 	if room.shot_at > 0 && f64(eng.time()) >= room.shot_at {
-		rl.BeginScissorMode(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight()) // draws the batched text
-		rl.TakeScreenshot("light_room.png")
+		eng.save_screenshot("light_room.png")
 		os.exit(0)
 	}
 }
@@ -1916,7 +2173,7 @@ main :: proc() {
 		width, height = w, h
 	}
 	room.seed = u64(time.now()._nsec % 1_000_000_000)
-	if os.get_env("ZSE_PROFILE_SECONDS", context.temp_allocator) != "" {
+	if eng.autoplay() {
 		room.seed = BENCH_SEED
 	}
 	if s, ok := strconv.parse_u64(os.get_env("ROOM_SEED", context.temp_allocator)); ok {
@@ -1926,7 +2183,7 @@ main :: proc() {
 	room.light_count = env_int("ROOM_LIGHTS", DEFAULT_LIGHTS, 1, MAX_LIGHTS - 1)
 	room.lit = room.light_count
 	room.clock_running = os.get_env("ROOM_CAMERA", context.temp_allocator) != "still"
-	room.autoplay = os.get_env("ZSE_PROFILE_SECONDS", context.temp_allocator) != "" || os.get_env("ROOM_SHOT", context.temp_allocator) != ""
+	room.autoplay = eng.autoplay() || os.get_env("ROOM_SHOT", context.temp_allocator) != ""
 	room.stage = .Playing if room.autoplay else .Waiting
 	switch os.get_env("ROOM_PART", context.temp_allocator) {
 	case "flood":
@@ -1947,14 +2204,14 @@ main :: proc() {
 
 	eng.init_context(
 		eng.InitOptions {
-			width = width,
-			height = height,
-			vsync = .Off if os.get_env("ROOM_VSYNC", context.temp_allocator) == "off" else .On,
-			title = "Light Room",
-			num_layers = LAYER_COUNT,
-			bg_color = BACKGROUND,
-			resizable = true,
-			match_window = true,
+			width          = width,
+			height         = height,
+			vsync          = .Off if os.get_env("ROOM_VSYNC", context.temp_allocator) == "off" else .On,
+			title          = "Light Room",
+			num_layers     = LAYER_COUNT,
+			bg_color       = BACKGROUND,
+			resizable      = true,
+			match_window   = true,
 			bake_constants = true, // looks differ by params, never by constants
 		},
 	)
@@ -1963,8 +2220,9 @@ main :: proc() {
 		if name := os.get_env("ROOM_MONITOR", context.temp_allocator); name != "" {
 			if monitor = eng.find_monitor(name); monitor < 0 {
 				fmt.eprintfln("ROOM_MONITOR=%s: no such monitor; there are:", name)
-				for i in 0 ..< rl.GetMonitorCount() {
-					fmt.eprintfln("  %d  %s  %dx%d", i, rl.GetMonitorName(i), rl.GetMonitorWidth(i), rl.GetMonitorHeight(i))
+				for i in 0 ..< eng.monitor_count() {
+					size := eng.monitor_size(i)
+					fmt.eprintfln("  %d  %s  %dx%d", i, eng.monitor_name(i), size.x, size.y)
 				}
 			}
 		}

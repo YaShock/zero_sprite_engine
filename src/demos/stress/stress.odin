@@ -12,7 +12,6 @@ import "core:math"
 import "core:math/rand"
 import "core:slice"
 import "core:time"
-import rl "vendor:raylib"
 
 SCREEN_WIDTH :: 1600
 SCREEN_HEIGHT :: 900
@@ -87,13 +86,26 @@ hue_for :: proc(i: int) -> f32 {
 }
 
 // One tile per grid cell, cycling through the families and both variants of each.
-add_tiles :: proc(families: []Family, size, offset: eng.Vector2, z: int, pad: f32, cache_every: int) {
+add_tiles :: proc(
+	families: []Family,
+	size, offset: eng.Vector2,
+	z: int,
+	pad: f32,
+	cache_every: int,
+) {
 	for i in 0 ..< GRID_COLS * GRID_ROWS {
 		family := families[i % len(families)]
 		detail := DETAILS[(i / len(families)) % 2]
-		pos := eng.Vector2{(f32(i % GRID_COLS) + 0.5) * CELL.x, (f32(i / GRID_COLS) + 0.5) * CELL.y} + offset
+		pos :=
+			eng.Vector2{(f32(i % GRID_COLS) + 0.5) * CELL.x, (f32(i / GRID_COLS) + 0.5) * CELL.y} +
+			offset
 		cache := cache_every > 0 && i % cache_every == 0
-		eng.add_entity(look(family, detail, hue_for(i), f32(i) * 1.618, size), pos, size, {z_index = z, pad = pad, cache = cache})
+		eng.add_entity(
+			look(family, detail, hue_for(i), f32(i) * 1.618, size),
+			pos,
+			size,
+			{z_index = z, pad = pad, cache = cache},
+		)
 	}
 	stress.entities += GRID_COLS * GRID_ROWS
 }
@@ -110,11 +122,27 @@ add_movers :: proc() {
 	for i in 0 ..< MOVERS_PER_STAGE {
 		family := MOVING[i % len(MOVING)]
 		detail := DETAILS[(i / len(MOVING)) % 2]
-		pos := eng.Vector2{rand.float32_range(0, SCREEN_WIDTH), rand.float32_range(0, SCREEN_HEIGHT)}
+		pos := eng.Vector2 {
+			rand.float32_range(0, SCREEN_WIDTH),
+			rand.float32_range(0, SCREEN_HEIGHT),
+		}
 		heading := rand.float32_range(0, math.TAU)
-		id := eng.add_entity(look(family, detail, hue_for(i), rand.float32_range(0, 100), MOVER_SIZE), pos, MOVER_SIZE, {z_index = Z_MOVERS, pad = 4})
+		id := eng.add_entity(
+			look(family, detail, hue_for(i), rand.float32_range(0, 100), MOVER_SIZE),
+			pos,
+			MOVER_SIZE,
+			{z_index = Z_MOVERS, pad = 4},
+		)
 		vel := eng.Vector2{math.cos(heading), math.sin(heading)} * rand.float32_range(40, 160)
-		append(&stress.movers, Mover{id = id, vel = vel, spin = rand.float32_range(-180, 180), glowing = family == .Plate})
+		append(
+			&stress.movers,
+			Mover {
+				id = id,
+				vel = vel,
+				spin = rand.float32_range(-180, 180),
+				glowing = family == .Plate,
+			},
+		)
 	}
 	stress.entities += MOVERS_PER_STAGE
 }
@@ -124,7 +152,9 @@ add_movers_and_lights :: proc() {
 	eng.clear_lights()
 	eng.set_ambient(AMBIENT, 0.25)
 	for i in 0 ..< LIGHTS {
-		stress.lights[i] = eng.add_light({kind = .Point, height = 80, color = LIGHT_COLORS[i], intensity = 1.2, radius = 420})
+		stress.lights[i] = eng.add_light(
+			{kind = .Point, height = 80, color = LIGHT_COLORS[i], intensity = 1.2, radius = 420},
+		)
 	}
 	for i in 0 ..< LABELS {
 		pos := eng.Vector2{f32(i % 10) * 160 + 30, f32(i / 10) * 150 + 90}
@@ -180,7 +210,8 @@ update_lights :: proc() {
 	center := eng.Vector2{SCREEN_WIDTH, SCREEN_HEIGHT} / 2
 	for id, i in stress.lights {
 		a := t * (0.3 + 0.1 * f32(i)) + f32(i) * math.TAU / LIGHTS
-		eng.get_light(id).pos = center + {math.cos(a) * (300 + 60 * f32(i)), math.sin(a) * (180 + 30 * f32(i))}
+		eng.get_light(id).pos =
+			center + {math.cos(a) * (300 + 60 * f32(i)), math.sin(a) * (180 + 30 * f32(i))}
 	}
 }
 
@@ -199,9 +230,17 @@ update_churn :: proc(dt: f32) {
 		stress.spawn_debt -= 1
 		kind := rand.choice_enum(EffectKind)
 		lifetime: f32 = 0.6 if kind == .Burst else 0.8
-		pos := eng.Vector2{rand.float32_range(0, SCREEN_WIDTH), rand.float32_range(0, SCREEN_HEIGHT)}
+		pos := eng.Vector2 {
+			rand.float32_range(0, SCREEN_WIDTH),
+			rand.float32_range(0, SCREEN_HEIGHT),
+		}
 		blend := eng.BlendMode.Additive if kind != .Shatter else .Alpha
-		eng.add_entity(effect_look(kind, rand.float32(), rand.float32_range(0, 100)), pos, {40, 40}, {z_index = Z_EFFECTS, pad = 120, lifetime = lifetime, blend = blend})
+		eng.add_entity(
+			effect_look(kind, rand.float32(), rand.float32_range(0, 100)),
+			pos,
+			{40, 40},
+			{z_index = Z_EFFECTS, pad = 120, lifetime = lifetime, blend = blend},
+		)
 		append(&stress.effects, now + f64(lifetime))
 	}
 }
@@ -235,7 +274,7 @@ next_stage :: proc() {
 	}
 	clear(&stress.frame_ms)
 	stress.stage += 1
-	stress.stage_start = rl.GetTime()
+	stress.stage_start = eng.get_time()
 	if stress.stage >= len(STAGES) {
 		fmt.println("stress: done")
 		return
@@ -249,9 +288,9 @@ next_stage :: proc() {
 
 on_update :: proc(dt: f32) {
 	if stress.stage < len(STAGES) {
-		since := rl.GetTime() - stress.stage_start
+		since := eng.get_time() - stress.stage_start
 		if since >= WARMUP_SECONDS {
-			append(&stress.frame_ms, rl.GetFrameTime() * 1000)
+			append(&stress.frame_ms, eng.frame_time() * 1000)
 		}
 		if since >= STAGE_SECONDS {
 			next_stage()
@@ -275,7 +314,15 @@ on_update :: proc(dt: f32) {
 	}
 	eng.set_text(
 		stress.hud,
-		fmt.tprintf("stage %d/%d: %s   entities %d + %d effects   frame %.2f ms", min(stress.stage + 1, len(STAGES)), len(STAGES), stage, stress.entities, len(stress.effects), rl.GetFrameTime() * 1000),
+		fmt.tprintf(
+			"stage %d/%d: %s   entities %d + %d effects   frame %.2f ms",
+			min(stress.stage + 1, len(STAGES)),
+			len(STAGES),
+			stage,
+			stress.entities,
+			len(stress.effects),
+			eng.frame_time() * 1000,
+		),
 	)
 }
 
@@ -283,13 +330,13 @@ main :: proc() {
 	rand.reset(SEED)
 	eng.init_context(
 		eng.InitOptions {
-			width = SCREEN_WIDTH,
-			height = SCREEN_HEIGHT,
-			fps = 0, // uncapped: frame times show the real cost
-			title = "Stress Test",
+			width      = SCREEN_WIDTH,
+			height     = SCREEN_HEIGHT,
+			fps        = 0, // uncapped: frame times show the real cost
+			title      = "Stress Test",
 			num_layers = 5,
-			bg_color = BACKGROUND,
-			resizable = true,
+			bg_color   = BACKGROUND,
+			resizable  = true,
 		},
 	)
 	eng.set_layer_y_sorted(Z_MOVERS, true)

@@ -214,7 +214,10 @@ profile_begin :: proc(name: string) {
 		}
 	}
 	if index < 0 {
-		append(&profiler.zones, Zone{name = strings.clone(name), parent = parent, depth = profiler.depth})
+		append(
+			&profiler.zones,
+			Zone{name = strings.clone(name), parent = parent, depth = profiler.depth},
+		)
 		index = len(profiler.zones) - 1
 	}
 	profiler.stack[profiler.depth] = {index, time.tick_now()}
@@ -254,13 +257,14 @@ profiler_begin_frame :: proc() {
 		return
 	}
 
-	if profiler.warmup > 0 && time.duration_seconds(time.tick_diff(profiler.session_start, now)) >= profiler.warmup {
+	if profiler.warmup > 0 &&
+	   time.duration_seconds(time.tick_diff(profiler.session_start, now)) >= profiler.warmup {
 		discard_warmup(now)
 	}
-	if rl.IsKeyPressed(.F3) {
+	if key_pressed(.F3) {
 		set_profiling(!profiler.overlay)
 	}
-	if rl.IsKeyPressed(.F4) && profiler.active {
+	if key_pressed(.F4) && profiler.active {
 		write_report()
 	}
 
@@ -292,11 +296,27 @@ profiler_begin_frame :: proc() {
 			z.frame_ns, z.calls = 0, 0
 		}
 		h, t := &profiler.heap, &profiler.temp
-		profiler.avg_allocations = math.lerp(profiler.avg_allocations, f64(h.allocations), PROFILE_SMOOTHING)
-		profiler.avg_alloc_bytes = math.lerp(profiler.avg_alloc_bytes, f64(h.bytes), PROFILE_SMOOTHING)
-		profiler.avg_temp_bytes = math.lerp(profiler.avg_temp_bytes, f64(t.bytes), PROFILE_SMOOTHING)
+		profiler.avg_allocations = math.lerp(
+			profiler.avg_allocations,
+			f64(h.allocations),
+			PROFILE_SMOOTHING,
+		)
+		profiler.avg_alloc_bytes = math.lerp(
+			profiler.avg_alloc_bytes,
+			f64(h.bytes),
+			PROFILE_SMOOTHING,
+		)
+		profiler.avg_temp_bytes = math.lerp(
+			profiler.avg_temp_bytes,
+			f64(t.bytes),
+			PROFILE_SMOOTHING,
+		)
 		profiler.total_allocs += h.allocations
-		profiler.avg_draws = math.lerp(profiler.avg_draws, f64(profiler.frame_draws), PROFILE_SMOOTHING)
+		profiler.avg_draws = math.lerp(
+			profiler.avg_draws,
+			f64(profiler.frame_draws),
+			PROFILE_SMOOTHING,
+		)
 		profiler.max_entities = max(profiler.max_entities, len(scene.entities))
 		read_gpu_results()
 		sample_process()
@@ -333,7 +353,12 @@ discard_warmup :: proc(now: time.Tick) {
 
 @(private)
 profiler_should_quit :: proc() -> bool {
-	return profiler.quit_after > 0 && profiler.warmup <= 0 && time.duration_seconds(time.tick_diff(profiler.session_start, time.tick_now())) >= profiler.quit_after
+	return(
+		profiler.quit_after > 0 &&
+		profiler.warmup <= 0 &&
+		time.duration_seconds(time.tick_diff(profiler.session_start, time.tick_now())) >=
+			profiler.quit_after \
+	)
 }
 
 @(private)
@@ -366,8 +391,13 @@ read_gpu_results :: proc() {
 		l.total_pixels += l.frame_pixels
 		l.frame_ms, l.frame_draws, l.frame_pixels = 0, 0, 0
 	}
-	screen := f64(rl.GetRenderWidth() * rl.GetRenderHeight())
-	profiler.avg_overdraw = math.lerp(profiler.avg_overdraw, pixels / max(screen, 1), PROFILE_SMOOTHING)
+	render_w, render_h := gfx_render_size()
+	screen := f64(render_w * render_h)
+	profiler.avg_overdraw = math.lerp(
+		profiler.avg_overdraw,
+		pixels / max(screen, 1),
+		PROFILE_SMOOTHING,
+	)
 	profiler.avg_gpu_ms = math.lerp(profiler.avg_gpu_ms, total, PROFILE_SMOOTHING)
 	profiler.gpu_history[profiler.history_index] = f32(total)
 	profiler.total_gpu_ms += total
@@ -384,7 +414,8 @@ sample_process :: proc() {
 	ticks := read_cpu_ticks()
 	if profiler.last_cpu_ticks > 0 {
 		ticks_per_second := f64(cpu_ticks_per_second())
-		profiler.cpu_percent = f64(ticks - profiler.last_cpu_ticks) / ticks_per_second / elapsed * 100
+		profiler.cpu_percent =
+			f64(ticks - profiler.last_cpu_ticks) / ticks_per_second / elapsed * 100
 		profiler.cpu_sum += profiler.cpu_percent
 		profiler.cpu_samples += 1
 	}
@@ -439,19 +470,40 @@ zone_tree :: proc() -> []int {
 // What limits the frame rate, judged from rolling averages.
 @(private)
 verdict :: proc() -> (text: string, color: rl.Color) {
-	cpu := zone_avg("update") + zone_avg("render") - zone_avg(FLUSH_ZONE, "render") - zone_avg(OFFSCREEN_ZONE, "render") + zone_avg("cleanup")
+	cpu :=
+		zone_avg("update") +
+		zone_avg("render") -
+		zone_avg(FLUSH_ZONE, "render") -
+		zone_avg(OFFSCREEN_ZONE, "render") +
+		zone_avg("cleanup")
 	gpu := profiler.avg_gpu_ms
 	frame := max(profiler.avg_frame_ms, 0.001)
 	switch {
 	case gpu > cpu && gpu > 0.75 * frame:
-		return fmt.tprintf("GPU-bound: %.1f ms shading per %.1f ms frame", gpu, frame), {255, 120, 90, 255}
+		return fmt.tprintf(
+			"GPU-bound: %.1f ms shading per %.1f ms frame",
+			gpu,
+			frame,
+		), {255, 120, 90, 255}
 	case cpu > 0.75 * frame:
-		return fmt.tprintf("CPU-bound: %.1f ms work per %.1f ms frame", cpu, frame), {255, 120, 90, 255}
+		return fmt.tprintf(
+			"CPU-bound: %.1f ms work per %.1f ms frame",
+			cpu,
+			frame,
+		), {255, 120, 90, 255}
 	case engine.frame_budget == 0 && !engine.vsync_on && zone_avg("present") > 0.5 * frame:
 		// Nothing caps the frame rate, yet most of the frame goes into the buffer swap.
-		return fmt.tprintf("Present-bound: %.1f ms of a %.1f ms frame in the buffer swap (driver/compositor)", zone_avg("present"), frame), {255, 120, 90, 255}
+		return fmt.tprintf(
+			"Present-bound: %.1f ms of a %.1f ms frame in the buffer swap (driver/compositor)",
+			zone_avg("present"),
+			frame,
+		), {255, 120, 90, 255}
 	}
-	return fmt.tprintf("Headroom: CPU %.0f%%, GPU %.0f%% of frame (vsync/FPS cap)", cpu / frame * 100, gpu / frame * 100), {140, 230, 140, 255}
+	return fmt.tprintf(
+		"Headroom: CPU %.0f%%, GPU %.0f%% of frame (vsync/FPS cap)",
+		cpu / frame * 100,
+		gpu / frame * 100,
+	), {140, 230, 140, 255}
 }
 
 // Percentile of a sorted slice.
@@ -475,7 +527,11 @@ is_present_stall :: proc(frame, present, typical: f32) -> bool {
 frame_stats :: proc(frames: []f32) -> (p50, p90, p99, p999, worst: f32, hitches: int) {
 	sorted := slice.clone(frames, context.temp_allocator)
 	slice.sort(sorted)
-	p50, p90, p99, p999 = percentile(sorted, 0.5), percentile(sorted, 0.9), percentile(sorted, 0.99), percentile(sorted, 0.999)
+	p50, p90, p99, p999 =
+		percentile(sorted, 0.5),
+		percentile(sorted, 0.9),
+		percentile(sorted, 0.99),
+		percentile(sorted, 0.999)
 	worst = sorted[len(sorted) - 1] if len(sorted) > 0 else 0
 	for f in frames {
 		if f > 2 * p50 {
@@ -487,7 +543,7 @@ frame_stats :: proc(frames: []f32) -> (p50, p90, p99, p999, worst: f32, hitches:
 
 @(private)
 LookRow :: struct {
-	name:                 string,
+	name:                  string,
 	ms, draws, megapixels: f64,
 }
 
@@ -500,7 +556,12 @@ look_rows :: proc(session, short: bool) -> []LookRow {
 	for l, i in profiler.looks {
 		row := LookRow{look_label(i), l.avg_ms, l.avg_draws, l.avg_pixels / 1e6}
 		if session {
-			row = {row.name, l.total_ms / frames, f64(l.total_draws) / frames, l.total_pixels / frames / 1e6}
+			row = {
+				row.name,
+				l.total_ms / frames,
+				f64(l.total_draws) / frames,
+				l.total_pixels / frames / 1e6,
+			}
 		}
 		if row.draws < 0.01 {
 			continue
@@ -511,7 +572,8 @@ look_rows :: proc(session, short: bool) -> []LookRow {
 		merged := false
 		for &r in rows {
 			if r.name == row.name {
-				r.ms, r.draws, r.megapixels = r.ms + row.ms, r.draws + row.draws, r.megapixels + row.megapixels
+				r.ms, r.draws, r.megapixels =
+					r.ms + row.ms, r.draws + row.draws, r.megapixels + row.megapixels
 				merged = true
 				break
 			}
@@ -549,7 +611,7 @@ draw_profiler_overlay :: proc() {
 	x: i32 = 12
 	y: i32 = 12
 	text :: proc(s: string, x, y: i32, color := rl.Color{230, 235, 245, 255}) {
-		rl.DrawText(strings.clone_to_cstring(s, context.temp_allocator), x, y, FONT, color)
+		gfx_draw_text_simple(s, x, y, FONT, color)
 	}
 	dim := rl.Color{150, 160, 180, 255}
 	header := rl.Color{255, 210, 100, 255}
@@ -558,38 +620,59 @@ draw_profiler_overlay :: proc() {
 	looks := look_rows(false, true)
 	looks = looks[:min(len(looks), 8)]
 	graph_h: i32 = 60
-	extra_lines := (1 if len(profiler.late_compiles) > 0 else 0) + (1 if profiler.present_stalls > 0 else 0)
+	extra_lines :=
+		(1 if len(profiler.late_compiles) > 0 else 0) + (1 if profiler.present_stalls > 0 else 0)
 	height := i32(LINE * (11 + len(zones) + len(looks) + extra_lines)) + graph_h + 24
-	rl.DrawRectangle(x - 6, y - 6, PROFILE_HISTORY * 2 + 132, height, {8, 10, 16, 215})
+	gfx_draw_rect(x - 6, y - 6, PROFILE_HISTORY * 2 + 132, height, {8, 10, 16, 215})
 
 	text("PROFILER   F3 hide   F4 report", x, y, header)
 	y += LINE
 	text(gpu_renderer(), x, y, dim)
 	y += LINE
 	_, _, p99, _, worst, hitches := frame_stats(profiler.history[:])
-	text(fmt.tprintf("FPS %.0f   %.2f ms   p99 %.2f   max %.2f   hitches %d", 1000 / max(profiler.avg_frame_ms, 0.001), profiler.avg_frame_ms, p99, worst, hitches), x, y)
+	text(
+		fmt.tprintf(
+			"FPS %.0f   %.2f ms   p99 %.2f   max %.2f   hitches %d",
+			1000 / max(profiler.avg_frame_ms, 0.001),
+			profiler.avg_frame_ms,
+			p99,
+			worst,
+			hitches,
+		),
+		x,
+		y,
+	)
 	if profiler.present_stalls > 0 {
 		y += LINE
-		text(fmt.tprintf("%d stalls waiting on the compositor in present (not game work)", profiler.present_stalls), x, y, dim)
+		text(
+			fmt.tprintf(
+				"%d stalls waiting on the compositor in present (not game work)",
+				profiler.present_stalls,
+			),
+			x,
+			y,
+			dim,
+		)
 	}
 	y += LINE + 2
 
 	// Frame graph: frame times as bars, GPU time as dots; lines at 60 and 30 FPS.
 	scale := f32(graph_h) / 40 // 40 ms full height
-	rl.DrawRectangle(x, y, PROFILE_HISTORY * 2, graph_h, {20, 24, 34, 255})
+	gfx_draw_rect(x, y, PROFILE_HISTORY * 2, graph_h, {20, 24, 34, 255})
 	for i in 0 ..< PROFILE_HISTORY {
 		k := (profiler.history_index + 1 + i) % PROFILE_HISTORY
 		ms := profiler.history[k]
 		h := i32(min(ms * scale, f32(graph_h)))
-		color := rl.Color{90, 200, 120, 255} if ms < 17.5 else rl.Color{240, 200, 80, 255} if ms < 34 else rl.Color{240, 90, 80, 255}
-		rl.DrawRectangle(x + i32(i) * 2, y + graph_h - h, 2, h, color)
+		color :=
+			rl.Color{90, 200, 120, 255} if ms < 17.5 else rl.Color{240, 200, 80, 255} if ms < 34 else rl.Color{240, 90, 80, 255}
+		gfx_draw_rect(x + i32(i) * 2, y + graph_h - h, 2, h, color)
 		if g := i32(min(profiler.gpu_history[k] * scale, f32(graph_h))); g > 0 {
-			rl.DrawRectangle(x + i32(i) * 2, y + graph_h - g, 2, 2, {120, 170, 255, 255})
+			gfx_draw_rect(x + i32(i) * 2, y + graph_h - g, 2, 2, {120, 170, 255, 255})
 		}
 	}
 	for ms in ([2]f32{16.67, 33.33}) {
 		ly := y + graph_h - i32(ms * scale)
-		rl.DrawLine(x, ly, x + PROFILE_HISTORY * 2, ly, {255, 255, 255, 70})
+		gfx_draw_line(x, ly, x + PROFILE_HISTORY * 2, ly, {255, 255, 255, 70})
 	}
 	text("60 fps", x + PROFILE_HISTORY * 2 + 6, y + graph_h - i32(16.67 * scale) - 8, dim)
 	text("30 fps", x + PROFILE_HISTORY * 2 + 6, y + graph_h - i32(33.33 * scale) - 8, dim)
@@ -617,24 +700,75 @@ draw_profiler_overlay :: proc() {
 	for r in looks {
 		name := r.name[:min(len(r.name), 26)]
 		text(name, x, y)
-		text(fmt.tprintf("% 6.2f  % 5.1f%%  % 5.0f", r.ms, r.ms / max(profiler.avg_gpu_ms, 0.0001) * 100, r.draws), x + COLUMN, y)
+		text(
+			fmt.tprintf(
+				"% 6.2f  % 5.1f%%  % 5.0f",
+				r.ms,
+				r.ms / max(profiler.avg_gpu_ms, 0.0001) * 100,
+				r.draws,
+			),
+			x + COLUMN,
+			y,
+		)
 		y += LINE
 	}
 	y += 4
-	text(fmt.tprintf("RSS %.1f MB (peak %.1f)   CPU %.0f%%", megabytes(profiler.rss), megabytes(profiler.rss_peak), profiler.cpu_percent), x, y)
+	text(
+		fmt.tprintf(
+			"RSS %.1f MB (peak %.1f)   CPU %.0f%%",
+			megabytes(profiler.rss),
+			megabytes(profiler.rss_peak),
+			profiler.cpu_percent,
+		),
+		x,
+		y,
+	)
 	y += LINE
-	text(fmt.tprintf("allocs/frame %.0f (%.1f KB)   temp %.1f KB/frame", profiler.avg_allocations, profiler.avg_alloc_bytes / 1024, profiler.avg_temp_bytes / 1024), x, y)
+	text(
+		fmt.tprintf(
+			"allocs/frame %.0f (%.1f KB)   temp %.1f KB/frame",
+			profiler.avg_allocations,
+			profiler.avg_alloc_bytes / 1024,
+			profiler.avg_temp_bytes / 1024,
+		),
+		x,
+		y,
+	)
 	y += LINE
-	text(fmt.tprintf("entities %d   draws %.0f   overdraw %.2fx", len(scene.entities), profiler.avg_draws, profiler.avg_overdraw), x, y)
+	text(
+		fmt.tprintf(
+			"entities %d   draws %.0f   overdraw %.2fx",
+			len(scene.entities),
+			profiler.avg_draws,
+			profiler.avg_overdraw,
+		),
+		x,
+		y,
+	)
 	y += LINE
-	text(fmt.tprintf("shaders %d   compiling %.0f ms (max %.0f)   startup %.0f ms", len(shader_cache.entries), profiler.compile_ms, profiler.compile_max_ms, profiler.startup_ms), x, y)
+	text(
+		fmt.tprintf(
+			"shaders %d   compiling %.0f ms (max %.0f)   startup %.0f ms",
+			len(shader_cache.entries),
+			profiler.compile_ms,
+			profiler.compile_max_ms,
+			profiler.startup_ms,
+		),
+		x,
+		y,
+	)
 	if n := len(profiler.late_compiles); n > 0 {
 		y += LINE
 		worst: f64
 		for c in profiler.late_compiles {
 			worst = max(worst, c.ms)
 		}
-		text(fmt.tprintf("%d shaders compiled mid-game (worst %.0f ms): precompile them", n, worst), x, y, {255, 120, 90, 255})
+		text(
+			fmt.tprintf("%d shaders compiled mid-game (worst %.0f ms): precompile them", n, worst),
+			x,
+			y,
+			{255, 120, 90, 255},
+		)
 	}
 }
 
@@ -667,7 +801,8 @@ write_report :: proc() {
 	}
 
 	w(&sb, "Zero Sprite Engine profile: %s\n", profiler.title)
-	w(&sb, "GPU: %s   window %dx%d\n", gpu_renderer(), rl.GetRenderWidth(), rl.GetRenderHeight())
+	render_w, render_h := gfx_render_size()
+	w(&sb, "GPU: %s   window %dx%d\n", gpu_renderer(), render_w, render_h)
 	w(&sb, "Duration %.1f s, %d frames", seconds, frames)
 	if profiler.warmed_up > 0 {
 		w(&sb, " (after %.0f s of warm-up, not recorded)", profiler.warmed_up)
@@ -675,9 +810,28 @@ write_report :: proc() {
 	w(&sb, "\n\n")
 
 	w(&sb, "FRAME TIME (ms)\n")
-	w(&sb, "  average %.2f (%.1f FPS)   1%% low %.1f FPS\n", avg, 1000 / avg, 1000 / (slow_sum / f64(len(slowest))))
-	w(&sb, "  median %.2f   p90 %.2f   p99 %.2f   p99.9 %.2f   max %.2f\n", p50, p90, p99, p999, worst)
-	w(&sb, "  hitches (> 2x median): %d (%.2f%% of frames)\n", hitches, f64(hitches) / f64(frames) * 100)
+	w(
+		&sb,
+		"  average %.2f (%.1f FPS)   1%% low %.1f FPS\n",
+		avg,
+		1000 / avg,
+		1000 / (slow_sum / f64(len(slowest))),
+	)
+	w(
+		&sb,
+		"  median %.2f   p90 %.2f   p99 %.2f   p99.9 %.2f   max %.2f\n",
+		p50,
+		p90,
+		p99,
+		p999,
+		worst,
+	)
+	w(
+		&sb,
+		"  hitches (> 2x median): %d (%.2f%% of frames)\n",
+		hitches,
+		f64(hitches) / f64(frames) * 100,
+	)
 	stalls, longest_stall := 0, f32(0)
 	for f, i in profiler.frames {
 		if is_present_stall(f, profiler.presents[i], p50) {
@@ -686,31 +840,81 @@ write_report :: proc() {
 		}
 	}
 	if stalls > 0 {
-		w(&sb, "    of which %d were spent waiting in present (longest %.0f ms): the compositor or vsync\n", stalls, longest_stall)
-		w(&sb, "    held the frame back, e.g. while the window wasn't visible; not the game's own work\n")
+		w(
+			&sb,
+			"    of which %d were spent waiting in present (longest %.0f ms): the compositor or vsync\n",
+			stalls,
+			longest_stall,
+		)
+		w(
+			&sb,
+			"    held the frame back, e.g. while the window wasn't visible; not the game's own work\n",
+		)
 	}
 	v, _ := verdict()
 	w(&sb, "  %s\n\n", v)
 
-	w(&sb, "CPU ZONES                              avg ms/frame   peak ms   calls/frame   %% of frame\n")
+	w(
+		&sb,
+		"CPU ZONES                              avg ms/frame   peak ms   calls/frame   %% of frame\n",
+	)
 	for index in zone_tree() {
 		z := profiler.zones[index]
 		mean := z.total_ms / f64(max(z.frames, 1))
 		name := fmt.tprintf("%*s%s", z.depth * 2, "", z.name)
-		w(&sb, "  %-36s % 10.3f % 9.2f % 13.1f % 11.1f\n", name, mean, z.max_ms, z.avg_calls, mean / avg * 100)
+		w(
+			&sb,
+			"  %-36s % 10.3f % 9.2f % 13.1f % 11.1f\n",
+			name,
+			mean,
+			z.max_ms,
+			z.avg_calls,
+			mean / avg * 100,
+		)
 	}
 
 	gpu_avg := profiler.total_gpu_ms / f64(max(profiler.gpu_frames, 1))
 	w(&sb, "\nGPU BY LOOK (%.3f ms/frame measured over %d frames)\n", gpu_avg, profiler.gpu_frames)
-	w(&sb, "  %-58s %9s %7s %12s %10s\n", "look (created in, at)", "ms/frame", "share", "draws/frame", "Mpx/frame")
+	w(
+		&sb,
+		"  %-58s %9s %7s %12s %10s\n",
+		"look (created in, at)",
+		"ms/frame",
+		"share",
+		"draws/frame",
+		"Mpx/frame",
+	)
 	for r in look_rows(true, false) {
-		w(&sb, "  %-58s % 9.3f % 6.1f%% % 12.1f % 10.2f\n", r.name, r.ms, r.ms / max(gpu_avg, 0.0001) * 100, r.draws, r.megapixels)
+		w(
+			&sb,
+			"  %-58s % 9.3f % 6.1f%% % 12.1f % 10.2f\n",
+			r.name,
+			r.ms,
+			r.ms / max(gpu_avg, 0.0001) * 100,
+			r.draws,
+			r.megapixels,
+		)
 	}
 
 	w(&sb, "\nMEMORY AND CPU\n")
-	w(&sb, "  RSS at start %.1f MB, now %.1f MB, peak %.1f MB\n", megabytes(profiler.rss_start), megabytes(read_rss()), megabytes(profiler.rss_peak))
-	w(&sb, "  heap allocations %.1f per frame (%d total)\n", f64(profiler.total_allocs) / f64(frames), profiler.total_allocs)
-	w(&sb, "  CPU usage %.0f%% of one core on average\n", profiler.cpu_sum / f64(max(profiler.cpu_samples, 1)))
+	w(
+		&sb,
+		"  RSS at start %.1f MB, now %.1f MB, peak %.1f MB\n",
+		megabytes(profiler.rss_start),
+		megabytes(read_rss()),
+		megabytes(profiler.rss_peak),
+	)
+	w(
+		&sb,
+		"  heap allocations %.1f per frame (%d total)\n",
+		f64(profiler.total_allocs) / f64(frames),
+		profiler.total_allocs,
+	)
+	w(
+		&sb,
+		"  CPU usage %.0f%% of one core on average\n",
+		profiler.cpu_sum / f64(max(profiler.cpu_samples, 1)),
+	)
 	w(&sb, "  entities now %d, peak %d\n", len(scene.entities), profiler.max_entities)
 	w(&sb, "\nSHADERS\n")
 	w(&sb, "  startup (init to first frame) %.0f ms\n", profiler.startup_ms)
@@ -719,9 +923,22 @@ write_report :: proc() {
 		for s in manifest.warm {
 			used += 1 if s.taken else 0
 		}
-		w(&sb, "  %d shaders compiled ahead from the shader manifest in %.0f ms, %d of them used\n", n, manifest.ms, used)
+		w(
+			&sb,
+			"  %d shaders compiled ahead from the shader manifest in %.0f ms, %d of them used\n",
+			n,
+			manifest.ms,
+			used,
+		)
 	}
-	w(&sb, "  %d materials made, %d distinct shaders compiled in %.0f ms (slowest %.0f ms)\n", profiler.materials, profiler.compiles, profiler.compile_ms, profiler.compile_max_ms)
+	w(
+		&sb,
+		"  %d materials made, %d distinct shaders compiled in %.0f ms (slowest %.0f ms)\n",
+		profiler.materials,
+		profiler.compiles,
+		profiler.compile_ms,
+		profiler.compile_max_ms,
+	)
 	if len(profiler.late_compiles) > 0 {
 		w(&sb, "  compiled mid-game, each a hitch; precompile() these at load time:\n")
 		for c in profiler.late_compiles {
@@ -751,4 +968,3 @@ write_report :: proc() {
 	}
 	fmt.println("profiler: report written to", path)
 }
-

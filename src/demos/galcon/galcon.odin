@@ -5,6 +5,8 @@ import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:math/rand"
+import "core:os"
+import "core:strconv"
 import rl "vendor:raylib"
 
 SCREEN_WIDTH :: 1280
@@ -27,6 +29,12 @@ SHIPS_PER_SEND :: 24 // ship entities per launch; bigger fleets pack several shi
 ASTEROIDS :: 16
 DEBRIS :: 14
 COMET_INTERVAL :: [2]f32{10, 25}
+
+// Autoplay (eng.autoplay: benchmarks, ZSE_AUTOPLAY=on): a game against three bots, in which
+// the bots' rules also play the blue player
+AUTO_SEED :: 12345 // the galaxy; GALCON_SEED overrides it
+AUTO_BOTS :: 3
+AUTO_RESTART_DELAY :: 3 // seconds on the victory or defeat message before a new galaxy
 
 // Layers, back to front.
 Z_SPACE :: 0
@@ -76,6 +84,9 @@ State :: enum {
 
 Game :: struct {
 	state:             State,
+	autoplay:          bool,
+	auto_player:       Bot, // plays the blue player with autoplay
+	end_timer:         f32, // seconds since the game was won or lost
 	bot_count:         int,
 	paused, fast:      bool,
 	planets:           [dynamic]Planet,
@@ -120,10 +131,12 @@ random_style :: proc(radius: f32) -> PlanetStyle {
 	}
 	switch kind {
 	case .Terran:
-		s.a, s.b, s.c = hsv(OCEAN_HUE, 0.65, 0.6), hsv(LAND_HUE, 0.5, 0.42), hsv(LAND_HUE, 0.25, 0.68)
+		s.a, s.b, s.c =
+			hsv(OCEAN_HUE, 0.65, 0.6), hsv(LAND_HUE, 0.5, 0.42), hsv(LAND_HUE, 0.25, 0.68)
 		s.atmosphere, s.haze = hsv(OCEAN_HUE, 0.35, 1), 0.9
 	case .Desert:
-		s.a, s.b, s.c = hsv(DESERT_HUE, 0.55, 0.45), hsv(DESERT_HUE, 0.5, 0.7), hsv(DESERT_HUE, 0.35, 0.88)
+		s.a, s.b, s.c =
+			hsv(DESERT_HUE, 0.55, 0.45), hsv(DESERT_HUE, 0.5, 0.7), hsv(DESERT_HUE, 0.35, 0.88)
 		s.atmosphere, s.haze = hsv(DESERT_HUE, 0.4, 1), 0.4
 	case .Ice:
 		s.atmosphere, s.haze = ICE_BLUE, 0.5
@@ -131,14 +144,18 @@ random_style :: proc(radius: f32) -> PlanetStyle {
 		s.atmosphere, s.haze = LAVA_RED, 0.35
 	case .Gas:
 		hue := rand.float32_range(GAS_HUE[0], GAS_HUE[1])
-		s.a, s.b, s.c = hsv({hue, hue}, 0.5, 0.45), hsv({hue + 20, hue + 30}, 0.35, 0.75), hsv({hue - 30, hue - 15}, 0.2, 0.92)
+		s.a, s.b, s.c =
+			hsv({hue, hue}, 0.5, 0.45),
+			hsv({hue + 20, hue + 30}, 0.35, 0.75),
+			hsv({hue - 30, hue - 15}, 0.2, 0.92)
 		s.atmosphere, s.haze = hsv({hue, hue}, 0.3, 1), 0.6
 		s.rings = rand.float32() < 0.5
 		s.spin *= 2
 	case .Barren:
 		s.a, s.b = hsv(BARREN_HUE, 0.12, 0.32), hsv(BARREN_HUE, 0.1, 0.62)
 	case .Toxic:
-		s.a, s.b, s.c = hsv(TOXIC_HUE, 0.7, 0.35), hsv(TOXIC_HUE, 0.6, 0.65), hsv(TOXIC_HUE, 0.45, 0.9)
+		s.a, s.b, s.c =
+			hsv(TOXIC_HUE, 0.7, 0.35), hsv(TOXIC_HUE, 0.6, 0.65), hsv(TOXIC_HUE, 0.45, 0.9)
 		s.atmosphere, s.haze = hsv(TOXIC_HUE, 0.5, 1), 0.8
 	}
 	return s
@@ -180,28 +197,76 @@ create_space :: proc() {
 	clear(&game.ships)
 	clear(&game.drifters)
 	clear(&game.lines)
-	corners := [?]eng.Vector2{{-220, -160}, {SCREEN_WIDTH + 220, -160}, {-220, SCREEN_HEIGHT + 160}, {SCREEN_WIDTH + 220, SCREEN_HEIGHT + 160}}
+	corners := [?]eng.Vector2 {
+		{-220, -160},
+		{SCREEN_WIDTH + 220, -160},
+		{-220, SCREEN_HEIGHT + 160},
+		{SCREEN_WIDTH + 220, SCREEN_HEIGHT + 160},
+	}
 	game.sun = rand.choice(corners[:])
 	// The sun lights the asteroids and debris; planets shade their globes from it themselves.
 	eng.clear_lights()
 	eng.set_ambient(SPACE_AMBIENT, 0.12)
-	eng.add_light({kind = .Point, pos = game.sun, height = 500, color = SUN_CORE, intensity = 1.5, radius = 4000})
+	eng.add_light(
+		{
+			kind = .Point,
+			pos = game.sun,
+			height = 500,
+			color = SUN_CORE,
+			intensity = 1.5,
+			radius = 4000,
+		},
+	)
 	nebula_hue := rand.float32_range(NEBULA_HUE[0], NEBULA_HUE[1])
 	nebula_a := rl.ColorFromHSV(nebula_hue, 0.7, 0.55)
 	nebula_b := rl.ColorFromHSV(nebula_hue + rand.float32_range(40, 120), 0.6, 0.45)
-	eng.add_entity(space_look(nebula_a, nebula_b, game.sun, rand.float32_range(0, 100)), {SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2}, {SCREEN_WIDTH, SCREEN_HEIGHT}, {z_index = Z_SPACE})
+	eng.add_entity(
+		space_look(nebula_a, nebula_b, game.sun, rand.float32_range(0, 100)),
+		{SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2},
+		{SCREEN_WIDTH, SCREEN_HEIGHT},
+		{z_index = Z_SPACE},
+	)
 
 	for i in 0 ..< ASTEROIDS + DEBRIS {
-		pos := eng.Vector2{rand.float32_range(0, SCREEN_WIDTH), rand.float32_range(0, SCREEN_HEIGHT)}
+		pos := eng.Vector2 {
+			rand.float32_range(0, SCREEN_WIDTH),
+			rand.float32_range(0, SCREEN_HEIGHT),
+		}
 		heading := rand.float32_range(0, math.TAU)
 		dir := eng.Vector2{math.cos(heading), math.sin(heading)}
 		if i < ASTEROIDS {
 			r := rand.float32_range(5, 18)
-			id := eng.add_entity(asteroid_look(r, rand.float32_range(0, 100)), pos, {2 * r, 2 * r}, {z_index = Z_DRIFT, pad = r * 0.4 + 2})
-			append(&game.drifters, Drifter{id = id, vel = dir * rand.float32_range(4, 14), spin = rand.float32_range(-20, 20), wraps = true})
+			id := eng.add_entity(
+				asteroid_look(r, rand.float32_range(0, 100)),
+				pos,
+				{2 * r, 2 * r},
+				{z_index = Z_DRIFT, pad = r * 0.4 + 2},
+			)
+			append(
+				&game.drifters,
+				Drifter {
+					id = id,
+					vel = dir * rand.float32_range(4, 14),
+					spin = rand.float32_range(-20, 20),
+					wraps = true,
+				},
+			)
 		} else {
-			id := eng.add_entity(debris_look(rand.float32_range(0, 100)), pos, {14, 10}, {z_index = Z_DRIFT, pad = 2})
-			append(&game.drifters, Drifter{id = id, vel = dir * rand.float32_range(10, 25), spin = rand.float32_range(-90, 90), wraps = true})
+			id := eng.add_entity(
+				debris_look(rand.float32_range(0, 100)),
+				pos,
+				{14, 10},
+				{z_index = Z_DRIFT, pad = 2},
+			)
+			append(
+				&game.drifters,
+				Drifter {
+					id = id,
+					vel = dir * rand.float32_range(10, 25),
+					spin = rand.float32_range(-90, 90),
+					wraps = true,
+				},
+			)
 		}
 	}
 	game.comet_timer = rand.float32_range(2, 6)
@@ -223,7 +288,9 @@ start_game :: proc(bots: int) {
 
 	target := 16 + 3 * bots
 	for attempt := 0; attempt < 4000 && len(game.planets) < target; attempt += 1 {
-		r := PLANET_RADIUS[0] + (PLANET_RADIUS[1] - PLANET_RADIUS[0]) * math.pow(rand.float32(), 1.6)
+		r :=
+			PLANET_RADIUS[0] +
+			(PLANET_RADIUS[1] - PLANET_RADIUS[0]) * math.pow(rand.float32(), 1.6)
 		pos := eng.Vector2 {
 			rand.float32_range(r + 24, SCREEN_WIDTH - r - 24),
 			rand.float32_range(HUD_TOP + r + 16, SCREEN_HEIGHT - HUD_BOTTOM - r - 16),
@@ -252,24 +319,61 @@ start_game :: proc(bots: int) {
 			p.ships = math.round(4 + p.radius * 0.5 + rand.float32_range(0, 16))
 		}
 		p.production = p.radius * PRODUCTION_PER_RADIUS
-		p.id = eng.add_entity(planet_look(p.radius, random_style(p.radius), light_from_sun(p.pos)), p.pos, {2 * p.radius, 2 * p.radius}, {z_index = Z_PLANETS, pad = p.radius + 16})
+		p.id = eng.add_entity(
+			planet_look(p.radius, random_style(p.radius), light_from_sun(p.pos)),
+			p.pos,
+			{2 * p.radius, 2 * p.radius},
+			{z_index = Z_PLANETS, pad = p.radius + 16},
+		)
 		show_owner(p)
-		p.label = eng.add_text("", p.pos, clamp(p.radius * 0.55, 12, 20), TEXT_LIGHT, Z_TEXT, .Center)
+		p.label = eng.add_text(
+			"",
+			p.pos,
+			clamp(p.radius * 0.55, 12, 20),
+			TEXT_LIGHT,
+			Z_TEXT,
+			.Center,
+		)
 	}
 
 	for b in 0 ..< bots {
-		game.bots[b] = {player = HUMAN + 1 + b, timer = rand.float32_range(1, 3)}
+		game.bots[b] = {
+			player = HUMAN + 1 + b,
+			timer  = rand.float32_range(1, 3),
+		}
 	}
+	game.auto_player = {
+		player = HUMAN,
+		timer  = rand.float32_range(1, 3),
+	}
+	game.end_timer = 0
 	create_hud()
-	show_message("Drag from your blue planet to another to send ships")
+	show_message("" if game.autoplay else "Drag from your blue planet to another to send ships")
 }
 
 create_hud :: proc() {
-	game.power_bar = eng.add_entity(power_bar_look({PLAYER_BLUE, BOT_RED, BOT_GREEN, BOT_PURPLE}), {196, 22}, {360, 14}, {z_index = Z_UI})
+	game.power_bar = eng.add_entity(
+		power_bar_look({PLAYER_BLUE, BOT_RED, BOT_GREEN, BOT_PURPLE}),
+		{196, 22},
+		{360, 14},
+		{z_index = Z_UI},
+	)
 	game.status = eng.add_text("", {392, 22}, 18, TEXT_LIGHT, Z_TEXT)
-	game.meter = eng.add_entity(meter_look(PLAYER_BLUE), {136, SCREEN_HEIGHT - 20}, {240, 14}, {z_index = Z_UI})
+	game.meter = eng.add_entity(
+		meter_look(PLAYER_BLUE),
+		{136, SCREEN_HEIGHT - 20},
+		{240, 14},
+		{z_index = Z_UI},
+	)
 	game.meter_text = eng.add_text("", {268, SCREEN_HEIGHT - 20}, 18, TEXT_LIGHT, Z_TEXT)
-	eng.add_text("wheel / 1-0 fleet size   ctrl+A or double click: all   P pause   F speed   R new galaxy", {SCREEN_WIDTH - 16, SCREEN_HEIGHT - 20}, 14, TEXT_DIM, Z_TEXT, .Right)
+	eng.add_text(
+		"wheel / 1-0 fleet size   ctrl+A or double click: all   P pause   F speed   R new galaxy",
+		{SCREEN_WIDTH - 16, SCREEN_HEIGHT - 20},
+		14,
+		TEXT_DIM,
+		Z_TEXT,
+		.Right,
+	)
 	game.box = eng.add_entity(selection_box_look(), {}, {1, 1}, {z_index = Z_UI})
 	eng.get_entity(game.box).visible = false
 	game.message = eng.add_text("", {SCREEN_WIDTH / 2, 70}, 22, TEXT_GOLD, Z_TEXT, .Center)
@@ -282,9 +386,30 @@ show_message :: proc(text: string) {
 show_title :: proc() {
 	create_space()
 	game.state = .Title
-	eng.add_text("GALCON", {SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 - 80}, 72, TEXT_LIGHT, Z_TEXT, .Center)
-	eng.add_text("Conquer the galaxy, one planet at a time", {SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2}, 22, TEXT_DIM, Z_TEXT, .Center)
-	eng.add_text("Press 1, 2 or 3 to choose the number of opponents", {SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 + 60}, 22, TEXT_GOLD, Z_TEXT, .Center)
+	eng.add_text(
+		"GALCON",
+		{SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 - 80},
+		72,
+		TEXT_LIGHT,
+		Z_TEXT,
+		.Center,
+	)
+	eng.add_text(
+		"Conquer the galaxy, one planet at a time",
+		{SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2},
+		22,
+		TEXT_DIM,
+		Z_TEXT,
+		.Center,
+	)
+	eng.add_text(
+		"Press 1, 2 or 3 to choose the number of opponents",
+		{SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 + 60},
+		22,
+		TEXT_GOLD,
+		Z_TEXT,
+		.Center,
+	)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -306,10 +431,29 @@ send_fleet :: proc(from, to: int, fraction: f32) {
 		value := min(per_ship, remaining)
 		remaining -= value
 		spread := rand.float32_range(-1.1, 1.1)
-		out := eng.Vector2{dir.x * math.cos(spread) - dir.y * math.sin(spread), dir.x * math.sin(spread) + dir.y * math.cos(spread)}
+		out := eng.Vector2 {
+			dir.x * math.cos(spread) - dir.y * math.sin(spread),
+			dir.x * math.sin(spread) + dir.y * math.cos(spread),
+		}
 		pos := src.pos + out * (src.radius + 6)
-		id := eng.add_entity(ship_look(color, rand.float32_range(0, 100)), pos, {16, 12}, {z_index = Z_SHIPS, pad = 10, rotation = math.atan2(out.y, out.x) * math.DEG_PER_RAD})
-		append(&game.ships, Ship{id = id, owner = src.owner, target = to, pos = pos, heading = out, speed = SHIP_SPEED * rand.float32_range(0.9, 1.1), value = value})
+		id := eng.add_entity(
+			ship_look(color, rand.float32_range(0, 100)),
+			pos,
+			{16, 12},
+			{z_index = Z_SHIPS, pad = 10, rotation = math.atan2(out.y, out.x) * math.DEG_PER_RAD},
+		)
+		append(
+			&game.ships,
+			Ship {
+				id = id,
+				owner = src.owner,
+				target = to,
+				pos = pos,
+				heading = out,
+				speed = SHIP_SPEED * rand.float32_range(0.9, 1.1),
+				value = value,
+			},
+		)
 	}
 }
 
@@ -329,7 +473,12 @@ capture :: proc(index, owner: int) {
 	p.selected = p.selected && owner == HUMAN
 	show_owner(p^)
 	eng.set_param(p.id, "capture_time", eng.time())
-	eng.add_entity(capture_look(OWNER_COLORS[owner], p.radius), p.pos, {0, 0}, {z_index = Z_EFFECTS, pad = p.radius + 170, lifetime = 1.4, blend = .Additive})
+	eng.add_entity(
+		capture_look(OWNER_COLORS[owner], p.radius),
+		p.pos,
+		{0, 0},
+		{z_index = Z_EFFECTS, pad = p.radius + 170, lifetime = 1.4, blend = .Additive},
+	)
 }
 
 arrive :: proc(index: int) {
@@ -340,7 +489,12 @@ arrive :: proc(index: int) {
 	} else {
 		p.ships -= f32(s.value)
 		if rand.float32() < 0.5 {
-			eng.add_entity(hit_look(OWNER_COLORS[s.owner], rand.float32_range(0, 100)), s.pos, {0, 0}, {z_index = Z_EFFECTS, pad = 40, lifetime = 0.4, blend = .Additive})
+			eng.add_entity(
+				hit_look(OWNER_COLORS[s.owner], rand.float32_range(0, 100)),
+				s.pos,
+				{0, 0},
+				{z_index = Z_EFFECTS, pad = 40, lifetime = 0.4, blend = .Additive},
+			)
 		}
 		if p.ships < 0 {
 			capture(s.target, s.owner)
@@ -380,7 +534,9 @@ update_ships :: proc(dt: f32) {
 				avoid += (n * 1.2 + tangent) * ((reach - d) / 26)
 			}
 		}
-		s.heading = linalg.normalize(linalg.lerp(s.heading, linalg.normalize(desired + avoid), min(dt * 4, 1)))
+		s.heading = linalg.normalize(
+			linalg.lerp(s.heading, linalg.normalize(desired + avoid), min(dt * 4, 1)),
+		)
 		s.pos += s.heading * s.speed * dt
 		e := eng.get_entity(s.id)
 		e.pos = s.pos
@@ -396,7 +552,10 @@ update_planets :: proc(dt: f32) {
 			p.ships += p.production * dt
 		}
 		eng.set_text(p.label, fmt.tprintf("%d", int(p.ships)))
-		eng.set_text_color(p.label, TEXT_LIGHT if p.owner == NEUTRAL else rl.ColorBrightness(OWNER_COLORS[p.owner], 0.5))
+		eng.set_text_color(
+			p.label,
+			TEXT_LIGHT if p.owner == NEUTRAL else rl.ColorBrightness(OWNER_COLORS[p.owner], 0.5),
+		)
 	}
 }
 
@@ -430,15 +589,27 @@ update_drifters :: proc(dt: f32) {
 // A comet streaking across the whole screen from one side to the other.
 spawn_comet :: proc() {
 	from_left := rand.float32() < 0.5
-	start := eng.Vector2{-150 if from_left else SCREEN_WIDTH + 150, rand.float32_range(0, SCREEN_HEIGHT)}
-	end := eng.Vector2{SCREEN_WIDTH + 150 if from_left else -150, rand.float32_range(0, SCREEN_HEIGHT)}
+	start := eng.Vector2 {
+		-150 if from_left else SCREEN_WIDTH + 150,
+		rand.float32_range(0, SCREEN_HEIGHT),
+	}
+	end := eng.Vector2 {
+		SCREEN_WIDTH + 150 if from_left else -150,
+		rand.float32_range(0, SCREEN_HEIGHT),
+	}
 	dir := linalg.normalize(end - start)
 	speed := rand.float32_range(160, 240)
 	id := eng.add_entity(
 		comet_look(),
 		start,
 		{180, 30},
-		{z_index = Z_DRIFT, pad = 20, lifetime = linalg.length(end - start) / speed, blend = .Additive, rotation = math.atan2(dir.y, dir.x) * math.DEG_PER_RAD},
+		{
+			z_index = Z_DRIFT,
+			pad = 20,
+			lifetime = linalg.length(end - start) / speed,
+			blend = .Additive,
+			rotation = math.atan2(dir.y, dir.x) * math.DEG_PER_RAD,
+		},
 	)
 	append(&game.drifters, Drifter{id = id, vel = dir * speed})
 }
@@ -484,7 +655,7 @@ click_planet :: proc(index: int, shift: bool) {
 		return
 	}
 	p := &game.planets[index]
-	now := rl.GetTime()
+	now := eng.get_time()
 	double := index == game.last_click_planet && now - game.last_click_time < 0.35
 	game.last_click_time, game.last_click_planet = now, index
 	if p.owner == HUMAN && double {
@@ -512,7 +683,11 @@ box_select :: proc(a, b: eng.Vector2, shift: bool) {
 	}
 	lo, hi := linalg.min(a, b), linalg.max(a, b)
 	for &p in game.planets {
-		if p.owner == HUMAN && p.pos.x >= lo.x && p.pos.x <= hi.x && p.pos.y >= lo.y && p.pos.y <= hi.y {
+		if p.owner == HUMAN &&
+		   p.pos.x >= lo.x &&
+		   p.pos.x <= hi.x &&
+		   p.pos.y >= lo.y &&
+		   p.pos.y <= hi.y {
 			p.selected = true
 		}
 	}
@@ -521,16 +696,17 @@ box_select :: proc(a, b: eng.Vector2, shift: bool) {
 handle_pointer :: proc() {
 	eng.profile_scope("handle_pointer")
 	mouse := eng.mouse_position()
-	shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
+	shift := eng.key_down(.LEFT_SHIFT) || eng.key_down(.RIGHT_SHIFT)
 	hovered := planet_at(mouse)
-	if rl.IsMouseButtonPressed(.LEFT) {
+	if eng.mouse_pressed(.LEFT) {
 		game.pressing = true
 		game.press_pos = mouse
 		game.press_planet = hovered
 	}
 	dragging := game.pressing && linalg.length(mouse - game.press_pos) > 6
-	drag_send := dragging && game.press_planet >= 0 && game.planets[game.press_planet].owner == HUMAN
-	if rl.IsMouseButtonReleased(.LEFT) && game.pressing {
+	drag_send :=
+		dragging && game.press_planet >= 0 && game.planets[game.press_planet].owner == HUMAN
+	if eng.mouse_released(.LEFT) && game.pressing {
 		game.pressing = false
 		switch {
 		case !dragging:
@@ -550,19 +726,23 @@ handle_pointer :: proc() {
 			box_select(game.press_pos, mouse, shift)
 		}
 	}
-	if (rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)) && rl.IsKeyPressed(.A) {
+	if (eng.key_down(.LEFT_CONTROL) || eng.key_down(.RIGHT_CONTROL)) && eng.key_pressed(.A) {
 		select_all_own()
 	}
-	if rl.IsMouseButtonPressed(.RIGHT) || rl.IsKeyPressed(.ESCAPE) {
+	if eng.mouse_pressed(.RIGHT) || eng.key_pressed(.ESCAPE) {
 		deselect_all()
 	}
 
-	wheel := rl.GetMouseWheelMove()
+	wheel := eng.mouse_wheel()
 	if wheel != 0 {
-		game.send_fraction = clamp(math.round(game.send_fraction * 10 + math.sign(wheel)) / 10, 0.1, 1)
+		game.send_fraction = clamp(
+			math.round(game.send_fraction * 10 + math.sign(wheel)) / 10,
+			0.1,
+			1,
+		)
 	}
 	for i in 0 ..< 10 {
-		if rl.IsKeyPressed(rl.KeyboardKey(int(rl.KeyboardKey.ZERO) + i)) {
+		if eng.key_pressed(eng.Key(int(eng.Key.ZERO) + i)) {
 			game.send_fraction = 1 if i == 0 else f32(i) / 10
 		}
 	}
@@ -652,31 +832,40 @@ update_hud :: proc() {
 		share += totals[HUMAN + i] / max(all, 1)
 		eng.set_param(game.power_bar, split, share if HUMAN + i <= game.bot_count else 1)
 	}
-	eng.set_text(game.status, fmt.tprintf("You: %d ships, %d planets", int(totals[HUMAN]), planets[HUMAN]))
+	eng.set_text(
+		game.status,
+		fmt.tprintf("You: %d ships, %d planets", int(totals[HUMAN]), planets[HUMAN]),
+	)
 	eng.set_param(game.meter, "fraction", game.send_fraction)
-	eng.set_text(game.meter_text, fmt.tprintf("SEND %d%%", int(math.round(game.send_fraction * 100))))
+	eng.set_text(
+		game.meter_text,
+		fmt.tprintf("SEND %d%%", int(math.round(game.send_fraction * 100))),
+	)
 }
 
 on_update :: proc(dt: f32) {
 	update_drifters(dt)
 	if game.state == .Title {
 		for i in 1 ..= MAX_BOTS {
-			if rl.IsKeyPressed(rl.KeyboardKey(int(rl.KeyboardKey.ZERO) + i)) {
+			if eng.key_pressed(eng.Key(int(eng.Key.ZERO) + i)) {
 				start_game(i)
 			}
 		}
 		return
 	}
 
-	if rl.IsKeyPressed(.R) {
+	if game.state != .Playing {
+		game.end_timer += dt
+	}
+	if eng.key_pressed(.R) || (game.autoplay && game.end_timer >= AUTO_RESTART_DELAY) {
 		start_game(game.bot_count)
 		return
 	}
-	if rl.IsKeyPressed(.P) && game.state == .Playing {
+	if eng.key_pressed(.P) && game.state == .Playing {
 		game.paused = !game.paused
 		show_message("PAUSED" if game.paused else "")
 	}
-	if rl.IsKeyPressed(.F) {
+	if eng.key_pressed(.F) {
 		game.fast = !game.fast
 	}
 	eng.set_time_scale(0 if game.paused else 2 if game.fast else 1)
@@ -685,7 +874,9 @@ on_update :: proc(dt: f32) {
 	}
 
 	if game.state == .Playing {
-		handle_pointer()
+		if !game.autoplay {
+			handle_pointer()
+		}
 		update_bots(dt)
 	}
 	update_planets(dt)
@@ -721,6 +912,17 @@ main :: proc() {
 			resizable = true,
 		},
 	)
-	show_title()
+	// A random galaxy, or with autoplay (or GALCON_SEED) the same one in every run
+	game.autoplay = eng.autoplay()
+	if s, ok := strconv.parse_u64(os.get_env("GALCON_SEED", context.temp_allocator)); ok {
+		rand.reset(s)
+	} else if game.autoplay {
+		rand.reset(AUTO_SEED)
+	}
+	if game.autoplay {
+		start_game(AUTO_BOTS)
+	} else {
+		show_title()
+	}
 	eng.run(on_update)
 }

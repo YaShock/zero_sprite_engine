@@ -12,6 +12,7 @@ package main
 //   Escape opens the quit menu (Yes / No; Enter or Y quits, Escape or N plays on)
 //   ZSE_PROFILE_SECONDS=20 odin run src/demos/algo_game
 //       benchmark: seed 12345 on autopilot (as index-pixi.html?bench=20), then a report
+//   ZSE_AUTOPLAY=on odin run src/demos/algo_game         the same autopilot and seed, no report
 //   ALGO_VSYNC=off ...                                  frames as fast as possible (no display pacing)
 //   ALGO_STAGE=2 ...                                    only the features of port stage 1, 2 or 3
 //   ALGO_SHOT=8 ZSE_FIXED_DT=0.016667 ...               save algo_game.png at game time 8 s and quit
@@ -25,7 +26,6 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import rl "vendor:raylib"
 
 // Drawing layers, back to front, as the original draws them: the fog, the jellyfish and the
 // spores behind the cave; the growths at the rock's edge and the goo (ceiling, then floor;
@@ -87,9 +87,7 @@ Game :: struct {
 // same in every build, for comparing their pictures.
 take_shot :: proc() {
 	if game.shot_at > 0 && game.state.time >= game.shot_at {
-		// Starting a scissor area draws what raylib has batched so far (the text)
-		rl.BeginScissorMode(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight())
-		rl.TakeScreenshot("algo_game.png")
+		eng.save_screenshot("algo_game.png")
 		os.exit(0)
 	}
 }
@@ -104,24 +102,24 @@ has_stage :: proc(n: int) -> bool {
 	return stage == 0 || stage >= n
 }
 
-THRUST_KEYS :: [?]rl.KeyboardKey{.SPACE, .UP, .W}
+THRUST_KEYS :: [?]eng.Key{.SPACE, .UP, .W}
 
 thrust_held :: proc() -> bool {
 	for key in THRUST_KEYS {
-		if rl.IsKeyDown(key) {
+		if eng.key_down(key) {
 			return true
 		}
 	}
-	return rl.IsMouseButtonDown(.LEFT)
+	return eng.mouse_down(.LEFT)
 }
 
 thrust_pressed :: proc() -> bool {
 	for key in THRUST_KEYS {
-		if rl.IsKeyPressed(key) {
+		if eng.key_pressed(key) {
 			return true
 		}
 	}
-	return rl.IsMouseButtonPressed(.LEFT)
+	return eng.mouse_pressed(.LEFT)
 }
 
 on_update :: proc(dt: f32) {
@@ -138,7 +136,8 @@ on_update :: proc(dt: f32) {
 		game.press_pending ||= thrust_pressed()
 		game.accumulator += math.min(f64(dt), MAX_FRAME)
 		for game.accumulator >= STEP {
-			thrust := autopilot(&game.state) if game.autopilot else thrust_held() || game.press_pending
+			thrust :=
+				autopilot(&game.state) if game.autopilot else thrust_held() || game.press_pending
 			update(&game.state, thrust, STEP)
 			game.press_pending = false
 			game.accumulator -= STEP
@@ -159,7 +158,10 @@ sync_scene :: proc(alpha: f64) {
 
 	// Rock: wall points on a fixed grid in world x, so the shape slides past smoothly
 	first_x := math.floor(distance / CAVE_SAMPLE_STEP) * CAVE_SAMPLE_STEP
-	count := math.min(EDGE_SAMPLES, int(math.ceil((width_units + CAVE_SAMPLE_STEP) / CAVE_SAMPLE_STEP)) + 1)
+	count := math.min(
+		EDGE_SAMPLES,
+		int(math.ceil((width_units + CAVE_SAMPLE_STEP) / CAVE_SAMPLE_STEP)) + 1,
+	)
 	game.edge_x0, game.edge_step = f32((first_x - distance) * s), f32(CAVE_SAMPLE_STEP * s)
 	for side, k in ([2]f64{1, -1}) {
 		for i in 0 ..< EDGE_SAMPLES {
@@ -189,7 +191,8 @@ sync_scene :: proc(alpha: f64) {
 				y0, y1 = lo - 2, screen.y
 			}
 			out := game.slices[slices * 4:]
-			out[0], out[1], out[2], out[3] = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, math.max(y1 - y0, 0) / 2
+			out[0], out[1], out[2], out[3] =
+				(x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, math.max(y1 - y0, 0) / 2
 			slices += 1
 		}
 		eng.get_entity(id).pos = {}
@@ -211,7 +214,11 @@ sync_scene :: proc(alpha: f64) {
 	eng.set_param(game.ship, "n_back", f32(n_back))
 	eng.set_param(game.ship, "n_mid", f32(n_mid))
 	eng.set_param(game.ship, "ship_px", f32(unit))
-	eng.set_param(game.ship, "squash", eng.Vector2{0.95, 1.05} if state.thrusting else eng.Vector2{1, 1})
+	eng.set_param(
+		game.ship,
+		"squash",
+		eng.Vector2{0.95, 1.05} if state.thrusting else eng.Vector2{1, 1},
+	)
 
 	sync_sparks(state, distance, s)
 	time := state.prev_time + (state.time - state.prev_time) * alpha
@@ -293,7 +300,16 @@ helix_pieces :: proc(spin: f64, out: []f32) -> (n_back, n_mid: int) {
 			z := (a.z + b.z) / 2
 			g := 0 if z < -0.33 else 1 if z < 0.33 else 2
 			// The original also strokes each piece 0.4 wide in its color, closing hairline gaps
-			groups[g][counts[g]] = {f32(a.x), f32(a.y), f32(b.x), f32(b.y), f32(a.w / 2 + 0.2), f32(b.w / 2 + 0.2), 0, 0}
+			groups[g][counts[g]] = {
+				f32(a.x),
+				f32(a.y),
+				f32(b.x),
+				f32(b.y),
+				f32(a.w / 2 + 0.2),
+				f32(b.w / 2 + 0.2),
+				0,
+				0,
+			}
 			counts[g] += 1
 		}
 	}
@@ -322,7 +338,10 @@ sync_sparks :: proc(state: ^State, distance, s: f64) {
 		g := math.min(2, int(math.floor(sp.age / sp.life * 3)))
 		x := sp.x - distance
 		a := eng.Vector2{f32(x * s), f32(sp.y * s)}
-		b := eng.Vector2{f32((x - (sp.vx - state.ship_vx) * 0.05) * s), f32((sp.y - sp.vy * 0.05) * s)} // tail behind it
+		b := eng.Vector2 {
+			f32((x - (sp.vx - state.ship_vx) * 0.05) * s),
+			f32((sp.y - sp.vy * 0.05) * s),
+		} // tail behind it
 		groups[g][counts[g]] = {a.x, a.y, b.x, b.y, radius, radius, 0, 0}
 		counts[g] += 1
 		lo = {math.min(lo.x, a.x, b.x), math.min(lo.y, a.y, b.y)}
@@ -365,7 +384,7 @@ main :: proc() {
 	if w, h, ok := parse_size(os.get_env("ALGO_SIZE", context.temp_allocator)); ok {
 		width, height = w, h
 	}
-	benchmark := os.get_env("ZSE_PROFILE_SECONDS", context.temp_allocator) != ""
+	benchmark := eng.autoplay()
 	seed := i64(time.now()._nsec % 1_000_000_000)
 	if benchmark {
 		seed = BENCH_SEED
@@ -376,19 +395,19 @@ main :: proc() {
 
 	eng.init_context(
 		eng.InitOptions {
-			width = width,
-			height = height,
-			vsync = .Off if os.get_env("ALGO_VSYNC", context.temp_allocator) == "off" else .On, // On: like the browser
-			title = "AlgoGame",
-			num_layers = LAYER_COUNT,
-			bg_color = BACKGROUND,
-			resizable = true,
-			match_window = true,
+			width          = width,
+			height         = height,
+			vsync          = .Off if os.get_env("ALGO_VSYNC", context.temp_allocator) == "off" else .On, // On: like the browser
+			title          = "AlgoGame",
+			num_layers     = LAYER_COUNT,
+			bg_color       = BACKGROUND,
+			resizable      = true,
+			match_window   = true,
 			bake_constants = true, // every look here is made the same way for all its entities
 		},
 	)
 	if os.get_env("ALGO_FULLSCREEN", context.temp_allocator) == "on" {
-		rl.ToggleBorderlessWindowed() // the game follows the window (match_window)
+		eng.toggle_borderless() // the game follows the window (match_window)
 	}
 	game.state = create_state(seed)
 	if s, ok := strconv.parse_int(os.get_env("ALGO_STAGE", context.temp_allocator)); ok {

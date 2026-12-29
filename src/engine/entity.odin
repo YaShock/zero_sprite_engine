@@ -4,7 +4,6 @@ import "core:fmt"
 import "core:math"
 import "core:slice"
 import "core:strings"
-import gl "vendor:OpenGL"
 import rl "vendor:raylib"
 import "vfx"
 
@@ -125,7 +124,13 @@ set_sort_key :: proc(id: int, key: f32) {
 // The image is 8-bit, so each draw into it clips at 1 like the screen; `precise` makes it
 // half-float, for many faint overlapping draws (e.g. light splats) that would otherwise
 // each round to 1/255 (nothing is clipped then until it is laid over the screen).
-set_layer_resolution :: proc(z_index: int, divisor: int, opacity: f32 = 1, soften: f32 = 0, precise := false) {
+set_layer_resolution :: proc(
+	z_index: int,
+	divisor: int,
+	opacity: f32 = 1,
+	soften: f32 = 0,
+	precise := false,
+) {
 	layer := &scene.layers[z_index]
 	layer.divisor, layer.opacity, layer.soften, layer.precise = divisor, opacity, soften, precise
 }
@@ -133,12 +138,7 @@ set_layer_resolution :: proc(z_index: int, divisor: int, opacity: f32 = 1, softe
 // A layer's image (or the blur's scratch image) of w × h pixels
 @(private)
 load_layer_target :: proc(layer: ^Layer, w, h: i32) -> rl.RenderTexture2D {
-	if layer.buffer || layer.precise {
-		return load_float_target(w, h)
-	}
-	target := rl.LoadRenderTexture(w, h)
-	rl.SetTextureFilter(target.texture, .BILINEAR)
-	return target
+	return gfx_load_target(w, h, layer.buffer || layer.precise)
 }
 
 // Makes a layer a buffer: its entities are drawn into an image (`divisor` times smaller than
@@ -155,10 +155,17 @@ set_layer_buffer :: proc(z_index: int, divisor := 1) {
 // shrunk `divisor` times and blurred (`soften`, sigma in small pixels), and the result is
 // added back over the screen at `strength`, so bright lights and highlights bleed a soft
 // glow. The layer's own entities are not drawn. strength <= 0 turns it off.
-set_layer_bloom :: proc(z_index: int, threshold: f32 = 0.75, strength: f32 = 0.6, divisor := 4, soften: f32 = 2) {
+set_layer_bloom :: proc(
+	z_index: int,
+	threshold: f32 = 0.75,
+	strength: f32 = 0.6,
+	divisor := 4,
+	soften: f32 = 2,
+) {
 	layer := &scene.layers[z_index]
 	layer.bloom, layer.threshold, layer.opacity = strength > 0, threshold, strength
-	layer.divisor, layer.soften, layer.precise = math.max(divisor, 1) if layer.bloom else 1, soften, true
+	layer.divisor, layer.soften, layer.precise =
+		math.max(divisor, 1) if layer.bloom else 1, soften, true
 }
 
 // The image a buffer layer was drawn into this frame (see vfx.layer_sample)
@@ -189,17 +196,19 @@ render_layer_images :: proc(camera: rl.Camera2D) {
 		div := f32(layer.divisor)
 		w := i32(math.ceil(engine.width * engine.viewport.scale / div))
 		h := i32(math.ceil(engine.height * engine.viewport.scale / div))
-		if layer.image.id == 0 || layer.image.texture.width != w || layer.image.texture.height != h {
+		if layer.image.id == 0 ||
+		   layer.image.texture.width != w ||
+		   layer.image.texture.height != h {
 			if layer.image.id != 0 {
-				rl.UnloadRenderTexture(layer.image)
+				gfx_unload_target(layer.image)
 			}
 			layer.image = load_layer_target(&layer, w, h)
 		}
-		rl.BeginTextureMode(layer.image)
-		rl.ClearBackground({0, 0, 0, 0})
+		gfx_begin_target(layer.image)
+		gfx_clear({0, 0, 0, 0})
 		layer.cleared = layer.empty
 		if layer.empty {
-			rl.EndTextureMode()
+			gfx_end_target()
 			continue
 		}
 		// The scene's camera, shrunk to the image (the image covers the virtual screen)
@@ -207,54 +216,33 @@ render_layer_images :: proc(camera: rl.Camera2D) {
 			offset = (camera.offset - engine.viewport.offset) / div,
 			zoom   = camera.zoom / div,
 		}
-		rl.BeginMode2D(small)
+		gfx_begin_mode2d(small)
 		engine.px_factor = div
 		begin_batching(&scene_batcher)
 		batch_layer(&scene_batcher, z)
 		flush_batches()
 		engine.px_factor = 1
-		rl.EndMode2D()
-		rl.EndTextureMode()
+		gfx_end_mode2d()
+		gfx_end_target()
 		if layer.soften > 0 {
 			soften_image(&layer)
 		}
 	}
 }
 
-// A separable Gaussian blur of a texture along u_step (one texel across or down) over ±4
-// texels, its weights (u_weights, worked out once per pass in soften_image) by sigma. The image holds premultiplied color, so it is
-// averaged as it is.
-@(private)
-SOFTEN_SHADER :: `#version 330
-in vec2 fragTexCoord;
-out vec4 finalColor;
-uniform sampler2D texture0;
-uniform vec2 u_step;
-uniform float u_weights[5]; // for offsets 0..4 (the same on both sides), adding up to 1
-void main() {
-	vec4 sum = texture(texture0, fragTexCoord) * u_weights[0];
-	for (int i = 1; i <= 4; i++) {
-		sum += (texture(texture0, fragTexCoord + u_step * float(i)) + texture(texture0, fragTexCoord - u_step * float(i))) * u_weights[i];
-	}
-	finalColor = sum;
-}
-`
-
-// Blurs a layer's small image: across into its scratch image, then down back into it
+// Blurs a layer's small image (a separable Gaussian blur over ±4 texels, see SOFTEN_SHADER):
+// across into its scratch image, then down back into it
 @(private)
 soften_image :: proc(layer: ^Layer) {
-	@(static) shader: rl.Shader
-	if shader.id == 0 {
-		shader = rl.LoadShaderFromMemory(nil, SOFTEN_SHADER)
-	}
 	w, h := layer.image.texture.width, layer.image.texture.height
-	if layer.scratch.id == 0 || layer.scratch.texture.width != w || layer.scratch.texture.height != h {
+	if layer.scratch.id == 0 ||
+	   layer.scratch.texture.width != w ||
+	   layer.scratch.texture.height != h {
 		if layer.scratch.id != 0 {
-			rl.UnloadRenderTexture(layer.scratch)
+			gfx_unload_target(layer.scratch)
 		}
 		layer.scratch = load_layer_target(layer, w, h)
 	}
-	loc_step, loc_weights := rl.GetShaderLocation(shader, "u_step"), rl.GetShaderLocation(shader, "u_weights")
 	// The Gaussian's weights at 0..4 texels, normalized over -4..4
 	weights: [5]f32
 	total: f32
@@ -265,103 +253,83 @@ soften_image :: proc(layer: ^Layer) {
 	for &w in weights {
 		w /= total
 	}
-	pass :: proc(shader: rl.Shader, from, to: rl.RenderTexture2D, step: [2]f32, loc_step, loc_weights: i32, weights: [5]f32) {
-		step, weights := step, weights
-		rl.BeginTextureMode(to)
-		rl.ClearBackground({0, 0, 0, 0})
-		rlDisableColorBlend() // replace, not blend over the cleared image
-		rl.BeginShaderMode(shader)
-		rl.SetShaderValue(shader, loc_step, &step, .VEC2)
-		rl.SetShaderValueV(shader, loc_weights, &weights[0], .FLOAT, len(weights))
+	pass :: proc(from, to: rl.RenderTexture2D, step: [2]f32, weights: [5]f32) {
+		gfx_begin_target(to)
+		gfx_clear({0, 0, 0, 0})
+		gfx_color_blend(false) // replace, not blend over the cleared image
+		gfx_begin_image_shader(.Soften, {step = step, weights = weights})
 		texture := from.texture
-		// Render textures are upside down: the flipped source keeps the image the right way up
-		rl.DrawTextureRec(texture, {0, 0, f32(texture.width), -f32(texture.height)}, {}, rl.WHITE)
-		rl.EndShaderMode()
-		rlEnableColorBlend()
-		rl.EndTextureMode()
+		// Targets are upside down: the flipped source keeps the image the right way up
+		w, h := f32(texture.width), f32(texture.height)
+		gfx_draw_texture_pro(texture, {0, 0, w, -h}, {0, 0, w, h}, {}, 0, rl.WHITE)
+		gfx_end_image_shader()
+		gfx_color_blend(true)
+		gfx_end_target()
 	}
-	pass(shader, layer.image, layer.scratch, {1 / f32(w), 0}, loc_step, loc_weights, weights)
-	pass(shader, layer.scratch, layer.image, {0, 1 / f32(h)}, loc_step, loc_weights, weights)
+	pass(layer.image, layer.scratch, {1 / f32(w), 0}, weights)
+	pass(layer.scratch, layer.image, {0, 1 / f32(h)}, weights)
 }
-
-// Keeps what is brighter than u_threshold of a copy of the screen, shrinking it: four
-// bilinear reads u_step apart (half the small pixel each way) each average 2 × 2 screen
-// pixels, together the 4 × 4 under a small pixel at divisor 4
-@(private)
-BLOOM_SHADER :: `#version 330
-in vec2 fragTexCoord;
-out vec4 finalColor;
-uniform sampler2D texture0;
-uniform vec2 u_step;
-uniform float u_threshold;
-void main() {
-	vec3 sum = vec3(0.0);
-	for (int i = 0; i < 4; i++) {
-		vec2 o = vec2(float(i & 1), float(i >> 1)) * 2.0 - 1.0;
-		sum += max(texture(texture0, fragTexCoord + o * u_step).rgb - u_threshold, 0.0);
-	}
-	finalColor = vec4(sum / (4.0 * (1.0 - u_threshold)), 1.0);
-}
-`
 
 // A bloom layer (set_layer_bloom), drawn in the scene's camera mode: leaves it to copy the
-// screen and make the small blurred image, then adds that over the screen
+// screen and make the small blurred image of its bright parts (see BLOOM_SHADER), then adds
+// that over the screen
 @(private)
 draw_bloom :: proc(layer: ^Layer, camera: rl.Camera2D) {
-	@(static) shader: rl.Shader
-	if shader.id == 0 {
-		shader = rl.LoadShaderFromMemory(nil, BLOOM_SHADER)
-	}
 	vp := engine.viewport
 	w, h := i32(engine.width * vp.scale), i32(engine.height * vp.scale)
-	if layer.capture.id == 0 || layer.capture.texture.width != w || layer.capture.texture.height != h {
+	if layer.capture.id == 0 ||
+	   layer.capture.texture.width != w ||
+	   layer.capture.texture.height != h {
 		if layer.capture.id != 0 {
-			rl.UnloadRenderTexture(layer.capture)
+			gfx_unload_target(layer.capture)
 		}
-		layer.capture = rl.LoadRenderTexture(w, h)
-		rl.SetTextureFilter(layer.capture.texture, .BILINEAR)
+		layer.capture = gfx_load_target(w, h, false)
 	}
 	div := f32(layer.divisor)
 	sw, sh := i32(math.ceil(f32(w) / div)), i32(math.ceil(f32(h) / div))
 	if layer.image.id == 0 || layer.image.texture.width != sw || layer.image.texture.height != sh {
 		if layer.image.id != 0 {
-			rl.UnloadRenderTexture(layer.image)
+			gfx_unload_target(layer.image)
 		}
 		layer.image = load_layer_target(layer, sw, sh)
 	}
-	rl.EndMode2D()
-	rl.EndScissorMode()
-	rlDrawRenderBatchActive()
-	// The screen so far: the window's framebuffer is bottom-up, as render textures are
-	gl.BindFramebuffer(gl.READ_FRAMEBUFFER, 0)
-	gl.BindFramebuffer(gl.DRAW_FRAMEBUFFER, layer.capture.id)
-	x0, y0 := i32(vp.offset.x), rl.GetRenderHeight() - i32(vp.offset.y) - h
-	gl.BlitFramebuffer(x0, y0, x0 + w, y0 + h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gfx_end_mode2d()
+	gfx_end_scissor()
+	gfx_flush()
+	// The screen so far (its rows count up from the bottom, as a target's do)
+	_, render_h := gfx_render_size()
+	x0, y0 := i32(vp.offset.x), render_h - i32(vp.offset.y) - h
+	gfx_copy_screen(layer.capture, x0, y0, w, h)
 	// Its bright parts, shrunk, then blurred
-	rl.BeginTextureMode(layer.image)
-	rlDisableColorBlend() // replace
-	rl.BeginShaderMode(shader)
-	step := [2]f32{div / 4 / f32(w), div / 4 / f32(h)}
-	threshold := layer.threshold
-	rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "u_step"), &step, .VEC2)
-	rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "u_threshold"), &threshold, .FLOAT)
-	source := rl.Rectangle{0, 0, f32(w), -f32(h)} // render textures are upside down
-	rl.DrawTexturePro(layer.capture.texture, source, {0, 0, f32(sw), f32(sh)}, {}, 0, rl.WHITE)
-	rl.EndShaderMode()
-	rlEnableColorBlend()
-	rl.EndTextureMode()
+	gfx_begin_target(layer.image)
+	gfx_color_blend(false) // replace
+	gfx_begin_image_shader(
+		.Bloom,
+		{step = {div / 4 / f32(w), div / 4 / f32(h)}, threshold = layer.threshold},
+	)
+	source := rl.Rectangle{0, 0, f32(w), -f32(h)} // targets are upside down
+	gfx_draw_texture_pro(layer.capture.texture, source, {0, 0, f32(sw), f32(sh)}, {}, 0, rl.WHITE)
+	gfx_end_image_shader()
+	gfx_color_blend(true)
+	gfx_end_target()
 	if layer.soften > 0 {
 		soften_image(layer)
 	}
 	// Back to the scene, and added over it
-	rl.BeginScissorMode(x0, i32(vp.offset.y), w, h)
-	rl.BeginMode2D(camera)
+	gfx_begin_scissor(x0, i32(vp.offset.y), w, h)
+	gfx_begin_mode2d(camera)
 	k := u8(clamp(layer.opacity, 0, 1) * 255)
-	rl.BeginBlendMode(.ADDITIVE)
+	gfx_begin_blend(.Additive)
 	texture := layer.image.texture
-	rl.DrawTexturePro(texture, {0, 0, f32(texture.width), -f32(texture.height)}, {0, 0, engine.width, engine.height}, {}, 0, {255, 255, 255, k})
-	rl.EndBlendMode()
+	gfx_draw_texture_pro(
+		texture,
+		{0, 0, f32(texture.width), -f32(texture.height)},
+		{0, 0, engine.width, engine.height},
+		{},
+		0,
+		{255, 255, 255, k},
+	)
+	gfx_end_blend(.Additive)
 	gpu_timer.dirty = true
 }
 
@@ -369,11 +337,11 @@ draw_bloom :: proc(layer: ^Layer, camera: rl.Camera2D) {
 @(private)
 draw_layer_image :: proc(layer: ^Layer) {
 	texture := layer.image.texture
-	source := rl.Rectangle{0, 0, f32(texture.width), -f32(texture.height)} // render textures are upside down
+	source := rl.Rectangle{0, 0, f32(texture.width), -f32(texture.height)} // targets are upside down
 	k := u8(clamp(layer.opacity, 0, 1) * 255)
-	rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
-	rl.DrawTexturePro(texture, source, {0, 0, engine.width, engine.height}, {}, 0, {k, k, k, k})
-	rl.EndBlendMode()
+	gfx_begin_blend(.Premultiplied)
+	gfx_draw_texture_pro(texture, source, {0, 0, engine.width, engine.height}, {}, 0, {k, k, k, k})
+	gfx_end_blend(.Premultiplied)
 	gpu_timer.dirty = true
 }
 
@@ -390,18 +358,31 @@ SpawnOptions :: struct {
 }
 
 // Adds an entity whose appearance is the shader compiled from `look`.
-add_entity :: proc(look: vfx.Expr, pos, size: Vector2, opts := SpawnOptions{}, loc := #caller_location) -> int {
+add_entity :: proc(
+	look: vfx.Expr,
+	pos, size: Vector2,
+	opts := SpawnOptions{},
+	loc := #caller_location,
+) -> int {
 	id := add_drawable(make_material(look, loc), pos, size, opts.z_index)
 	e := get_entity(id)
 	e.pad = opts.pad
 	e.lifetime = opts.lifetime
 	e.blend = opts.blend
 	e.rotation = opts.rotation
-	e.cache.enabled = opts.cache && !shader_cache.entries[e.drawable.(Material).shader].program.animated
+	e.cache.enabled =
+		opts.cache && !shader_cache.entries[e.drawable.(Material).shader].program.animated
 	return id
 }
 
-add_text :: proc(text: string, pos: Vector2, font_size: f32, color: Color, z_index := 0, align := TextAlign.Left) -> int {
+add_text :: proc(
+	text: string,
+	pos: Vector2,
+	font_size: f32,
+	color: Color,
+	z_index := 0,
+	align := TextAlign.Left,
+) -> int {
 	t := Text {
 		text      = strings.clone(text),
 		font_size = font_size,
@@ -425,7 +406,10 @@ set_text_color :: proc(id: int, color: Color) {
 
 @(private)
 add_drawable :: proc(drawable: Drawable, pos, size: Vector2, z_index: int) -> int {
-	assert(z_index >= 0 && z_index < len(scene.layers), fmt.tprintf("Invalid layer index: %d", z_index))
+	assert(
+		z_index >= 0 && z_index < len(scene.layers),
+		fmt.tprintf("Invalid layer index: %d", z_index),
+	)
 	id := scene.next_id
 	scene.next_id += 1
 	layer := &scene.layers[z_index]
@@ -476,7 +460,7 @@ remove_entity :: proc(id: int) {
 		delete(d.text)
 	}
 	if e.cache.texture.id != 0 {
-		rl.UnloadRenderTexture(e.cache.texture)
+		gfx_unload_target(e.cache.texture)
 	}
 	delete_key(&scene.entities, id)
 }
@@ -553,7 +537,13 @@ batch_layer :: proc(b: ^Batcher, z: int) {
 		})
 	} else if layer.sorted {
 		ids = slice.clone(ids, context.temp_allocator)
-		slice.stable_sort_by(ids, proc(a, b: int) -> bool {return scene.entities[a].sort_key > scene.entities[b].sort_key})
+		slice.stable_sort_by(
+			ids,
+			proc(a, b: int) -> bool {return(
+					scene.entities[a].sort_key >
+					scene.entities[b].sort_key \
+				)},
+		)
 	}
 	for id in ids {
 		e := &scene.entities[id]
@@ -568,16 +558,14 @@ batch_layer :: proc(b: ^Batcher, z: int) {
 @(private)
 draw_text :: proc(e: ^Entity, t: Text) {
 	pos, _ := text_rect(e, t)
-	text := strings.clone_to_cstring(t.text, context.temp_allocator)
-	rl.DrawTextEx(rl.GetFontDefault(), text, pos, t.font_size, t.font_size / 10, t.color)
+	gfx_draw_text(t.text, pos, t.font_size, t.font_size / 10, t.color)
 	gpu_timer.dirty = true
 }
 
-// Where raylib draws a text entity: its top left corner and size.
+// Where a text entity is drawn: its top left corner and size.
 @(private)
 text_rect :: proc(e: ^Entity, t: Text) -> (pos, dims: Vector2) {
-	text := strings.clone_to_cstring(t.text, context.temp_allocator)
-	dims = rl.MeasureTextEx(rl.GetFontDefault(), text, t.font_size, t.font_size / 10)
+	dims = gfx_measure_text(t.text, t.font_size, t.font_size / 10)
 	pos = e.pos - {0, dims.y / 2}
 	switch t.align {
 	case .Left:

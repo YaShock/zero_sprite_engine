@@ -5,6 +5,8 @@ import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:math/rand"
+import "core:os"
+import "core:strconv"
 import rl "vendor:raylib"
 
 SCREEN_WIDTH :: 1280
@@ -22,8 +24,26 @@ BOULDER_COUNT :: 6
 WALK_STRIDE :: 0.16 // walk animation radians per unit travelled
 LANE_SPREAD :: 7 // max sideways offset of a golem from the road's center line
 
+// Autoplay (eng.autoplay: benchmarks, ZSE_AUTOPLAY=on)
+AUTO_SEED :: 12345 // the map; TOWER_DEFENSE_SEED overrides it
+AUTO_THINK :: 0.7 // seconds between the autoplay's actions (choosing a tile, building, upgrading)
+AUTO_BREAK :: 3 // seconds of each break before the autoplay calls the next wave
+AUTO_TOWERS :: 8 // towers it builds before it only upgrades
+AUTO_RESTART_DELAY :: 4 // seconds on the victory or defeat message before a new game
+
 // Road waypoints in grid cells: from the rift off the left edge to the gate.
-PATH_CELLS := [?][2]f32{{-1.5, 3}, {4, 3}, {4, 13}, {10, 13}, {10, 4}, {16, 4}, {16, 14}, {21, 14}, {21, 8}, {24, 8}}
+PATH_CELLS := [?][2]f32 {
+	{-1.5, 3},
+	{4, 3},
+	{4, 13},
+	{10, 13},
+	{10, 4},
+	{16, 4},
+	{16, 14},
+	{21, 14},
+	{21, 8},
+	{24, 8},
+}
 
 // Where projectiles leave each tower, relative to the cell center.
 MUZZLE := [TowerKind]eng.Vector2 {
@@ -113,39 +133,43 @@ Phase :: enum {
 }
 
 Ui :: struct {
-	gold, lives, wave:         int,
-	shop:                      [TowerKind]Button,
-	shop_cost:                 [TowerKind]int,
-	info_title, info_body:     int,
-	upgrade, sell, next_wave:  Button,
-	message:                   int,
+	gold, lives, wave:        int,
+	shop:                     [TowerKind]Button,
+	shop_cost:                [TowerKind]int,
+	info_title, info_body:    int,
+	upgrade, sell, next_wave: Button,
+	message:                  int,
 }
 
 Game :: struct {
-	phase:          Phase,
-	paused, fast:   bool,
-	gold, lives:    int,
-	wave:           int, // number of the current or last wave
-	countdown:      f32,
-	current:        Wave,
-	spawned:        int,
-	spawn_timer:    f32,
-	message_timer:  f32,
-	cells:          [GRID_W][GRID_H]CellState,
-	path:           [len(PATH_CELLS)][2]f32,
-	path_length:    f32,
-	towers:         [dynamic]Tower,
-	enemies:        [dynamic]Enemy,
-	projectiles:    [dynamic]Projectile,
-	floaters:       [dynamic]FloatingText,
-	placing:        bool,
-	placing_kind:   TowerKind,
-	selected:       int, // tower entity id, or -1
-	gate, grid:     int,
-	highlight:      int,
-	ghost:          int,
-	range_circle:   int,
-	ui:             Ui,
+	phase:         Phase,
+	paused, fast:  bool,
+	gold, lives:   int,
+	wave:          int, // number of the current or last wave
+	countdown:     f32,
+	current:       Wave,
+	spawned:       int,
+	spawn_timer:   f32,
+	message_timer: f32,
+	cells:         [GRID_W][GRID_H]CellState,
+	path:          [len(PATH_CELLS)][2]f32,
+	path_length:   f32,
+	towers:        [dynamic]Tower,
+	enemies:       [dynamic]Enemy,
+	projectiles:   [dynamic]Projectile,
+	floaters:      [dynamic]FloatingText,
+	placing:       bool,
+	placing_kind:  TowerKind,
+	selected:      int, // tower entity id, or -1
+	gate, grid:    int,
+	highlight:     int,
+	ghost:         int,
+	range_circle:  int,
+	ui:            Ui,
+	autoplay:      bool,
+	auto_timer:    f32, // until the autoplay's next action
+	end_timer:     f32, // seconds since the game was won or lost
+	cursor:        eng.Vector2, // the autoplay's pointer (see pointer)
 }
 
 game: Game
@@ -164,7 +188,11 @@ random_tones :: proc() -> Tones {
 		dirt = rl.ColorFromHSV(r(DIRT_HUE), r(DIRT_SATURATION), r(DIRT_VALUE)),
 		stone = rl.ColorFromHSV(r(STONE_HUE), r(STONE_SATURATION), r(STONE_VALUE)),
 		flower = rl.ColorFromHSV(rand.float32_range(0, 360), 0.55, 0.95),
-		foliage = rl.ColorFromHSV(hue + rand.float32_range(-12, 12), min(saturation * 1.2, 1), value * 0.8),
+		foliage = rl.ColorFromHSV(
+			hue + rand.float32_range(-12, 12),
+			min(saturation * 1.2, 1),
+			value * 0.8,
+		),
 		seed = rand.float32_range(0, 100),
 	}
 }
@@ -231,6 +259,8 @@ create_game :: proc() {
 	game.selected = -1
 	game.paused = false
 	game.fast = false
+	game.auto_timer = AUTO_THINK
+	game.end_timer = 0
 	eng.set_time_scale(1)
 
 	game.path_length = 0
@@ -240,29 +270,49 @@ create_game :: proc() {
 			game.path_length += linalg.length(game.path[i] - game.path[i - 1])
 		}
 	}
-	gate_cell := [2]int{int(PATH_CELLS[len(PATH_CELLS) - 1].x), int(PATH_CELLS[len(PATH_CELLS) - 1].y)}
+	gate_cell := [2]int {
+		int(PATH_CELLS[len(PATH_CELLS) - 1].x),
+		int(PATH_CELLS[len(PATH_CELLS) - 1].y),
+	}
 	for x in 0 ..< GRID_W {
 		for y in 0 ..< GRID_H {
 			near_road := distance_to_path(cell_center({x, y})) < ROAD_HALF + 14
 			near_gate := abs(x - gate_cell.x) <= 1 && y >= gate_cell.y - 2 && y <= gate_cell.y
-			game.cells[x][y] = CellState.Road if near_road else CellState.Blocked if near_gate else CellState.Free
+			game.cells[x][y] =
+				CellState.Road if near_road else CellState.Blocked if near_gate else CellState.Free
 		}
 	}
 
 	tones := random_tones()
 	map_center := eng.Vector2{MAP_WIDTH / 2, SCREEN_HEIGHT / 2}
-	eng.add_entity(terrain_look(game.path[:], tones), map_center, {MAP_WIDTH, SCREEN_HEIGHT}, {z_index = Z_TERRAIN, cache = true})
-	game.grid = eng.add_entity(grid_look(game.path[:]), map_center, {MAP_WIDTH, SCREEN_HEIGHT}, {z_index = Z_OVERLAY, cache = true})
+	eng.add_entity(
+		terrain_look(game.path[:], tones),
+		map_center,
+		{MAP_WIDTH, SCREEN_HEIGHT},
+		{z_index = Z_TERRAIN, cache = true},
+	)
+	game.grid = eng.add_entity(
+		grid_look(game.path[:]),
+		map_center,
+		{MAP_WIDTH, SCREEN_HEIGHT},
+		{z_index = Z_OVERLAY, cache = true},
+	)
 
 	start := game.path[0]
-	eng.add_entity(rift_look({18, 34}, RIFT_DARK, RIFT_PURPLE, RIFT_PINK, f32(0)), {14, start.y - 8}, {36, 68}, {z_index = Z_WORLD, pad = 16})
+	eng.add_entity(
+		rift_look({18, 34}, RIFT_DARK, RIFT_PURPLE, RIFT_PINK, f32(0)),
+		{14, start.y - 8},
+		{36, 68},
+		{z_index = Z_WORLD, pad = 16},
+	)
 	gate_pos := game.path[len(game.path) - 1] - {0, 30}
 	game.gate = eng.add_entity(gate_look(), gate_pos, {64, 84}, {z_index = Z_WORLD, pad = 20})
 
 	for i in 0 ..< TREE_COUNT + BOULDER_COUNT {
 		cell := random_free_cell() or_continue
 		game.cells[cell.x][cell.y] = .Blocked
-		look := tree_look(tones.foliage, f32(i) * 3.7) if i < TREE_COUNT else boulder_look(tones.stone, f32(i) * 5.3)
+		look :=
+			tree_look(tones.foliage, f32(i) * 3.7) if i < TREE_COUNT else boulder_look(tones.stone, f32(i) * 5.3)
 		eng.add_entity(look, cell_center(cell), {CELL, CELL}, {z_index = Z_WORLD, pad = 24})
 	}
 
@@ -301,7 +351,12 @@ precompile_effects :: proc() {
 make_button :: proc(rect: rl.Rectangle, label: string, font_size: f32) -> Button {
 	center := eng.Vector2{rect.x + rect.width / 2, rect.y + rect.height / 2}
 	return Button {
-		id = eng.add_entity(button_look(), center, {rect.width, rect.height}, {z_index = Z_UI, pad = 8}),
+		id = eng.add_entity(
+			button_look(),
+			center,
+			{rect.width, rect.height},
+			{z_index = Z_UI, pad = 8},
+		),
 		label = eng.add_text(label, center, font_size, TEXT_LIGHT, Z_TEXT, .Center),
 		rect = rect,
 	}
@@ -309,7 +364,12 @@ make_button :: proc(rect: rl.Rectangle, label: string, font_size: f32) -> Button
 
 create_ui :: proc() {
 	ui := &game.ui
-	eng.add_entity(panel_look(), {PANEL_CENTER_X, SCREEN_HEIGHT / 2}, {SCREEN_WIDTH - MAP_WIDTH, SCREEN_HEIGHT}, {z_index = Z_UI, cache = true})
+	eng.add_entity(
+		panel_look(),
+		{PANEL_CENTER_X, SCREEN_HEIGHT / 2},
+		{SCREEN_WIDTH - MAP_WIDTH, SCREEN_HEIGHT},
+		{z_index = Z_UI, cache = true},
+	)
 	eng.add_text("GOLEM GATE", {PANEL_CENTER_X, 30}, 26, TEXT_GOLD, Z_TEXT, .Center)
 
 	eng.add_entity(coin_look(), {PANEL_X + 28, 72}, {18, 18}, {z_index = Z_UI_ICONS, pad = 4})
@@ -322,15 +382,31 @@ create_ui :: proc() {
 	for kind, i in TowerKind {
 		rect := rl.Rectangle{PANEL_X + 12, 156 + f32(i) * 76, 216, 68}
 		b := Button {
-			id   = eng.add_entity(button_look(), {rect.x + rect.width / 2, rect.y + rect.height / 2}, {rect.width, rect.height}, {z_index = Z_UI, pad = 8}),
+			id   = eng.add_entity(
+				button_look(),
+				{rect.x + rect.width / 2, rect.y + rect.height / 2},
+				{rect.width, rect.height},
+				{z_index = Z_UI, pad = 8},
+			),
 			rect = rect,
 		}
-		preview := eng.add_entity(placed_tower_look(kind), {rect.x + 32, rect.y + 44}, {CELL, CELL}, {z_index = Z_UI_ICONS, pad = 34})
+		preview := eng.add_entity(
+			placed_tower_look(kind),
+			{rect.x + 32, rect.y + 44},
+			{CELL, CELL},
+			{z_index = Z_UI_ICONS, pad = 34},
+		)
 		eng.set_param(preview, "level", f32(TOWER_LEVELS))
 		info := TOWERS[kind]
 		b.label = eng.add_text(info.name, {rect.x + 66, rect.y + 16}, 20, TEXT_LIGHT, Z_TEXT)
 		eng.add_text(info.description, {rect.x + 66, rect.y + 36}, 14, TEXT_DIM, Z_TEXT)
-		ui.shop_cost[kind] = eng.add_text(fmt.tprintf("%dg   [%d]", info.levels[0].cost, i + 1), {rect.x + 66, rect.y + 54}, 16, TEXT_GOLD, Z_TEXT)
+		ui.shop_cost[kind] = eng.add_text(
+			fmt.tprintf("%dg   [%d]", info.levels[0].cost, i + 1),
+			{rect.x + 66, rect.y + 54},
+			16,
+			TEXT_GOLD,
+			Z_TEXT,
+		)
 		ui.shop[kind] = b
 	}
 
@@ -340,9 +416,23 @@ create_ui :: proc() {
 	ui.upgrade = make_button({PANEL_X + 12, 500, 104, 40}, "", 16)
 	ui.sell = make_button({PANEL_X + 124, 500, 104, 40}, "", 16)
 	ui.next_wave = make_button({PANEL_X + 12, 600, 216, 52}, "", 18)
-	eng.add_text("P pause   F speed   ESC cancel", {PANEL_CENTER_X, 694}, 14, TEXT_DIM, Z_TEXT, .Center)
+	eng.add_text(
+		"P pause   F speed   ESC cancel",
+		{PANEL_CENTER_X, 694},
+		14,
+		TEXT_DIM,
+		Z_TEXT,
+		.Center,
+	)
 
-	ui.message = eng.add_text("", {MAP_WIDTH / 2, SCREEN_HEIGHT / 2 - 40}, 34, TEXT_LIGHT, Z_TEXT, .Center)
+	ui.message = eng.add_text(
+		"",
+		{MAP_WIDTH / 2, SCREEN_HEIGHT / 2 - 40},
+		34,
+		TEXT_LIGHT,
+		Z_TEXT,
+		.Center,
+	)
 }
 
 show_message :: proc(text: string, seconds: f32) {
@@ -356,8 +446,13 @@ floating_text :: proc(text: string, pos: eng.Vector2, color: rl.Color) {
 	append(&game.floaters, FloatingText{id})
 }
 
+// The mouse, or with autoplay the pointer it moves, so the overlays show what it does
+pointer :: proc() -> eng.Vector2 {
+	return game.cursor if game.autoplay else eng.mouse_position()
+}
+
 button_hovered :: proc(b: Button) -> bool {
-	return rl.CheckCollisionPointRec(eng.mouse_position(), b.rect)
+	return rl.CheckCollisionPointRec(pointer(), b.rect)
 }
 
 set_button :: proc(b: Button, enabled: bool, selected := false) {
@@ -397,12 +492,19 @@ update_ui :: proc() {
 		case .Lightning:
 			effect = fmt.tprintf("bounces %.0f times", stats.effect)
 		}
-		eng.set_text(ui.info_body, fmt.tprintf("damage %.0f  range %.0f\n%s", stats.damage, stats.range, effect))
-		eng.set_text(ui.upgrade.label, fmt.tprintf("UP %dg [U]", upgrade_cost) if can_upgrade else "MAX")
+		eng.set_text(
+			ui.info_body,
+			fmt.tprintf("damage %.0f  range %.0f\n%s", stats.damage, stats.range, effect),
+		)
+		eng.set_text(
+			ui.upgrade.label,
+			fmt.tprintf("UP %dg [U]", upgrade_cost) if can_upgrade else "MAX",
+		)
 		eng.set_text(ui.sell.label, fmt.tprintf("SELL %dg [S]", sell_value(tower^)))
 	} else {
 		eng.set_text(ui.info_title, "")
-		hint := "Click a free tile to build,\nright click to cancel." if game.placing else "Click a tower to upgrade\nor sell it."
+		hint :=
+			"Click a free tile to build,\nright click to cancel." if game.placing else "Click a tower to upgrade\nor sell it."
 		eng.set_text(ui.info_body, hint)
 		eng.set_text(ui.upgrade.label, "UPGRADE")
 		eng.set_text(ui.sell.label, "SELL")
@@ -411,7 +513,10 @@ update_ui :: proc() {
 	set_button(ui.next_wave, game.phase == .Break)
 	switch game.phase {
 	case .Break:
-		eng.set_text(ui.next_wave.label, fmt.tprintf("NEXT WAVE %.0fs [SPACE]", math.ceil(game.countdown)))
+		eng.set_text(
+			ui.next_wave.label,
+			fmt.tprintf("NEXT WAVE %.0fs [SPACE]", math.ceil(game.countdown)),
+		)
 	case .Wave:
 		eng.set_text(ui.next_wave.label, "WAVE IN PROGRESS")
 	case .Won, .Lost:
@@ -422,7 +527,7 @@ update_ui :: proc() {
 // Shows the grid, tile highlight, ghost and range circle that match the current mode.
 refresh_overlays :: proc() {
 	eng.profile_scope("refresh_overlays")
-	mouse := eng.mouse_position()
+	mouse := pointer()
 	cell, on_map := cell_at(mouse)
 	on_map = on_map && mouse.x < MAP_WIDTH
 
@@ -436,7 +541,8 @@ refresh_overlays :: proc() {
 	}
 
 	if game.placing && on_map {
-		valid := f32(1) if game.cells[cell.x][cell.y] == .Free && game.gold >= TOWERS[game.placing_kind].levels[0].cost else 0
+		valid :=
+			f32(1) if game.cells[cell.x][cell.y] == .Free && game.gold >= TOWERS[game.placing_kind].levels[0].cost else 0
 		highlight.pos = cell_center(cell)
 		eng.set_param(game.highlight, "valid", valid)
 		ghost := eng.get_entity(game.ghost)
@@ -463,7 +569,12 @@ begin_placing :: proc(kind: TowerKind) {
 	game.selected = -1
 	game.placing = true
 	game.placing_kind = kind
-	game.ghost = eng.add_entity(ghost_tower_look(kind), {}, {CELL, CELL}, {z_index = Z_GHOST, pad = 34})
+	game.ghost = eng.add_entity(
+		ghost_tower_look(kind),
+		{},
+		{CELL, CELL},
+		{z_index = Z_GHOST, pad = 34},
+	)
 }
 
 cancel_placing :: proc() {
@@ -485,7 +596,12 @@ try_place :: proc(cell: [2]int) {
 	pos := cell_center(cell)
 	id := eng.add_entity(placed_tower_look(kind), pos, {CELL, CELL}, {z_index = Z_WORLD, pad = 34})
 	append(&game.towers, Tower{id = id, kind = kind, cell = cell, spent = cost})
-	eng.add_entity(build_look(IMPACT_COLOR[kind], rand.float32() * 100), pos, {CELL, CELL}, {z_index = Z_EFFECTS, pad = 60, lifetime = 0.9})
+	eng.add_entity(
+		build_look(IMPACT_COLOR[kind], rand.float32() * 100),
+		pos,
+		{CELL, CELL},
+		{z_index = Z_EFFECTS, pad = 60, lifetime = 0.9},
+	)
 	cancel_placing()
 }
 
@@ -515,7 +631,12 @@ upgrade_selected :: proc() {
 	t.spent += cost
 	t.level += 1
 	eng.set_param(t.id, "level", f32(t.level + 1))
-	eng.add_entity(build_look(IMPACT_COLOR[t.kind], rand.float32() * 100), cell_center(t.cell), {CELL, CELL}, {z_index = Z_EFFECTS, pad = 60, lifetime = 0.9})
+	eng.add_entity(
+		build_look(IMPACT_COLOR[t.kind], rand.float32() * 100),
+		cell_center(t.cell),
+		{CELL, CELL},
+		{z_index = Z_EFFECTS, pad = 60, lifetime = 0.9},
+	)
 }
 
 sell_selected :: proc() {
@@ -527,7 +648,12 @@ sell_selected :: proc() {
 		game.cells[t.cell.x][t.cell.y] = .Free
 		pos := cell_center(t.cell)
 		floating_text(fmt.tprintf("+%d", sell_value(t)), pos - {0, 30}, TEXT_GOLD)
-		eng.add_entity(dust_puff({0, 10}, TOWER_STONE, rand.float32() * 100), pos, {CELL, CELL}, {z_index = Z_EFFECTS, pad = 40, lifetime = 1})
+		eng.add_entity(
+			dust_puff({0, 10}, TOWER_STONE, rand.float32() * 100),
+			pos,
+			{CELL, CELL},
+			{z_index = Z_EFFECTS, pad = 40, lifetime = 1},
+		)
 		eng.remove_entity(t.id)
 		unordered_remove(&game.towers, i)
 		game.selected = -1
@@ -676,7 +802,8 @@ update_enemies :: proc(dt: f32) {
 			e.facing = math.sign(dir.x)
 		}
 		// Feet on the road; the entity's center is the body.
-		eng.get_entity(e.id).pos = pos + eng.Vector2{-dir.y, dir.x} * e.lane - {0, info.size.y * 0.42}
+		eng.get_entity(e.id).pos =
+			pos + eng.Vector2{-dir.y, dir.x} * e.lane - {0, info.size.y * 0.42}
 		eng.set_param(e.id, "walk", e.walk)
 		eng.set_param(e.id, "facing", e.facing)
 		eng.set_param(e.id, "health", max(e.hp / e.max_hp, 0))
@@ -693,7 +820,9 @@ update_enemies :: proc(dt: f32) {
 find_target :: proc(center: eng.Vector2, range: f32) -> int {
 	best, best_dist := -1, f32(-1)
 	for e, i in game.enemies {
-		if e.hp > 0 && e.dist > best_dist && linalg.length(eng.get_entity(e.id).pos - center) <= range {
+		if e.hp > 0 &&
+		   e.dist > best_dist &&
+		   linalg.length(eng.get_entity(e.id).pos - center) <= range {
 			best, best_dist = i, e.dist
 		}
 	}
@@ -727,7 +856,12 @@ launch :: proc(t: Tower, target: int) {
 	case .Ice:
 		id = eng.add_entity(ice_shard_look(), pos, {18, 8}, {z_index = Z_PROJECTILES, pad = 30})
 	case .Lightning:
-		id = eng.add_entity(spark_orb_look(), pos, {8, 8}, {z_index = Z_PROJECTILES, pad = 30, blend = .Additive})
+		id = eng.add_entity(
+			spark_orb_look(),
+			pos,
+			{8, 8},
+			{z_index = Z_PROJECTILES, pad = 30, blend = .Additive},
+		)
 	}
 	append(
 		&game.projectiles,
@@ -784,7 +918,12 @@ update_projectiles :: proc(dt: f32) {
 // bouncing on to the next golem).
 projectile_hit :: proc(pr: ^Projectile) -> bool {
 	stats := TOWERS[pr.kind].levels[pr.level]
-	eng.add_entity(impact_look(IMPACT_COLOR[pr.kind], rand.float32() * 100), pr.pos, {0, 0}, {z_index = Z_EFFECTS, pad = 60, lifetime = 0.5, blend = .Additive})
+	eng.add_entity(
+		impact_look(IMPACT_COLOR[pr.kind], rand.float32() * 100),
+		pr.pos,
+		{0, 0},
+		{z_index = Z_EFFECTS, pad = 60, lifetime = 0.5, blend = .Additive},
+	)
 	index := find_enemy(pr.target)
 	if index < 0 {
 		return false
@@ -841,7 +980,12 @@ spawn_bolt :: proc(from, to: eng.Vector2) {
 		bolt_look(rand.float32() * 100),
 		(from + to) / 2,
 		{linalg.length(delta), 40},
-		{z_index = Z_EFFECTS, lifetime = 0.22, blend = .Additive, rotation = math.atan2(delta.y, delta.x) * math.DEG_PER_RAD},
+		{
+			z_index = Z_EFFECTS,
+			lifetime = 0.22,
+			blend = .Additive,
+			rotation = math.atan2(delta.y, delta.x) * math.DEG_PER_RAD,
+		},
 	)
 }
 
@@ -860,15 +1004,15 @@ update_floaters :: proc(dt: f32) {
 // Input and main loop
 
 handle_input :: proc() {
-	if rl.IsKeyPressed(.R) && (game.phase == .Won || game.phase == .Lost) {
+	if eng.key_pressed(.R) && (game.phase == .Won || game.phase == .Lost) {
 		create_game()
 		return
 	}
-	if rl.IsKeyPressed(.P) {
+	if eng.key_pressed(.P) {
 		game.paused = !game.paused
 		show_message("PAUSED" if game.paused else "", 1e9 if game.paused else 0)
 	}
-	if rl.IsKeyPressed(.F) {
+	if eng.key_pressed(.F) {
 		game.fast = !game.fast
 	}
 	eng.set_time_scale(0 if game.paused else 2 if game.fast else 1)
@@ -877,7 +1021,8 @@ handle_input :: proc() {
 	}
 
 	for kind, i in TowerKind {
-		if rl.IsKeyPressed(rl.KeyboardKey(int(rl.KeyboardKey.ONE) + i)) || (rl.IsMouseButtonPressed(.LEFT) && button_hovered(game.ui.shop[kind])) {
+		if eng.key_pressed(eng.Key(int(eng.Key.ONE) + i)) ||
+		   (eng.mouse_pressed(.LEFT) && button_hovered(game.ui.shop[kind])) {
 			if game.placing && game.placing_kind == kind {
 				cancel_placing()
 			} else {
@@ -886,22 +1031,24 @@ handle_input :: proc() {
 			return
 		}
 	}
-	if rl.IsKeyPressed(.ESCAPE) || rl.IsMouseButtonPressed(.RIGHT) {
+	if eng.key_pressed(.ESCAPE) || eng.mouse_pressed(.RIGHT) {
 		cancel_placing()
 		game.selected = -1
 	}
-	if rl.IsKeyPressed(.U) || (rl.IsMouseButtonPressed(.LEFT) && button_hovered(game.ui.upgrade)) {
+	if eng.key_pressed(.U) || (eng.mouse_pressed(.LEFT) && button_hovered(game.ui.upgrade)) {
 		upgrade_selected()
 	}
-	if rl.IsKeyPressed(.S) || (rl.IsMouseButtonPressed(.LEFT) && button_hovered(game.ui.sell)) {
+	if eng.key_pressed(.S) || (eng.mouse_pressed(.LEFT) && button_hovered(game.ui.sell)) {
 		sell_selected()
 	}
-	if game.phase == .Break && (rl.IsKeyPressed(.SPACE) || (rl.IsMouseButtonPressed(.LEFT) && button_hovered(game.ui.next_wave))) {
+	if game.phase == .Break &&
+	   (eng.key_pressed(.SPACE) ||
+			   (eng.mouse_pressed(.LEFT) && button_hovered(game.ui.next_wave))) {
 		start_wave()
 	}
 
 	mouse := eng.mouse_position()
-	if rl.IsMouseButtonPressed(.LEFT) && mouse.x < MAP_WIDTH {
+	if eng.mouse_pressed(.LEFT) && mouse.x < MAP_WIDTH {
 		cell, ok := cell_at(mouse)
 		if !ok {
 			return
@@ -919,10 +1066,100 @@ handle_input :: proc() {
 	}
 }
 
+// ---------------------------------------------------------------------------------------
+// Autoplay
+
+// Plays the game the way a player would, one action every AUTO_THINK seconds: picks a tower
+// and points at the free tile from which it covers the most road, builds it there at the next
+// action, and once AUTO_TOWERS stand, upgrades the cheapest one it can afford. Calls each wave
+// after AUTO_BREAK seconds and starts a new game after a victory or defeat.
+auto_play :: proc(dt: f32) {
+	eng.profile_scope("auto_play")
+	if game.phase == .Won || game.phase == .Lost {
+		game.end_timer += dt
+		if game.end_timer >= AUTO_RESTART_DELAY {
+			create_game()
+		}
+		return
+	}
+	if game.phase == .Break && game.countdown <= WAVE_BREAK - AUTO_BREAK {
+		start_wave()
+	}
+	game.auto_timer -= dt
+	if game.auto_timer > 0 {
+		return
+	}
+	game.auto_timer = AUTO_THINK
+	game.selected = -1
+	if game.placing {
+		if cell, ok := cell_at(game.cursor); ok {
+			try_place(cell)
+		}
+		cancel_placing()
+		return
+	}
+	if len(game.towers) < AUTO_TOWERS {
+		kind := TowerKind(len(game.towers) % len(TowerKind))
+		stats := TOWERS[kind].levels[0]
+		if game.gold < stats.cost {
+			return
+		}
+		if cell, ok := best_tile(stats.range); ok {
+			begin_placing(kind)
+			game.cursor = cell_center(cell)
+		}
+		return
+	}
+	cheapest, cost := -1, max(int)
+	for t, i in game.towers {
+		if t.level < TOWER_LEVELS - 1 && TOWERS[t.kind].levels[t.level + 1].cost < cost {
+			cheapest, cost = i, TOWERS[t.kind].levels[t.level + 1].cost
+		}
+	}
+	if cheapest >= 0 && game.gold >= cost {
+		t := game.towers[cheapest]
+		game.selected = t.id // shows its range until the next action
+		game.cursor = cell_center(t.cell)
+		upgrade_selected()
+	}
+}
+
+// The free tile with the most road within `range` of its center (road sampled every 10 units)
+best_tile :: proc(range: f32) -> (best: [2]int, ok: bool) {
+	samples := make([dynamic]eng.Vector2, context.temp_allocator)
+	for d: f32 = 0; d < game.path_length; d += 10 {
+		pos, _ := path_point(d)
+		append(&samples, pos)
+	}
+	best_count := 0
+	for x in 0 ..< GRID_W {
+		for y in 0 ..< GRID_H {
+			if game.cells[x][y] != .Free {
+				continue
+			}
+			center := cell_center({x, y})
+			count := 0
+			for p in samples {
+				if linalg.length(p - center) <= range {
+					count += 1
+				}
+			}
+			if count > best_count {
+				best, best_count, ok = {x, y}, count, true
+			}
+		}
+	}
+	return
+}
+
 on_update :: proc(dt: f32) {
-	handle_input()
+	if game.autoplay {
+		auto_play(dt)
+	} else {
+		handle_input()
+	}
 	if game.message_timer > 0 {
-		game.message_timer -= rl.GetFrameTime()
+		game.message_timer -= eng.frame_time()
 		if game.message_timer <= 0 {
 			eng.set_text(game.ui.message, "")
 		}
@@ -951,6 +1188,13 @@ main :: proc() {
 		},
 	)
 	eng.set_layer_y_sorted(Z_WORLD, true)
+	// A random map, or with autoplay (or TOWER_DEFENSE_SEED) the same one in every run
+	game.autoplay = eng.autoplay()
+	if s, ok := strconv.parse_u64(os.get_env("TOWER_DEFENSE_SEED", context.temp_allocator)); ok {
+		rand.reset(s)
+	} else if game.autoplay {
+		rand.reset(AUTO_SEED)
+	}
 	create_game()
 	eng.run(on_update)
 }

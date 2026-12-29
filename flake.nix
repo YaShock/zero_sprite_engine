@@ -29,7 +29,15 @@
 
             # Audio backend for vendor:miniaudio (dlopen'd at runtime)
             alsa-lib
+
+            # The Vulkan backend (ZSE_BACKEND=vulkan): the loader (dlopen'd by GLFW), shaderc
+            # (GLSL to SPIR-V at runtime), and the validation layers (ZSE_VALIDATE=on)
+            vulkan-loader
+            shaderc
+            vulkan-validation-layers
           ];
+
+          VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
 
           shellHook = ''
             echo "Odin + Raylib development environment loaded!"
@@ -41,6 +49,8 @@
 
           LIBRARY_PATH = "${pkgs.lib.makeLibraryPath [
             pkgs.raylib
+            pkgs.vulkan-loader
+            pkgs.shaderc.lib
             pkgs.glfw
             pkgs.libGL
             pkgs.libX11
@@ -53,6 +63,8 @@
 
           LD_LIBRARY_PATH = "${pkgs.lib.makeLibraryPath [
             pkgs.raylib
+            pkgs.vulkan-loader
+            pkgs.shaderc.lib
             pkgs.glfw
             pkgs.libGL
             pkgs.libX11

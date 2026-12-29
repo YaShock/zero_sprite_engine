@@ -17,12 +17,19 @@ Bot :: struct {
 update_bots :: proc(dt: f32) {
 	eng.profile_scope("update_bots")
 	for b in 0 ..< game.bot_count {
-		bot := &game.bots[b]
-		bot.timer -= dt
-		if bot.timer <= 0 {
-			bot.timer = rand.float32_range(BOT_THINK_INTERVAL[0], BOT_THINK_INTERVAL[1])
-			bot_think(bot.player)
-		}
+		update_bot(&game.bots[b], dt)
+	}
+	if game.autoplay {
+		update_bot(&game.auto_player, dt)
+	}
+}
+
+// Lets a bot think when its timer runs out (also the blue player's, with autoplay)
+update_bot :: proc(bot: ^Bot, dt: f32) {
+	bot.timer -= dt
+	if bot.timer <= 0 {
+		bot.timer = rand.float32_range(BOT_THINK_INTERVAL[0], BOT_THINK_INTERVAL[1])
+		bot_think(bot.player)
 	}
 }
 

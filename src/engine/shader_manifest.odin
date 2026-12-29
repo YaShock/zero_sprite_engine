@@ -74,7 +74,10 @@ load_shader_manifest :: proc(title: string) {
 		next_line(&rest) // the line break after the source
 		if shader, loaded := load_glsl(source); loaded {
 			label := fields[3] if len(fields) > 3 else ""
-			append(&manifest.warm, WarmShader{strings.clone(source), strings.clone(label), shader, unused, false})
+			append(
+				&manifest.warm,
+				WarmShader{strings.clone(source), strings.clone(label), shader, unused, false},
+			)
 		}
 	}
 	manifest.ms = time.duration_milliseconds(time.tick_diff(start, time.tick_now()))
@@ -131,7 +134,8 @@ write_shader_manifest :: proc() {
 		}
 	}
 	_ = os.make_directory(SHADER_MANIFEST_DIR)
-	if err := os.write_entire_file(manifest.path, transmute([]byte)strings.to_string(sb)); err != nil {
+	if err := os.write_entire_file(manifest.path, transmute([]byte)strings.to_string(sb));
+	   err != nil {
 		fmt.eprintln("shader manifest: could not write", manifest.path, err)
 	}
 }
@@ -140,7 +144,7 @@ write_shader_manifest :: proc() {
 unload_shader_manifest :: proc() {
 	for w in manifest.warm {
 		if !w.taken {
-			rl.UnloadShader(w.shader) // taken ones belong to the shader cache now
+			gfx_unload_look_shader(w.shader) // taken ones belong to the shader cache now
 		}
 		delete(w.source)
 		delete(w.label)
