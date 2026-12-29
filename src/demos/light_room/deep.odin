@@ -107,10 +107,46 @@ FanShape :: struct {
 	curl:                             f32,
 }
 FAN_SHAPES := [4]FanShape {
-	{depth = 6, link_level = 4, spread = 0.42, ratio = 0.82, scale = 1, link_reach = 1.22, lace = false, curl = 0}, // classic
-	{depth = 7, link_level = 3, spread = 0.36, ratio = 0.83, scale = 0.86, link_reach = 1.2, lace = true, curl = 0}, // lace
-	{depth = 6, link_level = 4, spread = 0.4, ratio = 0.83, scale = 0.97, link_reach = 1.25, lace = false, curl = 0.075}, // swept
-	{depth = 6, link_level = 3, spread = 0.55, ratio = 0.86, scale = 0.97, link_reach = 1.45, lace = true, curl = 0}, // round
+	{
+		depth = 6,
+		link_level = 4,
+		spread = 0.42,
+		ratio = 0.82,
+		scale = 1,
+		link_reach = 1.22,
+		lace = false,
+		curl = 0,
+	}, // classic
+	{
+		depth = 7,
+		link_level = 3,
+		spread = 0.36,
+		ratio = 0.83,
+		scale = 0.86,
+		link_reach = 1.2,
+		lace = true,
+		curl = 0,
+	}, // lace
+	{
+		depth = 6,
+		link_level = 4,
+		spread = 0.4,
+		ratio = 0.83,
+		scale = 0.97,
+		link_reach = 1.25,
+		lace = false,
+		curl = 0.075,
+	}, // swept
+	{
+		depth = 6,
+		link_level = 3,
+		spread = 0.55,
+		ratio = 0.86,
+		scale = 0.97,
+		link_reach = 1.45,
+		lace = true,
+		curl = 0,
+	}, // round
 }
 FAN_TRUNK :: 0.43
 FAN_LACE :: 0.5
@@ -222,7 +258,13 @@ exp_fog :: proc(dist: f32) -> f32 {return math.exp(-dist * SEA_FOG)}
 place_rubble :: proc() {
 	for r in RUBBLE {
 		scale := r[2]
-		add_prop(.Blob, {scale, r[0] * 7 + r[1] * 3, 0, 0}, 1.7 * scale, {r[0], scale * 0.55, r[1]}, linear3(ROCK))
+		add_prop(
+			.Blob,
+			{scale, r[0] * 7 + r[1] * 3, 0, 0},
+			1.7 * scale,
+			{r[0], scale * 0.55, r[1]},
+			linear3(ROCK),
+		)
 		o := &room.objects[len(room.objects) - 1]
 		o.col_b = linear3(ROCK_DARK)
 		o.presence = .Deep
@@ -235,21 +277,51 @@ place_rubble :: proc() {
 add_deep_entities :: proc() {
 	room.backdrop = eng.add_entity(sea_backdrop_look(), {}, {1, 1}, {z_index = LAYER_SEA})
 	add_jellies()
-	room.sea_spores = eng.add_entity(dots_look("spores", MAX_SEA_SPORES, .Dot), {}, {1, 1}, {z_index = LAYER_SEA_SPORES, blend = .Additive})
-	room.cave = eng.add_entity(cave_look(), {}, {1, 1}, {z_index = LAYER_ROOM, blend = .Premultiplied})
+	room.sea_spores = eng.add_entity(
+		dots_look("spores", MAX_SEA_SPORES, .Dot),
+		{},
+		{1, 1},
+		{z_index = LAYER_SEA_SPORES, blend = .Additive},
+	)
+	room.cave = eng.add_entity(
+		cave_look(),
+		{},
+		{1, 1},
+		{z_index = LAYER_ROOM, blend = .Premultiplied},
+	)
 	for &p in plants {
 		if p.kind == .Coral {
 			p.entity = eng.add_entity(coral_look(), {}, {1, 1}, {z_index = LAYER_OBJECTS})
 		} else {
-			p.entity = eng.add_entity(fan_look(), {}, {1, 1}, {z_index = LAYER_OBJECTS, blend = .Premultiplied})
+			p.entity = eng.add_entity(
+				fan_look(),
+				{},
+				{1, 1},
+				{z_index = LAYER_OBJECTS, blend = .Premultiplied},
+			)
 		}
 	}
 	for letter, i in room.logo.letters {
 		capsules := room.logo.capsules[letter.capsules[0]:][:letter.capsules[1]]
-		room.pipe_letters[i] = eng.add_entity(pipe_letter_look(capsules), {}, {1, 1}, {z_index = LAYER_OBJECTS})
+		room.pipe_letters[i] = eng.add_entity(
+			pipe_letter_look(capsules),
+			{},
+			{1, 1},
+			{z_index = LAYER_OBJECTS},
+		)
 	}
-	room.tip_glows = eng.add_entity(dots_look("tips", MAX_TIP_GLOWS, .Soft, premultiplied = true), {}, {1, 1}, {z_index = LAYER_GLOWS, blend = .Premultiplied})
-	room.spores = eng.add_entity(dots_look("spores", MAX_SPORES, .Dot), {}, {1, 1}, {z_index = LAYER_GLOWS, blend = .Additive})
+	room.tip_glows = eng.add_entity(
+		dots_look("tips", MAX_TIP_GLOWS, .Soft, premultiplied = true),
+		{},
+		{1, 1},
+		{z_index = LAYER_GLOWS, blend = .Premultiplied},
+	)
+	room.spores = eng.add_entity(
+		dots_look("spores", MAX_SPORES, .Dot),
+		{},
+		{1, 1},
+		{z_index = LAYER_GLOWS, blend = .Additive},
+	)
 	hide_deep()
 }
 
@@ -286,7 +358,11 @@ deep_first_circle :: proc() -> f32 {return PAN_START + SETTLE / 2 + DEEP_CIRCLE}
 path_point :: proc(angle: f32) -> Vec3 {
 	a := angle * math.RAD_PER_DEG
 	s, c := math.sin(a), math.cos(a)
-	r := math.pow(math.pow(abs(s) / PATH_RADII.x, PATH_SQUARE) + math.pow(abs(c) / PATH_RADII.y, PATH_SQUARE), -1.0 / PATH_SQUARE)
+	r := math.pow(
+		math.pow(abs(s) / PATH_RADII.x, PATH_SQUARE) +
+		math.pow(abs(c) / PATH_RADII.y, PATH_SQUARE),
+		-1.0 / PATH_SQUARE,
+	)
 	return {PATH_CENTER.x + r * s, 0, PATH_CENTER.y - r * c}
 }
 
@@ -306,7 +382,11 @@ deep_camera :: proc(d: f32) -> Camera {
 	// From the flood's last view into the circle
 	start := arc_position(1)
 	pos = math.lerp(start, pos, settle)
-	return camera_looking(pos, math.lerp(ARC_LOOK, aim, settle), math.lerp(f32(ARC_END_FOV), fov, settle))
+	return camera_looking(
+		pos,
+		math.lerp(ARC_LOOK, aim, settle),
+		math.lerp(f32(ARC_END_FOV), fov, settle),
+	)
 }
 
 // A coral's branches `t` seconds into the clock: AlgoGame's branching, each fork in a plane of
@@ -319,17 +399,32 @@ Cone :: struct {
 
 // A coral's branch's radius at the start of a level (AlgoGame's widths), `unit` its trunk
 coral_radius :: proc(unit: f32, level: int) -> f32 {
-	return unit * (CORAL_WIDTH * math.pow(max(1 - f32(level) / CORAL_DEPTH, 0), 1.2) + CORAL_TIP_WIDTH) / 2
+	return(
+		unit *
+		(CORAL_WIDTH * math.pow(max(1 - f32(level) / CORAL_DEPTH, 0), 1.2) + CORAL_TIP_WIDTH) /
+		2 \
+	)
 }
 
 grow_coral :: proc(p: Plant, seed: int, t: f32, out: ^[dynamic]Cone) {
-	branch :: proc(out: ^[dynamic]Cone, unit: f32, seed, id: int, a, dir, side: Vec3, length: f32, level: int, t: f32) {
+	branch :: proc(
+		out: ^[dynamic]Cone,
+		unit: f32,
+		seed, id: int,
+		a, dir, side: Vec3,
+		length: f32,
+		level: int,
+		t: f32,
+	) {
 		// Sway: tipped about a level axis across it, more higher up
 		across := linalg.cross(dir, Vec3{0, 1, 0})
 		if linalg.length(across) < 1e-3 {
 			across = {1, 0, 0}
 		}
-		sway := (noise1(t / CORAL_PERIOD + f32(id % 97) * 0.37, seed + id) * 2 - 1) * CORAL_SWAY * (0.3 + f32(level) / CORAL_DEPTH)
+		sway :=
+			(noise1(t / CORAL_PERIOD + f32(id % 97) * 0.37, seed + id) * 2 - 1) *
+			CORAL_SWAY *
+			(0.3 + f32(level) / CORAL_DEPTH)
 		d := linalg.matrix3_rotate_f32(sway, linalg.normalize(across)) * dir
 		drawn := length * (CORAL_TRUNK_DRAWN if level == 0 else 1) // the crown sits lower
 		b := a + d * drawn
@@ -344,7 +439,9 @@ grow_coral :: proc(p: Plant, seed: int, t: f32, out: ^[dynamic]Cone) {
 		spread := CORAL_SPREAD * (0.7 + 0.6 * rnd(seed, id, 2))
 		flat := linalg.normalize0(side - d * linalg.dot(side, d))
 		if linalg.length(flat) < 0.5 {
-			flat = linalg.normalize(linalg.cross(d, Vec3{0, 0, 1} if abs(d.z) < 0.9 else Vec3{1, 0, 0}))
+			flat = linalg.normalize(
+				linalg.cross(d, Vec3{0, 0, 1} if abs(d.z) < 0.9 else Vec3{1, 0, 0}),
+			)
 		}
 		side := linalg.matrix3_rotate_f32((rnd(seed, id, 3) * 2 - 1) * CORAL_TWIST, d) * flat
 		for k in 0 ..< children {
@@ -359,14 +456,33 @@ grow_coral :: proc(p: Plant, seed: int, t: f32, out: ^[dynamic]Cone) {
 	root := Vec3{p.at.x, -0.05, p.at.y}
 	// Its crown spreads across the view from where the camera mostly is, as AlgoGame's face it
 	_, facing := fan_frame(p, seed)
-	branch(out, p.size, seed, 1, root, linalg.normalize(tilt), linalg.cross(Vec3{0, 1, 0}, facing), p.size, 0, t)
+	branch(
+		out,
+		p.size,
+		seed,
+		1,
+		root,
+		linalg.normalize(tilt),
+		linalg.cross(Vec3{0, 1, 0}, facing),
+		p.size,
+		0,
+		t,
+	)
 }
 
 // A sea fan's capsules (fx.CAPSULE_STRIDE values each, centimeters across its plane from its
 // root, which is sunk into the floor, up) `t` seconds into the clock, as AlgoGame grows it:
 // the branches, then the lace; returns how many in all, how many branches, its first
 // branch's length (centimeters) and how high it reaches above its root (meters)
-grow_fan :: proc(p: Plant, seed: int, t: f32, out: []f32) -> (n, branches: int, first, height: f32) {
+grow_fan :: proc(
+	p: Plant,
+	seed: int,
+	t: f32,
+	out: []f32,
+) -> (
+	n, branches: int,
+	first, height: f32,
+) {
 	shape := fan_shape(seed)
 	unit := plant_unit(p) * 100
 	first = p.size * shape.scale * 100
@@ -399,7 +515,10 @@ grow_fan :: proc(p: Plant, seed: int, t: f32, out: []f32) -> (n, branches: int, 
 		return max(w, FAN_TIP_WIDTH) * g.unit / 2
 	}
 	branch :: proc(g: ^Growing, id: int, at: [2]f32, angle, length: f32, level: int) {
-		sway := (noise1(g.t / FAN_PERIOD + f32(id % 89) * 0.29, g.seed + id) * 2 - 1) * FAN_SWAY * (0.3 + f32(level) / f32(g.shape.depth))
+		sway :=
+			(noise1(g.t / FAN_PERIOD + f32(id % 89) * 0.29, g.seed + id) * 2 - 1) *
+			FAN_SWAY *
+			(0.3 + f32(level) / f32(g.shape.depth))
 		a := angle + sway + g.shape.curl * f32(level)
 		to := at + length * [2]f32{math.cos(a), math.sin(a)}
 		add(g, at, to, radius(g, level), radius(g, level))
@@ -412,7 +531,8 @@ grow_fan :: proc(p: Plant, seed: int, t: f32, out: []f32) -> (n, branches: int, 
 		spread := g.shape.spread * (0.75 + 0.5 * rnd(g.seed, id, 54))
 		for k in 0 ..< 2 {
 			child := id * 4 + k + 1
-			child_length := g.first if level == 0 else length * g.shape.ratio * (0.9 + 0.2 * rnd(g.seed, child, 55))
+			child_length :=
+				g.first if level == 0 else length * g.shape.ratio * (0.9 + 0.2 * rnd(g.seed, child, 55))
 			branch(g, child, to, angle + (spread if k == 1 else -spread), child_length, level + 1)
 		}
 	}
@@ -425,7 +545,8 @@ grow_fan :: proc(p: Plant, seed: int, t: f32, out: []f32) -> (n, branches: int, 
 			if k == 2 && !shape.lace {
 				break
 			}
-			if i + k < len(g.ends) && linalg.distance(e.at, g.ends[i + k].at) < shape.link_reach * first {
+			if i + k < len(g.ends) &&
+			   linalg.distance(e.at, g.ends[i + k].at) < shape.link_reach * first {
 				add(&g, e.at, g.ends[i + k].at, lace, lace)
 			}
 		}
@@ -453,7 +574,9 @@ fan_cup_point :: proc(root, along, opens: Vec3, cup: f32, p: [2]f32) -> Vec3 {
 fan_sink :: proc(p: Plant, seed: int) -> f32 {return FAN_SINK * p.size * fan_shape(seed).scale}
 
 // Which of FAN_SHAPES a fan has
-fan_shape :: proc(seed: int) -> FanShape {return FAN_SHAPES[min(int(rnd(seed, 0, 51) * f32(len(FAN_SHAPES))), len(FAN_SHAPES) - 1)]}
+fan_shape :: proc(seed: int) -> FanShape {return(
+		FAN_SHAPES[min(int(rnd(seed, 0, 51) * f32(len(FAN_SHAPES))), len(FAN_SHAPES) - 1)] \
+	)}
 
 // A fan's plane: its normal faces FAN_FACING (the middle of the camera's path round the room),
 // turned a little
@@ -518,7 +641,13 @@ update_deep :: proc(t: f32) {
 	// The lens clears
 	u := math.saturate(d / DEEP_REVEAL)
 	s := room.flood_time - BURST
-	set_lens(2, s + d + REVEAL_LIFT * u * u, s, math.smoothstep(f32(0), 1, u), d < DEEP_REVEAL + 0.2)
+	set_lens(
+		2,
+		s + d + REVEAL_LIFT * u * u,
+		s,
+		math.smoothstep(f32(0), 1, u),
+		d < DEEP_REVEAL + 0.2,
+	)
 	// What belongs to the room before
 	for id in ([?]int{room.room, room.shadow_buffer, room.air_buffer, room.jet, room.drops[0], room.drops[1]}) {
 		if id >= 0 {
@@ -529,7 +658,7 @@ update_deep :: proc(t: f32) {
 		if !view.on {
 			continue
 		}
-		for ids in ([?][]int{view.letters[:], view.glows[:], view.cables[:]}) { // the letters: the pipe ones instead
+		for ids in ([?][]int{view.letters[:], view.glows[:], view.cables[:]}) { 	// the letters: the pipe ones instead
 			for id in ids {
 				eng.get_entity(id).visible = false
 			}
@@ -551,7 +680,8 @@ plant_light :: proc(p: Plant, seed: int, t: f32) -> (at: Vec3, strength: f32) {
 	case .Fan:
 		_, normal := fan_frame(p, seed)
 		wave := fan_wave(seed, t)
-		return Vec3{p.at.x, p.size * 1.2, p.at.y} + normal * 0.3, FAN_LIGHT * (0.7 + 0.6 * math.exp(-math.pow((wave - 0.5) / 0.35, 2)))
+		return Vec3{p.at.x, p.size * 1.2, p.at.y} + normal * 0.3,
+			FAN_LIGHT * (0.7 + 0.6 * math.exp(-math.pow((wave - 0.5) / 0.35, 2)))
 	}
 	return
 }
@@ -568,7 +698,16 @@ update_plants :: proc(t: f32) {
 		}
 		at, strength := plant_light(p, 1000 + i * 7919, t)
 		color := linear(CORAL_GLOW if p.kind == .Coral else SEA_FAN_GLOW)
-		values := [fx.LIGHT_STRIDE]f32{at.x, at.y, at.z, PLANT_LIGHT_RANGE, color.r, color.g, color.b, strength}
+		values := [fx.LIGHT_STRIDE]f32 {
+			at.x,
+			at.y,
+			at.z,
+			PLANT_LIGHT_RANGE,
+			color.r,
+			color.g,
+			color.b,
+			strength,
+		}
 		copy(room.light_values[count * fx.LIGHT_STRIDE:], values[:])
 		count += 1
 	}
@@ -605,7 +744,17 @@ update_plants :: proc(t: f32) {
 					at, depth := project(cam, c.b)
 					if depth > 0.3 {
 						r := CORAL_GLOW_RADIUS * p.size * cam.focal / depth
-						append(&tips, at.x, at.y, r, r, glow.r, glow.g, glow.b, CORAL_GLOW_STRENGTH * exp_fog(depth))
+						append(
+							&tips,
+							at.x,
+							at.y,
+							r,
+							r,
+							glow.r,
+							glow.g,
+							glow.b,
+							CORAL_GLOW_STRENGTH * exp_fog(depth),
+						)
 					}
 				}
 			}
@@ -641,7 +790,13 @@ update_plants :: proc(t: f32) {
 			e.visible = ok
 			e.pos, e.size = center, size
 			bins := make([]f32, MAX_FAN_BINS, context.temp_allocator)
-			used := eng.bin_shapes(bins, values[:n * fx.CAPSULE_STRIDE], .Capsules, reach + 2, FAN_BIN_CELL)
+			used := eng.bin_shapes(
+				bins,
+				values[:n * fx.CAPSULE_STRIDE],
+				.Capsules,
+				reach + 2,
+				FAN_BIN_CELL,
+			)
 			eng.set_param_array(id, "fan", values[:n * fx.CAPSULE_STRIDE])
 			eng.set_param_array(id, "fan_bins", bins[:used])
 			eng.set_param(id, "fan_o", [4]f32{root.x, root.y, root.z, 0})
@@ -649,7 +804,10 @@ update_plants :: proc(t: f32) {
 			eng.set_param(id, "fan_n", [4]f32{opens.x, opens.y, opens.z, 0})
 			eng.set_param(id, "fan_cup", cup)
 			eng.set_param(id, "fan_shape", [4]f32{height, fan_wave(seed, t), f32(branches), first})
-			p.key = linalg.distance(fan_cup_point(root, along, opens, cup, {0, height / 2}), cam.pos)
+			p.key = linalg.distance(
+				fan_cup_point(root, along, opens, cup, {0, height / 2}),
+				cam.pos,
+			)
 			eng.set_sort_key(id, p.key)
 		}
 	}
@@ -697,7 +855,17 @@ update_spores :: proc(t: f32) {
 			c := SPORE_WARM if warm else SPORE
 			twinkle := 0.6 + 0.4 * noise1(t * 0.7, i + 300)
 			bright := twinkle * exp_fog(depth) * 0.8
-			append(&records, at.x, at.y, radius, radius, f32(c.r) / 255, f32(c.g) / 255, f32(c.b) / 255, bright)
+			append(
+				&records,
+				at.x,
+				at.y,
+				radius,
+				radius,
+				f32(c.r) / 255,
+				f32(c.g) / 255,
+				f32(c.b) / 255,
+				bright,
+			)
 		}
 		id := room.spores if drift.inside else room.sea_spores
 		eng.set_instances(id, "spores", records[:])
@@ -727,7 +895,8 @@ update_pipe_letters :: proc() {
 		mask: u32
 		for k in 0 ..< room.deep_lights {
 			l := room.light_values[k * fx.LIGHT_STRIDE:]
-			if linalg.distance(Vec3{l[0], l[1], l[2]}, letter.center) < PLANT_LIGHT_RANGE + letter.bound + 1 {
+			if linalg.distance(Vec3{l[0], l[1], l[2]}, letter.center) <
+			   PLANT_LIGHT_RANGE + letter.bound + 1 {
 				mask |= 1 << u32(k)
 			}
 		}

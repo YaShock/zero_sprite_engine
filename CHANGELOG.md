@@ -10,7 +10,11 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Add a Vulkan backend and autoplay for benchmarks
+## Format Light Room, the look language and batching with odinfmt
+
+Source formatting only, with `odinfmt` as the `odin-format` skill uses it: Light Room's `deep.odin`, `deep_looks.odin`, `flood.odin`, `jelly.odin`, `looks.odin` and `water_looks.odin`, and the engine's `vfx/node.odin`, `vfx/codegen.odin` and `batching.odin`, which weren't in odinfmt's style yet. Kept apart from the next commit so that its diff shows only what it changes. No code changes: every demo and the editor type-check, and the demos draw the same frames as 0446e67 (OpenGL, `ZSE_FIXED_DT=0.016667` and `ZSE_SHOT`). Not benchmarked on its own; the next entry compares 0446e67 with the code after both commits.
+
+## 0446e67 — Add a Vulkan backend and autoplay for benchmarks
 
 - Renderer boundary: every window, drawing, texture and render-target call the engine makes goes through `gfx_*` procedures (`gfx.odin`), and games read input, time and monitors through `eng.*` (`window.odin`) instead of raylib, so they run on either backend. All demos were ported. On OpenGL nothing changes: screenshots at a fixed time step are pixel-identical to the previous commit in Breakout, tower defense, Galcon and AlgoGame (Light Room and the stress test differ only in their FPS text).
 - Vulkan backend (`ZSE_BACKEND=vulkan`, Linux only; `vk_*.odin`): Vulkan 1.3 with dynamic rendering and push descriptors, two frames in flight, per-frame ring buffers, pipelines through a pipeline cache saved on disk, SPIR-V compiled with shaderc and cached on disk. It runs the same generated look code (`vfx.vulkan_sources` swaps the header and vertex shaders) and reproduces raylib's matrices, row order, quad corners and default font, so its frames match OpenGL's to rounding (1 of 255, mostly in noise textures). Validation (`ZSE_VALIDATE=on`) is clean in every demo, on NVIDIA and on lavapipe. `ZSE_GPU` picks the GPU. The flake provides the loader, shaderc and the validation layers. The editor stays on OpenGL (`InitOptions.opengl_only`).

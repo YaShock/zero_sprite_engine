@@ -101,7 +101,16 @@ batch_entity :: proc(b: ^Batcher, e: ^Entity) {
 	}
 	if group < 0 {
 		group = len(b.groups)
-		append(&b.groups, DrawGroup{shader = shader, blend = e.blend, head = member, tail = member, created = member})
+		append(
+			&b.groups,
+			DrawGroup {
+				shader = shader,
+				blend = e.blend,
+				head = member,
+				tail = member,
+				created = member,
+			},
+		)
 		if shader >= 0 {
 			b.newest[key] = group
 		}
@@ -138,7 +147,11 @@ overlaps_since :: proc(b: ^Batcher, first: int, lo, hi: Vector2) -> bool {
 				if entry.member < created {
 					break
 				}
-				if b.group_of[entry.member] >= first && lo.x < entry.hi.x && entry.lo.x < hi.x && lo.y < entry.hi.y && entry.lo.y < hi.y {
+				if b.group_of[entry.member] >= first &&
+				   lo.x < entry.hi.x &&
+				   entry.lo.x < hi.x &&
+				   lo.y < entry.hi.y &&
+				   entry.lo.y < hi.y {
 					return true
 				}
 			}
@@ -154,7 +167,10 @@ cell_range :: proc(lo, hi: Vector2) -> (x0, y0, x1, y1: int) {
 	to_cell :: proc(v, size: f32) -> int {
 		return clamp(int(math.floor(v / size)), 0, BATCH_GRID - 1)
 	}
-	return to_cell(lo.x, cell.x), to_cell(lo.y, cell.y), to_cell(hi.x, cell.x), to_cell(hi.y, cell.y)
+	return to_cell(
+		lo.x,
+		cell.x,
+	), to_cell(lo.y, cell.y), to_cell(hi.x, cell.x), to_cell(hi.y, cell.y)
 }
 
 // Adds the groups' draws to the list, in group order.
@@ -168,7 +184,19 @@ emit_batches :: proc(b: ^Batcher, list: ^DrawList) {
 		}
 		for m := g.head; m >= 0; m = b.next[m] {
 			e := b.members[m]
-			add_instance(list, &e.drawable.(Material), e.pos, e.size, e.pad, 1, px, f32(engine.time - e.spawn_time), e.rotation, e.blend, e.pos)
+			add_instance(
+				list,
+				&e.drawable.(Material),
+				e.pos,
+				e.size,
+				e.pad,
+				1,
+				px,
+				f32(engine.time - e.spawn_time),
+				e.rotation,
+				e.blend,
+				e.pos,
+			)
 		}
 	}
 }

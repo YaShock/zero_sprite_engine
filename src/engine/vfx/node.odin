@@ -116,12 +116,12 @@ Op :: enum u8 {
 MAX_ARGS :: 10
 
 Node :: struct {
-	op:    Op,
-	type:  Type,
-	args:  [MAX_ARGS]^Node,
-	nargs: int,
-	value: [4]f32, // Const value / Param default
-	name:  string, // Param name, Swizzle mask
+	op:     Op,
+	type:   Type,
+	args:   [MAX_ARGS]^Node,
+	nargs:  int,
+	value:  [4]f32, // Const value / Param default
+	name:   string, // Param name, Swizzle mask
 	count:  [2]int, // compile-time integers: octaves, shard grid, particle count
 	origin: string, // procedure that built this node, e.g. the look function for a root
 }
@@ -279,7 +279,10 @@ data_array :: proc(name: string, count: int, loc := #caller_location) -> ^Node {
 // it reads instance values, from one records array. Kept in the data texture, like a
 // data_array.
 instances :: proc(name: string, stride, max_count: int, loc := #caller_location) -> ^Node {
-	assert(stride >= INSTANCE_QUAD && stride % 4 == 0, "vfx: an instance record is a multiple of 4 values, starting with its quad")
+	assert(
+		stride >= INSTANCE_QUAD && stride % 4 == 0,
+		"vfx: an instance record is a multiple of 4 values, starting with its quad",
+	)
 	assert(max_count > 0, "vfx: instances needs at least one record")
 	n := new_node(.ParamArray, .Float)
 	n.name = name
@@ -299,7 +302,10 @@ INSTANCE_ARRAY :: 2
 
 // Value k of this pixel's instance record
 instance :: proc(records: ^Node, k: int, loc := #caller_location) -> ^Node {
-	assert(records.op == .ParamArray && records.count[1] == INSTANCE_ARRAY, "vfx: instance reads an instances array")
+	assert(
+		records.op == .ParamArray && records.count[1] == INSTANCE_ARRAY,
+		"vfx: instance reads an instances array",
+	)
 	assert(k >= 0 && k < int(records.value[0]), "vfx: instance value outside the record")
 	n := new_node(.Instance, .Float, records)
 	n.count = {k, 0}
@@ -308,8 +314,14 @@ instance :: proc(records: ^Node, k: int, loc := #caller_location) -> ^Node {
 
 // Values k ..< k + 4 of this pixel's instance record (k a multiple of 4)
 instance4 :: proc(records: ^Node, k: int, loc := #caller_location) -> ^Node {
-	assert(records.op == .ParamArray && records.count[1] == INSTANCE_ARRAY, "vfx: instance4 reads an instances array")
-	assert(k >= 0 && k % 4 == 0 && k + 4 <= int(records.value[0]), "vfx: instance4 reads an aligned group of four of the record")
+	assert(
+		records.op == .ParamArray && records.count[1] == INSTANCE_ARRAY,
+		"vfx: instance4 reads an instances array",
+	)
+	assert(
+		k >= 0 && k % 4 == 0 && k + 4 <= int(records.value[0]),
+		"vfx: instance4 reads an aligned group of four of the record",
+	)
 	n := new_node(.Instance, .Vec4, records)
 	n.count = {k, 0}
 	return origin(n, loc)
@@ -319,8 +331,14 @@ instance4 :: proc(records: ^Node, k: int, loc := #caller_location) -> ^Node {
 // float rounded down), so an instance can look at its neighbors (e.g. which of two
 // overlapping shapes draws a pixel)
 instance4_of :: proc(records: ^Node, index: Expr, k: int, loc := #caller_location) -> ^Node {
-	assert(records.op == .ParamArray && records.count[1] == INSTANCE_ARRAY, "vfx: instance4_of reads an instances array")
-	assert(k >= 0 && k % 4 == 0 && k + 4 <= int(records.value[0]), "vfx: instance4_of reads an aligned group of four of the record")
+	assert(
+		records.op == .ParamArray && records.count[1] == INSTANCE_ARRAY,
+		"vfx: instance4_of reads an instances array",
+	)
+	assert(
+		k >= 0 && k % 4 == 0 && k + 4 <= int(records.value[0]),
+		"vfx: instance4_of reads an aligned group of four of the record",
+	)
 	n := new_node(.InstanceOf, .Vec4, records, index)
 	n.count = {k, 0}
 	return origin(n, loc)
@@ -334,7 +352,10 @@ instance_index :: proc(loc := #caller_location) -> ^Node {
 // `look`, drawn once per record of `records`, for looks that need nothing from a record but
 // its quad (e.g. one big shape cut into pieces that each cover only what it needs)
 instanced :: proc(look: Expr, records: ^Node, loc := #caller_location) -> ^Node {
-	assert(records.op == .ParamArray && records.count[1] == INSTANCE_ARRAY, "vfx: instanced draws the records of an instances array")
+	assert(
+		records.op == .ParamArray && records.count[1] == INSTANCE_ARRAY,
+		"vfx: instanced draws the records of an instances array",
+	)
 	l := to_node(look)
 	return origin(new_node(.Instanced, l.type, l, records), loc)
 }
@@ -348,7 +369,10 @@ mul :: proc(a, b: Expr, loc := #caller_location) -> ^Node {return origin(binary(
 div :: proc(a, b: Expr, loc := #caller_location) -> ^Node {return origin(binary(.Div, a, b), loc)}
 min :: proc(a, b: Expr, loc := #caller_location) -> ^Node {return origin(binary(.Min, a, b), loc)}
 max :: proc(a, b: Expr, loc := #caller_location) -> ^Node {return origin(binary(.Max, a, b), loc)}
-pow :: proc(a, b: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Pow, type_of_expr(a), a, b), loc)}
+pow :: proc(a, b: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Pow, type_of_expr(a), a, b),
+		loc,
+	)}
 
 // Sum of any number of operands.
 sum :: proc(terms: ..Expr, loc := #caller_location) -> ^Node {
@@ -364,9 +388,18 @@ mix :: proc(a, b, t: Expr, loc := #caller_location) -> ^Node {
 	na, nb := to_node(a), to_node(b)
 	return origin(new_node(.Mix, wider(na.type, nb.type), na, nb, t), loc)
 }
-smoothstep :: proc(e0, e1, x: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Smoothstep, type_of_expr(x), e0, e1, x), loc)}
-step :: proc(edge, x: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Step, type_of_expr(x), edge, x), loc)}
-saturate :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Saturate, a), loc)}
+smoothstep :: proc(e0, e1, x: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Smoothstep, type_of_expr(x), e0, e1, x),
+		loc,
+	)}
+step :: proc(edge, x: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Step, type_of_expr(x), edge, x),
+		loc,
+	)}
+saturate :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(
+		unary(.Saturate, a),
+		loc,
+	)}
 abs :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Abs, a), loc)}
 neg :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Neg, a), loc)}
 sin :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Sin, a), loc)}
@@ -378,35 +411,70 @@ sqrt :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Sq
 asin :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Asin, a), loc)}
 floor :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Floor, a), loc)}
 fract :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Fract, a), loc)}
-length :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Length, .Float, a), loc)}
-dot :: proc(a, b: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Dot, .Float, a, b), loc)}
+length :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Length, .Float, a),
+		loc,
+	)}
+dot :: proc(a, b: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Dot, .Float, a, b),
+		loc,
+	)}
 // Polar angle of a vector in radians, in [-π, π] (0 = right, π/2 = down).
-angle :: proc(v: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Angle, .Float, v), loc)}
+angle :: proc(v: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Angle, .Float, v),
+		loc,
+	)}
 
 // GLSL-style component selection: swizzle(v, "y"), swizzle(c, "a"), swizzle(v, "yx").
 swizzle :: proc(v: Expr, mask: string, loc := #caller_location) -> ^Node {
 	types := [?]Type{.Float, .Vec2, .Vec4, .Vec4}
-	assert(len(mask) == 1 || len(mask) == 2 || len(mask) == 4, "vfx: swizzle to 1, 2 or 4 components")
+	assert(
+		len(mask) == 1 || len(mask) == 2 || len(mask) == 4,
+		"vfx: swizzle to 1, 2 or 4 components",
+	)
 	n := new_node(.Swizzle, types[len(mask) - 1], v)
 	n.name = mask
 	return origin(n, loc)
 }
 
-vec2 :: proc(x, y: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.MakeVec2, .Vec2, x, y), loc)}
-rgba :: proc(r, g, b: Expr, a: Expr = f32(1), loc := #caller_location) -> ^Node {return origin(new_node(.MakeRgba, .Vec4, r, g, b, a), loc)}
+vec2 :: proc(x, y: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.MakeVec2, .Vec2, x, y),
+		loc,
+	)}
+rgba :: proc(r, g, b: Expr, a: Expr = f32(1), loc := #caller_location) -> ^Node {return origin(
+		new_node(.MakeRgba, .Vec4, r, g, b, a),
+		loc,
+	)}
 
 // ---------------------------------------------------------------------------------------
 // Coordinates
 
 // Rotates a vector by `angle` radians (clockwise on screen).
-rotate :: proc(v, angle: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Rotate, .Vec2, v, angle), loc)}
+rotate :: proc(v, angle: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Rotate, .Vec2, v, angle),
+		loc,
+	)}
 // Infinite grid repetition: coordinates local to the cell, centered.
-tile :: proc(p, cell: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Tile, .Vec2, p, cell), loc)}
+tile :: proc(p, cell: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Tile, .Vec2, p, cell),
+		loc,
+	)}
 // Integer id of the grid cell containing `p`.
-cell_id :: proc(p, cell: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.CellId, .Vec2, p, cell), loc)}
+cell_id :: proc(p, cell: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.CellId, .Vec2, p, cell),
+		loc,
+	)}
 // Running-bond (brick wall) layout: every other row is shifted by `shift` cells.
-brick_local :: proc(p, cell: Expr, shift: Expr = f32(0.5), loc := #caller_location) -> ^Node {return origin(new_node(.BrickLocal, .Vec2, p, cell, shift), loc)}
-brick_id :: proc(p, cell: Expr, shift: Expr = f32(0.5), loc := #caller_location) -> ^Node {return origin(new_node(.BrickId, .Vec2, p, cell, shift), loc)}
+brick_local :: proc(
+	p, cell: Expr,
+	shift: Expr = f32(0.5),
+	loc := #caller_location,
+) -> ^Node {return origin(new_node(.BrickLocal, .Vec2, p, cell, shift), loc)}
+brick_id :: proc(
+	p, cell: Expr,
+	shift: Expr = f32(0.5),
+	loc := #caller_location,
+) -> ^Node {return origin(new_node(.BrickId, .Vec2, p, cell, shift), loc)}
 
 // Evaluates `e` with its local coordinate replaced by `p` (domain transform). Every
 // coord()/world()/uv() inside `e` sees the transformed position.
@@ -419,27 +487,55 @@ at :: proc(e, p: Expr, loc := #caller_location) -> ^Node {
 // Patterns (all return values in [0, 1] unless noted)
 
 // Pseudo-random value from a float or vec2 seed.
-hash :: proc(v: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Hash, .Float, v), loc)}
+hash :: proc(v: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Hash, .Float, v),
+		loc,
+	)}
 // Smooth value noise, one feature per unit.
-noise :: proc(p: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Noise, .Float, p), loc)}
+noise :: proc(p: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Noise, .Float, p),
+		loc,
+	)}
 // Fractal Brownian motion: `octaves` layers of noise, each `lacunarity` times denser
 // and `gain` times weaker than the previous one.
-fbm :: proc(p: Expr, octaves := 5, lacunarity: Expr = f32(2), gain: Expr = f32(0.5), loc := #caller_location) -> ^Node {
+fbm :: proc(
+	p: Expr,
+	octaves := 5,
+	lacunarity: Expr = f32(2),
+	gain: Expr = f32(0.5),
+	loc := #caller_location,
+) -> ^Node {
 	n := new_node(.Fbm, .Float, p, lacunarity, gain)
 	n.count = {octaves, 0}
 	return origin(n, loc)
 }
 // Cellular noise: distance to the nearest feature point (cells are one unit wide).
-voronoi :: proc(p: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Voronoi, .Float, p), loc)}
+voronoi :: proc(p: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Voronoi, .Float, p),
+		loc,
+	)}
 // Distance to the nearest cell border of the cellular pattern.
-voronoi_edge :: proc(p: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.VoronoiEdge, .Float, p), loc)}
+voronoi_edge :: proc(p: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.VoronoiEdge, .Float, p),
+		loc,
+	)}
 
 // ---------------------------------------------------------------------------------------
 // Shapes: signed distance fields (negative inside) and their coverage
 
-sd_box :: proc(p, half_size: Expr, radius: Expr = f32(0), loc := #caller_location) -> ^Node {return origin(new_node(.SdBox, .Float, p, half_size, radius), loc)}
-sd_circle :: proc(p, radius: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.SdCircle, .Float, p, radius), loc)}
-sd_segment :: proc(p, a, b: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.SdSegment, .Float, p, a, b), loc)}
+sd_box :: proc(
+	p, half_size: Expr,
+	radius: Expr = f32(0),
+	loc := #caller_location,
+) -> ^Node {return origin(new_node(.SdBox, .Float, p, half_size, radius), loc)}
+sd_circle :: proc(p, radius: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.SdCircle, .Float, p, radius),
+		loc,
+	)}
+sd_segment :: proc(p, a, b: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.SdSegment, .Float, p, a, b),
+		loc,
+	)}
 // Signed distance to a convex polygon, as the largest distance to any of its edge lines
 // (exact inside, slightly rounded-off outside the corners). Vertices may wind either way.
 sd_convex_polygon :: proc(p: Expr, points: [][2]f32, loc := #caller_location) -> ^Node {
@@ -477,7 +573,10 @@ sd_polyline :: proc(p: Expr, points: [][2]f32, loc := #caller_location) -> ^Node
 // (0 = first value), clamped to the first and last value: a polyline y(x) or any other
 // sampled function whose samples game code updates.
 curve :: proc(values: ^Node, t: Expr, loc := #caller_location) -> ^Node {
-	assert(values.op == .ParamArray && values.count[0] >= 2, "vfx: curve reads a param_array of at least 2 values")
+	assert(
+		values.op == .ParamArray && values.count[0] >= 2,
+		"vfx: curve reads a param_array of at least 2 values",
+	)
 	return origin(new_node(.Curve, .Float, values, t), loc)
 }
 
@@ -491,10 +590,23 @@ CAPSULE_STRIDE :: 8
 // several groups (e.g. drawing layers); count < 0 means all the rest. With `bins` (a
 // data_array filled by engine.bin_shapes) each pixel visits only the capsules near it,
 // which is what makes lists of hundreds of capsules cheap.
-sd_capsules :: proc(p: Expr, values: ^Node, first: Expr = f32(0), count: Expr = f32(-1), bins: ^Node = nil, loc := #caller_location) -> ^Node {
-	assert(values.op == .ParamArray && values.count[0] % CAPSULE_STRIDE == 0, "vfx: sd_capsules reads an array of CAPSULE_STRIDE values per capsule")
+sd_capsules :: proc(
+	p: Expr,
+	values: ^Node,
+	first: Expr = f32(0),
+	count: Expr = f32(-1),
+	bins: ^Node = nil,
+	loc := #caller_location,
+) -> ^Node {
+	assert(
+		values.op == .ParamArray && values.count[0] % CAPSULE_STRIDE == 0,
+		"vfx: sd_capsules reads an array of CAPSULE_STRIDE values per capsule",
+	)
 	if bins != nil {
-		assert(bins.op == .ParamArray && bins.count[1] != 0, "vfx: bins are a data_array (see engine.bin_shapes)")
+		assert(
+			bins.op == .ParamArray && bins.count[1] != 0,
+			"vfx: bins are a data_array (see engine.bin_shapes)",
+		)
 		return origin(new_node(.SdCapsules, .Float, p, values, first, count, bins), loc)
 	}
 	return origin(new_node(.SdCapsules, .Float, p, values, first, count), loc)
@@ -514,11 +626,25 @@ GlowFalloff :: enum {
 // radius (see GlowFalloff). Overlapping lights add up. Four values each in an array (see
 // GLOW_STRIDE); only lights first ..< first + count are used (count < 0: all the rest).
 // `bins` as for sd_capsules.
-glow_points :: proc(p: Expr, values: ^Node, first: Expr = f32(0), count: Expr = f32(-1), bins: ^Node = nil, falloff := GlowFalloff.Soft, loc := #caller_location) -> ^Node {
-	assert(values.op == .ParamArray && values.count[0] % GLOW_STRIDE == 0, "vfx: glow_points reads an array of 4 values per light")
+glow_points :: proc(
+	p: Expr,
+	values: ^Node,
+	first: Expr = f32(0),
+	count: Expr = f32(-1),
+	bins: ^Node = nil,
+	falloff := GlowFalloff.Soft,
+	loc := #caller_location,
+) -> ^Node {
+	assert(
+		values.op == .ParamArray && values.count[0] % GLOW_STRIDE == 0,
+		"vfx: glow_points reads an array of 4 values per light",
+	)
 	n: ^Node
 	if bins != nil {
-		assert(bins.op == .ParamArray && bins.count[1] != 0, "vfx: bins are a data_array (see engine.bin_shapes)")
+		assert(
+			bins.op == .ParamArray && bins.count[1] != 0,
+			"vfx: bins are a data_array (see engine.bin_shapes)",
+		)
 		n = new_node(.GlowPoints, .Float, p, values, first, count, bins)
 	} else {
 		n = new_node(.GlowPoints, .Float, p, values, first, count)
@@ -540,13 +666,53 @@ falloff :: proc(r: Expr, kind := GlowFalloff.Soft, loc := #caller_location) -> ^
 // after group k - 1, the first starting at `first`. x..w = groups 0..3 (1e9 for an empty
 // group). The same as four sd_capsules calls, for a quarter of the list walks; `bins` as for
 // sd_capsules, covering all four groups.
-sd_capsule_groups :: proc(p: Expr, values: ^Node, first: Expr, counts: [4]Expr, bins: ^Node = nil, loc := #caller_location) -> ^Node {
-	assert(values.op == .ParamArray && values.count[0] % CAPSULE_STRIDE == 0, "vfx: sd_capsule_groups reads an array of CAPSULE_STRIDE values per capsule")
+sd_capsule_groups :: proc(
+	p: Expr,
+	values: ^Node,
+	first: Expr,
+	counts: [4]Expr,
+	bins: ^Node = nil,
+	loc := #caller_location,
+) -> ^Node {
+	assert(
+		values.op == .ParamArray && values.count[0] % CAPSULE_STRIDE == 0,
+		"vfx: sd_capsule_groups reads an array of CAPSULE_STRIDE values per capsule",
+	)
 	if bins != nil {
-		assert(bins.op == .ParamArray && bins.count[1] != 0, "vfx: bins are a data_array (see engine.bin_shapes)")
-		return origin(new_node(.SdCapsuleGroups, .Vec4, p, values, first, counts[0], counts[1], counts[2], counts[3], bins), loc)
+		assert(
+			bins.op == .ParamArray && bins.count[1] != 0,
+			"vfx: bins are a data_array (see engine.bin_shapes)",
+		)
+		return origin(
+			new_node(
+				.SdCapsuleGroups,
+				.Vec4,
+				p,
+				values,
+				first,
+				counts[0],
+				counts[1],
+				counts[2],
+				counts[3],
+				bins,
+			),
+			loc,
+		)
 	}
-	return origin(new_node(.SdCapsuleGroups, .Vec4, p, values, first, counts[0], counts[1], counts[2], counts[3]), loc)
+	return origin(
+		new_node(
+			.SdCapsuleGroups,
+			.Vec4,
+			p,
+			values,
+			first,
+			counts[0],
+			counts[1],
+			counts[2],
+			counts[3],
+		),
+		loc,
+	)
 }
 
 // The image of buffer layer `z_index` (engine.set_layer_buffer) at world position `at`
@@ -564,25 +730,46 @@ layer_sample :: proc(z_index: int, at: Expr, loc := #caller_location) -> ^Node {
 // half as strong, normalized to [0, 1). The seed is a 32-bit integer given as its high and
 // low 16 bits (a float can't hold all 32), plus a compile-time `offset` added to it. Per
 // layer and cell: h = hash(seed + 1013·octave ^ row·0x632be5ab, column) as in prelude.glsl.
-int_fbm :: proc(p: Expr, seed_hi, seed_lo: Expr, octaves: int, offset := 0, loc := #caller_location) -> ^Node {
+int_fbm :: proc(
+	p: Expr,
+	seed_hi, seed_lo: Expr,
+	octaves: int,
+	offset := 0,
+	loc := #caller_location,
+) -> ^Node {
 	n := new_node(.IntFbm, .Float, p, seed_hi, seed_lo)
 	n.count = {octaves, offset}
 	return origin(n, loc)
 }
 
 // Anti-aliased coverage of the inside of a distance field.
-fill :: proc(d: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Fill, .Float, d), loc)}
+fill :: proc(d: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Fill, .Float, d),
+		loc,
+	)}
 // Anti-aliased coverage of a band of `width` around the zero contour.
-stroke :: proc(d, width: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Stroke, .Float, d, width), loc)}
+stroke :: proc(d, width: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Stroke, .Float, d, width),
+		loc,
+	)}
 // Exponential falloff outside the shape, 1 inside.
-glow :: proc(d, radius: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Glow, .Float, d, radius), loc)}
+glow :: proc(d, radius: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Glow, .Float, d, radius),
+		loc,
+	)}
 
 // ---------------------------------------------------------------------------------------
 // Color
 
 // Cosine palette: a + b * cos(2π(c·t + d)), see iquilezles.org/articles/palettes.
-palette :: proc(t, a, b, c, d: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Palette, .Vec4, t, a, b, c, d), loc)}
-gradient :: proc(t, from, to: Expr, loc := #caller_location) -> ^Node {return origin(mix(from, to, t), loc)}
+palette :: proc(t, a, b, c, d: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Palette, .Vec4, t, a, b, c, d),
+		loc,
+	)}
+gradient :: proc(t, from, to: Expr, loc := #caller_location) -> ^Node {return origin(
+		mix(from, to, t),
+		loc,
+	)}
 // Piecewise-linear gradient through evenly spaced stops as `t` goes from 0 to 1.
 ramp :: proc(t: Expr, stops: ..Expr, loc := #caller_location) -> ^Node {
 	assert(len(stops) >= 2)
@@ -594,7 +781,10 @@ ramp :: proc(t: Expr, stops: ..Expr, loc := #caller_location) -> ^Node {
 	return origin(acc, loc)
 }
 // Alpha-composites `top` over `bottom`.
-over :: proc(top, bottom: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Over, .Vec4, top, bottom), loc)}
+over :: proc(top, bottom: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Over, .Vec4, top, bottom),
+		loc,
+	)}
 // Composites layers in painter's order: the first layer is at the bottom.
 stack :: proc(layers: ..Expr, loc := #caller_location) -> ^Node {
 	assert(len(layers) > 0)
@@ -605,16 +795,22 @@ stack :: proc(layers: ..Expr, loc := #caller_location) -> ^Node {
 	return origin(acc, loc)
 }
 // Multiplies the color channels, keeping alpha.
-shade :: proc(color, k: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Shade, .Vec4, color, k), loc)}
+shade :: proc(color, k: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Shade, .Vec4, color, k),
+		loc,
+	)}
 // Multiplies alpha by a coverage value.
-mask :: proc(color, coverage: Expr, loc := #caller_location) -> ^Node {return origin(new_node(.Mask, .Vec4, color, coverage), loc)}
+mask :: proc(color, coverage: Expr, loc := #caller_location) -> ^Node {return origin(
+		new_node(.Mask, .Vec4, color, coverage),
+		loc,
+	)}
 
 Light :: struct {
-	strength: Expr, // how strongly height changes bend the surface normal
-	specular: Expr, // intensity of the highlight
+	strength:  Expr, // how strongly height changes bend the surface normal
+	specular:  Expr, // intensity of the highlight
 	shininess: Expr, // highlight exponent
 	direction: Expr, // vec2 pointing towards the light, in screen space
-	step:     Expr, // finite difference distance in virtual units
+	step:      Expr, // finite difference distance in virtual units
 }
 
 // Lights `color` as if it were a surface whose relief is given by `height`.
@@ -721,10 +917,23 @@ sparks :: proc(o: Sparks, loc := #caller_location) -> ^Node {
 // near each other merge. Four values each, like glow_points (x, y, radius, strength); the
 // iso-line field = threshold is the surface, and (field − threshold) / |slope| the signed
 // distance to it in the units of p. `first`, `count` and `bins` as for glow_points.
-metaballs :: proc(p: Expr, values: ^Node, first: Expr = f32(0), count: Expr = f32(-1), bins: ^Node = nil, loc := #caller_location) -> ^Node {
-	assert(values.op == .ParamArray && values.count[0] % GLOW_STRIDE == 0, "vfx: metaballs reads an array of 4 values per ball")
+metaballs :: proc(
+	p: Expr,
+	values: ^Node,
+	first: Expr = f32(0),
+	count: Expr = f32(-1),
+	bins: ^Node = nil,
+	loc := #caller_location,
+) -> ^Node {
+	assert(
+		values.op == .ParamArray && values.count[0] % GLOW_STRIDE == 0,
+		"vfx: metaballs reads an array of 4 values per ball",
+	)
 	if bins != nil {
-		assert(bins.op == .ParamArray && bins.count[1] != 0, "vfx: bins are a data_array (see engine.bin_shapes)")
+		assert(
+			bins.op == .ParamArray && bins.count[1] != 0,
+			"vfx: bins are a data_array (see engine.bin_shapes)",
+		)
 		return origin(new_node(.Metaballs, .Vec4, p, values, first, count, bins), loc)
 	}
 	return origin(new_node(.Metaballs, .Vec4, p, values, first, count), loc)
@@ -766,8 +975,26 @@ point_lights :: proc(
 	mask: Expr = f32(-1),
 	loc := #caller_location,
 ) -> ^Node {
-	assert(lights.op == .ParamArray && lights.count[0] % LIGHT_STRIDE == 0, "vfx: point_lights reads an array of LIGHT_STRIDE values per light")
-	return origin(new_node(.PointLights, .Vec4, pos, normal, view, albedo, material, lights, count, shadow, mask), loc)
+	assert(
+		lights.op == .ParamArray && lights.count[0] % LIGHT_STRIDE == 0,
+		"vfx: point_lights reads an array of LIGHT_STRIDE values per light",
+	)
+	return origin(
+		new_node(
+			.PointLights,
+			.Vec4,
+			pos,
+			normal,
+			view,
+			albedo,
+			material,
+			lights,
+			count,
+			shadow,
+			mask,
+		),
+		loc,
+	)
 }
 
 // How much of each of the first four lights of an array (vec4: lights 0..3) reaches pos past
@@ -785,14 +1012,40 @@ capsule_shadows :: proc(
 	at: Expr = nil,
 	loc := #caller_location,
 ) -> ^Node {
-	assert(lights.op == .ParamArray && lights.count[0] % LIGHT_STRIDE == 0, "vfx: capsule_shadows reads an array of LIGHT_STRIDE values per light")
-	assert(occluders.op == .ParamArray && occluders.count[0] % CAPSULE3_STRIDE == 0, "vfx: capsule_shadows reads an array of CAPSULE3_STRIDE values per capsule")
+	assert(
+		lights.op == .ParamArray && lights.count[0] % LIGHT_STRIDE == 0,
+		"vfx: capsule_shadows reads an array of LIGHT_STRIDE values per light",
+	)
+	assert(
+		occluders.op == .ParamArray && occluders.count[0] % CAPSULE3_STRIDE == 0,
+		"vfx: capsule_shadows reads an array of CAPSULE3_STRIDE values per capsule",
+	)
 	at_pos := at if at != nil else Expr(world())
 	if bins != nil {
-		assert(bins.op == .ParamArray && bins.count[1] != 0, "vfx: bins are a data_array (see engine.bin_shapes)")
-		return origin(new_node(.CapsuleShadows, .Vec4, pos, lights, occluders, first, count, light_size, at_pos, bins), loc)
+		assert(
+			bins.op == .ParamArray && bins.count[1] != 0,
+			"vfx: bins are a data_array (see engine.bin_shapes)",
+		)
+		return origin(
+			new_node(
+				.CapsuleShadows,
+				.Vec4,
+				pos,
+				lights,
+				occluders,
+				first,
+				count,
+				light_size,
+				at_pos,
+				bins,
+			),
+			loc,
+		)
 	}
-	return origin(new_node(.CapsuleShadows, .Vec4, pos, lights, occluders, first, count, light_size, at_pos), loc)
+	return origin(
+		new_node(.CapsuleShadows, .Vec4, pos, lights, occluders, first, count, light_size, at_pos),
+		loc,
+	)
 }
 
 // The share of the sky that the capsules first ..< first + count of `occluders` leave to a
@@ -808,21 +1061,52 @@ capsule_occlusion :: proc(
 	at: Expr = nil,
 	loc := #caller_location,
 ) -> ^Node {
-	assert(occluders.op == .ParamArray && occluders.count[0] % CAPSULE3_STRIDE == 0, "vfx: capsule_occlusion reads an array of CAPSULE3_STRIDE values per capsule")
+	assert(
+		occluders.op == .ParamArray && occluders.count[0] % CAPSULE3_STRIDE == 0,
+		"vfx: capsule_occlusion reads an array of CAPSULE3_STRIDE values per capsule",
+	)
 	at_pos := at if at != nil else Expr(world())
 	if bins != nil {
-		assert(bins.op == .ParamArray && bins.count[1] != 0, "vfx: bins are a data_array (see engine.bin_shapes)")
-		return origin(new_node(.CapsuleOcclusion, .Float, pos, normal, occluders, first, count, at_pos, bins), loc)
+		assert(
+			bins.op == .ParamArray && bins.count[1] != 0,
+			"vfx: bins are a data_array (see engine.bin_shapes)",
+		)
+		return origin(
+			new_node(
+				.CapsuleOcclusion,
+				.Float,
+				pos,
+				normal,
+				occluders,
+				first,
+				count,
+				at_pos,
+				bins,
+			),
+			loc,
+		)
 	}
-	return origin(new_node(.CapsuleOcclusion, .Float, pos, normal, occluders, first, count, at_pos), loc)
+	return origin(
+		new_node(.CapsuleOcclusion, .Float, pos, normal, occluders, first, count, at_pos),
+		loc,
+	)
 }
 
 // Light that air scatters towards the viewer along a ray (origin, unit dir) up to distance
 // `far`, around each of the first `count` lights of an array (all if < 0): their color times
 // intensity times the closed-form integral of 1 / distance² along the ray, the distance
 // taken as at least `core`. Scale it by the air's density. Linear rgb, w 0.
-haze_lights :: proc(ray_origin, dir, far: Expr, lights: ^Node, count: Expr = f32(-1), core: Expr = f32(0.05), loc := #caller_location) -> ^Node {
-	assert(lights.op == .ParamArray && lights.count[0] % LIGHT_STRIDE == 0, "vfx: haze_lights reads an array of LIGHT_STRIDE values per light")
+haze_lights :: proc(
+	ray_origin, dir, far: Expr,
+	lights: ^Node,
+	count: Expr = f32(-1),
+	core: Expr = f32(0.05),
+	loc := #caller_location,
+) -> ^Node {
+	assert(
+		lights.op == .ParamArray && lights.count[0] % LIGHT_STRIDE == 0,
+		"vfx: haze_lights reads an array of LIGHT_STRIDE values per light",
+	)
 	return origin(new_node(.HazeLights, .Vec4, ray_origin, dir, far, lights, count, core), loc)
 }
 
@@ -850,7 +1134,11 @@ Solid :: enum {
 // bounding sphere of radius `bound`, in at most `steps` steps. Returns x = distance to the
 // hit (on a miss, to where the ray passed closest), y = coverage of the pixel (1 on a hit;
 // near the outline, from the closest pass and `pix`, the angle of one pixel), z = 1 on a hit.
-march_solid :: proc(kind, ray_origin, dir, size, bound, pix: Expr, steps := 40, loc := #caller_location) -> ^Node {
+march_solid :: proc(
+	kind, ray_origin, dir, size, bound, pix: Expr,
+	steps := 40,
+	loc := #caller_location,
+) -> ^Node {
 	n := new_node(.MarchSolid, .Vec4, kind, ray_origin, dir, size, bound, pix)
 	n.count = {steps, 0}
 	return origin(n, loc)

@@ -23,14 +23,20 @@ from_hatch :: proc(pos: ^fx.Node) -> (rr, out: ^fx.Node) {
 // Whether the flood has spread to rr from the hatch (0..1, its front sloping over FRONT_SLOPE)
 flooded :: proc(water, rr: ^fx.Node) -> ^fx.Node {
 	front := component(water, "y")
-	return fx.mul(fx.sub(1, fx.smoothstep(fx.sub(front, FRONT_SLOPE), front, rr)), component(water, "w"))
+	return fx.mul(
+		fx.sub(1, fx.smoothstep(fx.sub(front, FRONT_SLOPE), front, rr)),
+		component(water, "w"),
+	)
 }
 
 // A surface `t` along the ray as seen through the flood, or in the deep through the sea
 // (param sea: 1 there)
 with_water :: proc(light: ^fx.Node, ray: Ray, t: ^fx.Node) -> ^fx.Node {
 	water := water_param()
-	flood := fx.add(light, fx.gate(component(water, "w"), fx.sub(through_water(light, ray, t, water), light)))
+	flood := fx.add(
+		light,
+		fx.gate(component(water, "w"), fx.sub(through_water(light, ray, t, water), light)),
+	)
 	sea := fx.param("sea", f32(0))
 	return fx.add(flood, fx.gate(sea, fx.sub(sea_fog(flood, ray, t), flood)))
 }
@@ -58,7 +64,13 @@ through_water :: proc(light: ^fx.Node, ray: Ray, t, water: ^fx.Node) -> ^fx.Node
 	murk := fx.mul(MURK, fx.add(0.3, fx.mul(fx.exp(fx.mul(depth, -0.8)), 0.7)))
 	seen := fx.mix(murk, light, fx.exp(fx.mul(under, -WATER_MURK)))
 	surface := fx.mul(fx.mul(above, fx.step(down, t)), wet)
-	return fx.add(seen, fx.gate(surface, fx.mul(fx.sub(water_surface(seen, at, rr, out, ray, water), seen), surface)))
+	return fx.add(
+		seen,
+		fx.gate(
+			surface,
+			fx.mul(fx.sub(water_surface(seen, at, rr, out, ray, water), seen), surface),
+		),
+	)
 }
 
 // The flood's surface at `at` over what is seen through it: choppy, rougher near the jet,
@@ -72,8 +84,18 @@ water_surface :: proc(seen, at, rr, out: ^fx.Node, ray: Ray, water: ^fx.Node) ->
 		return fx.sin(fx.sum(fx.mul(x, k[0]), fx.mul(z, k[1]), fx.mul(s, k[2])))
 	}
 	rough := fx.add(0.12, fx.mul(fx.exp(fx.mul(rr, -0.6)), 0.3))
-	tilt_x := fx.sum(wave(x, z, s, {5.1, 1.7, -4.3}), fx.mul(wave(x, z, s, {-2.3, 7.7, 5.1}), 0.6), fx.mul(wave(x, z, s, {13.3, -6.1, 9.2}), 0.45), fx.mul(wave(x, z, s, {-9.7, 17.9, -11.4}), 0.3))
-	tilt_z := fx.sum(wave(x, z, s, {-1.9, 4.7, 3.7}), fx.mul(wave(x, z, s, {3.1, -8.3, -6.2}), 0.6), fx.mul(wave(x, z, s, {-7.9, 12.7, -8.8}), 0.45), fx.mul(wave(x, z, s, {16.1, 5.3, 12.6}), 0.3))
+	tilt_x := fx.sum(
+		wave(x, z, s, {5.1, 1.7, -4.3}),
+		fx.mul(wave(x, z, s, {-2.3, 7.7, 5.1}), 0.6),
+		fx.mul(wave(x, z, s, {13.3, -6.1, 9.2}), 0.45),
+		fx.mul(wave(x, z, s, {-9.7, 17.9, -11.4}), 0.3),
+	)
+	tilt_z := fx.sum(
+		wave(x, z, s, {-1.9, 4.7, 3.7}),
+		fx.mul(wave(x, z, s, {3.1, -8.3, -6.2}), 0.6),
+		fx.mul(wave(x, z, s, {-7.9, 12.7, -8.8}), 0.45),
+		fx.mul(wave(x, z, s, {16.1, 5.3, 12.6}), 0.3),
+	)
 	normal := normalize3(fx.rgba(fx.mul(tilt_x, rough), 1, fx.mul(tilt_z, rough), 0))
 	// Foam in patches of fine froth and thin lace, carried out from the jet: the pattern
 	// spreads out from it, in two copies half a period apart, each starting afresh (at a new
@@ -85,20 +107,42 @@ water_surface :: proc(seen, at, rr, out: ^fx.Node, ray: Ray, water: ^fx.Node) ->
 	for k in 0 ..< 2 {
 		cycle := fx.add(fx.div(s, FOAM_PERIOD), f32(k) * 0.5)
 		phase := fx.fract(cycle)
-		q := fx.add(fx.mul(v, fx.mul(fx.exp(fx.mul(phase, -FOAM_SPREAD)), 1.6)), fx.mul(fx.floor(cycle), [2]f32{17.3, 29.1}))
+		q := fx.add(
+			fx.mul(v, fx.mul(fx.exp(fx.mul(phase, -FOAM_SPREAD)), 1.6)),
+			fx.mul(fx.floor(cycle), [2]f32{17.3, 29.1}),
+		)
 		froth := fx.noise(fx.mul(q, 4.3))
 		lumps := fx.noise(fx.mul(q, 0.9))
 		lace := fx.noise(fx.add(fx.mul(q, 2.9), 7.7))
-		k_carried := fx.add(fx.mul(fx.smoothstep(0.55, 0.8, froth), fx.smoothstep(0.35, 0.65, lumps)), fx.mul(fx.mul(fx.sub(1, fx.smoothstep(0.02, 0.05, fx.abs(fx.sub(lace, 0.5)))), lumps), 0.35))
+		k_carried := fx.add(
+			fx.mul(fx.smoothstep(0.55, 0.8, froth), fx.smoothstep(0.35, 0.65, lumps)),
+			fx.mul(
+				fx.mul(fx.sub(1, fx.smoothstep(0.02, 0.05, fx.abs(fx.sub(lace, 0.5)))), lumps),
+				0.35,
+			),
+		)
 		weight := fx.sub(1, fx.abs(fx.sub(fx.mul(phase, 2), 1)))
 		k_carried, lumps = fx.mul(k_carried, weight), fx.mul(lumps, weight)
 		carried = k_carried if carried == nil else fx.add(carried, k_carried)
 		patches = lumps if patches == nil else fx.add(patches, lumps)
 	}
-	detail := fx.sub(1, fx.smoothstep(0.15, 0.6, fx.mul(fx.mul(fx.length(fx.sub(at, ray.origin)), camera_pixel()), 9)))
-	carried = fx.mul(fx.mix(0.2, carried, detail), fx.add(0.4, fx.mul(fx.exp(fx.mul(rr, -0.4)), 0.6)))
+	detail := fx.sub(
+		1,
+		fx.smoothstep(
+			0.15,
+			0.6,
+			fx.mul(fx.mul(fx.length(fx.sub(at, ray.origin)), camera_pixel()), 9),
+		),
+	)
+	carried = fx.mul(
+		fx.mix(0.2, carried, detail),
+		fx.add(0.4, fx.mul(fx.exp(fx.mul(rr, -0.4)), 0.6)),
+	)
 	boil := fx.exp(fx.div(fx.max(fx.sub(rr, JET_RADIUS), 0), -0.5))
-	churned := fx.mul(fx.smoothstep(fx.sub(front, FRONT_SLOPE + 0.6), fx.sub(front, 0.2), rr), fx.smoothstep(0.3, 0.6, patches))
+	churned := fx.mul(
+		fx.smoothstep(fx.sub(front, FRONT_SLOPE + 0.6), fx.sub(front, 0.2), rr),
+		fx.smoothstep(0.3, 0.6, patches),
+	)
 	foam := fx.saturate(fx.sum(carried, boil, churned))
 	albedo := fx.mul(linear(FOAM), foam)
 	surface := Surface {
@@ -110,7 +154,11 @@ water_surface :: proc(seen, at, rr, out: ^fx.Node, ray: Ray, water: ^fx.Node) ->
 		shininess = fx.mix(90, 10, foam),
 	}
 	lit := fx.add(shade(surface, [4]f32{1, 1, 1, 1}, f32(-1), nil), fx.mul(albedo, WATER_SCATTER))
-	return fx.sum(fx.mul(seen, fx.sub(1, fx.mul(foam, 0.9))), lit, wet_sheen(ray, normal, fx.mul(fx.sub(1, foam), 0.15)))
+	return fx.sum(
+		fx.mul(seen, fx.sub(1, fx.mul(foam, 0.9))),
+		lit,
+		wet_sheen(ray, normal, fx.mul(fx.sub(1, foam), 0.15)),
+	)
 }
 
 // What a wet surface mirrors of the room: little straight on, more at grazing angles
@@ -132,13 +180,25 @@ wet_film :: proc(pos, uv, ceiling, wall: ^fx.Node, water: ^fx.Node) -> ^fx.Node 
 	jag := fx.mul(fx.noise(fx.mul(fx.swizzle(pos, "xz"), 1.3)), 0.6)
 	reach := fx.mul(since, CEILING_SPREAD)
 	spread := fx.sub(1, fx.smoothstep(fx.sub(reach, 0.5), reach, fx.add(rr, jag)))
-	radial := fx.noise(fx.vec2(fx.sub(fx.mul(rr, 2.5), fx.mul(s, 5)), fx.add(fx.mul(component(out, "x"), 3), fx.mul(component(out, "y"), 5))))
-	run := fx.sub(fx.mul(fx.sub(since, fx.div(rr, CEILING_SPREAD)), FILM_SPEED), fx.sub(ROOM_HEIGHT, y))
+	radial := fx.noise(
+		fx.vec2(
+			fx.sub(fx.mul(rr, 2.5), fx.mul(s, 5)),
+			fx.add(fx.mul(component(out, "x"), 3), fx.mul(component(out, "y"), 5)),
+		),
+	)
+	run := fx.sub(
+		fx.mul(fx.sub(since, fx.div(rr, CEILING_SPREAD)), FILM_SPEED),
+		fx.sub(ROOM_HEIGHT, y),
+	)
 	fingers := fx.mul(fx.noise(fx.vec2(fx.mul(component(uv, "x"), 5), 0.3)), 1.5) // rivulets running ahead
 	down := fx.smoothstep(0, 0.4, fx.sum(run, jag, fingers))
-	streaks := fx.noise(fx.vec2(fx.mul(component(uv, "x"), 9), fx.add(fx.mul(y, 0.5), fx.mul(s, 3))))
+	streaks := fx.noise(
+		fx.vec2(fx.mul(component(uv, "x"), 9), fx.add(fx.mul(y, 0.5), fx.mul(s, 3))),
+	)
 	walls := fx.mul(fx.mul(wall, down), fx.add(0.75, fx.mul(streaks, 0.25)))
-	return fx.saturate(fx.add(fx.mul(fx.mul(ceiling, spread), fx.add(0.6, fx.mul(radial, 0.4))), walls))
+	return fx.saturate(
+		fx.add(fx.mul(fx.mul(ceiling, spread), fx.add(0.6, fx.mul(radial, 0.4))), walls),
+	)
 }
 
 // Water falling from the wet ceiling, as streaks on a few slices across the view in front
@@ -155,7 +215,10 @@ rain :: proc(ray: Ray, exit, water: ^fx.Node) -> ^fx.Node {
 		p := fx.add(ray.origin, fx.mul(ray.dir, dist))
 		y := component(p, "y")
 		rr, _ := from_hatch(p)
-		falling := fx.sub(fx.sub(fx.sub(s, ROOM_HEIGHT / JET_SPEED), fx.div(rr, CEILING_SPREAD)), fx.div(fx.sub(ROOM_HEIGHT, y), RAIN_SPEED))
+		falling := fx.sub(
+			fx.sub(fx.sub(s, ROOM_HEIGHT / JET_SPEED), fx.div(rr, CEILING_SPREAD)),
+			fx.div(fx.sub(ROOM_HEIGHT, y), RAIN_SPEED),
+		)
 		present := fx.mul(fx.mul(fx.step(dist, exit), fx.step(0, falling)), fx.step(level, y))
 		sideways := fx.div(fx.dot(dxz, right), fx.max(fx.dot(dxz, ahead), 0.2)) // constant down a vertical line on screen
 		across := fx.add(fx.mul(sideways, dist * 14), f32(k) * 7.3)
@@ -195,7 +258,10 @@ jet_radius :: proc(y, head, around, s: ^fx.Node) -> ^fx.Node {
 	below_head := fx.sub(head, yy)
 	rising := fx.step(head, ROOM_HEIGHT - 0.01)
 	swell := fx.sub(below_head, 0.3)
-	r = fx.mul(r, fx.add(1, fx.mul(fx.exp(fx.mul(fx.mul(swell, swell), -16)), fx.mul(rising, 0.4))))
+	r = fx.mul(
+		r,
+		fx.add(1, fx.mul(fx.exp(fx.mul(fx.mul(swell, swell), -16)), fx.mul(rising, 0.4))),
+	)
 	// A round cap while it rises; once it is there, a bell spreading out against the ceiling
 	r = fx.mul(r, fx.mix(1, fx.sqrt(fx.saturate(fx.div(below_head, 0.3))), rising))
 	bell := fx.smoothstep(ROOM_HEIGHT - JET_BELL, ROOM_HEIGHT, yy)
@@ -218,12 +284,18 @@ jet_look :: proc() -> ^fx.Node {
 	// (the bell under the ceiling widens too fast to solve for), interpolated; the nearest it
 	// comes (outside, negative) gives the edge's coverage
 	widest := f32(JET_RADIUS * (1 + JET_FLARE) * 1.06 + JET_BELL_SPREAD + 0.06)
-	start := fx.sub(closest, fx.div(fx.sqrt(fx.max(fx.sub(widest * widest, fx.mul(miss, miss)), 0)), across))
+	start := fx.sub(
+		closest,
+		fx.div(fx.sqrt(fx.max(fx.sub(widest * widest, fx.mul(miss, miss)), 0)), across),
+	)
 	outside :: proc(o, d, closest, across, miss, head, s, t: ^fx.Node) -> ^fx.Node {
 		at := fx.add(o, fx.mul(d, t))
 		_, around := from_hatch(at)
 		off := fx.mul(across, fx.sub(t, closest))
-		return fx.sub(fx.sqrt(fx.add(fx.mul(miss, miss), fx.mul(off, off))), jet_radius(component(at, "y"), head, around, s))
+		return fx.sub(
+			fx.sqrt(fx.add(fx.mul(miss, miss), fx.mul(off, off))),
+			jet_radius(component(at, "y"), head, around, s),
+		)
 	}
 	t := closest
 	found := fx.to_node(f32(0))
@@ -234,7 +306,10 @@ jet_look :: proc() -> ^fx.Node {
 		k_t := fx.mix(start, closest, f32(k) / JET_STEPS)
 		gap := outside(o, d, closest, across, miss, head, s, k_t)
 		crossing := fx.mul(fx.sub(1, found), fx.step(gap, 0))
-		cross_t := fx.add(prev_t, fx.mul(fx.sub(k_t, prev_t), fx.div(prev_gap, fx.max(fx.sub(prev_gap, gap), 1e-4))))
+		cross_t := fx.add(
+			prev_t,
+			fx.mul(fx.sub(k_t, prev_t), fx.div(prev_gap, fx.max(fx.sub(prev_gap, gap), 1e-4))),
+		)
 		t = fx.mix(t, cross_t, crossing)
 		found = fx.max(found, crossing)
 		nearest = fx.min(nearest, gap)
@@ -246,7 +321,10 @@ jet_look :: proc() -> ^fx.Node {
 	y := component(pos, "y")
 	aa := fx.mul(t, pix)
 	fuzz := fx.add(aa, 0.02) // its edge is spray, not a line
-	inside := fx.mul(fx.smoothstep(fx.neg(aa), aa, y), fx.sub(1, fx.smoothstep(fx.sub(ROOM_HEIGHT, aa), fx.add(ROOM_HEIGHT, aa), y))) // between floor and ceiling
+	inside := fx.mul(
+		fx.smoothstep(fx.neg(aa), aa, y),
+		fx.sub(1, fx.smoothstep(fx.sub(ROOM_HEIGHT, aa), fx.add(ROOM_HEIGHT, aa), y)),
+	) // between floor and ceiling
 	coverage := fx.mul(fx.smoothstep(fx.neg(fuzz), fuzz, fx.neg(nearest)), inside)
 	thick := fx.sub(1, fx.exp(fx.mul(half, -2 * JET_MURK)))
 
@@ -254,14 +332,33 @@ jet_look :: proc() -> ^fx.Node {
 	// aerated water scatters the lamp's light every way (WATER_SCATTER)
 	cx, cz := component(around, "x"), component(around, "y")
 	flow := fx.sub(y, fx.mul(s, JET_SPEED * 0.7))
-	q := fx.vec2(fx.add(fx.mul(cx, 3.5), fx.mul(flow, 1.4)), fx.add(fx.mul(cz, 3.5), fx.mul(flow, 2.2)))
+	q := fx.vec2(
+		fx.add(fx.mul(cx, 3.5), fx.mul(flow, 1.4)),
+		fx.add(fx.mul(cz, 3.5), fx.mul(flow, 2.2)),
+	)
 	coarse := fx.noise(q)
 	fine := fx.noise(fx.add(fx.mul(q, 2.7), 5.2))
 	churn := fx.smoothstep(0.3, 0.7, coarse)
 	splash := fx.smoothstep(ROOM_HEIGHT - JET_BELL, ROOM_HEIGHT, y) // churned white where it hits the ceiling
-	foam := fx.saturate(fx.sum(0.12, fx.mul(churn, 0.65), fx.mul(fine, 0.25), fx.mul(fx.sub(1, thick), 0.5), fx.mul(fx.exp(fx.div(y, -0.4)), 0.5), fx.mul(splash, 0.6)))
+	foam := fx.saturate(
+		fx.sum(
+			0.12,
+			fx.mul(churn, 0.65),
+			fx.mul(fine, 0.25),
+			fx.mul(fx.sub(1, thick), 0.5),
+			fx.mul(fx.exp(fx.div(y, -0.4)), 0.5),
+			fx.mul(splash, 0.6),
+		),
+	)
 	alpha := fx.mul(coverage, fx.max(thick, fx.mul(foam, 0.9)))
-	normal := normalize3(fx.rgba(fx.add(cx, fx.mul(fx.sub(fine, 0.5), 0.35)), fx.mul(fx.sub(coarse, 0.5), 0.35), fx.add(cz, fx.mul(fx.sub(churn, 0.5), 0.35)), 0))
+	normal := normalize3(
+		fx.rgba(
+			fx.add(cx, fx.mul(fx.sub(fine, 0.5), 0.35)),
+			fx.mul(fx.sub(coarse, 0.5), 0.35),
+			fx.add(cz, fx.mul(fx.sub(churn, 0.5), 0.35)),
+			0,
+		),
+	)
 	silt := fx.add(0.75, fx.mul(fx.noise(fx.mul(q, 0.5)), 0.5))
 	albedo := fx.mix(fx.mul(linear(SEAWATER), silt), linear(FOAM), foam)
 	surface := Surface {
@@ -272,7 +369,10 @@ jet_look :: proc() -> ^fx.Node {
 		specular  = fx.mix(0.5, 0.05, foam),
 		shininess = fx.mix(40, 8, foam),
 	}
-	light := fx.add(shade(surface, [4]f32{1, 1, 1, 1}, f32(-1), nil), fx.mul(albedo, WATER_SCATTER))
+	light := fx.add(
+		shade(surface, [4]f32{1, 1, 1, 1}, f32(-1), nil),
+		fx.mul(albedo, WATER_SCATTER),
+	)
 	light = fx.add(light, wet_sheen(ray, normal, fx.mul(fx.sub(1, foam), 0.12)))
 	light = with_water(light, ray, t)
 	return finish(fx.gate(coverage, light), alpha)
@@ -339,10 +439,20 @@ BUBBLE_LAYERS :: [?]BubbleLayer {
 }
 
 // Returns the layer's light (w 0) and how much it covers
-bubble_layer :: proc(p, s, stream_end: ^fx.Node, layer: BubbleLayer, density: proc(center: ^fx.Node, data: [2]^fx.Node) -> ^fx.Node, data: [2]^fx.Node) -> (light, cover: ^fx.Node) {
+bubble_layer :: proc(
+	p, s, stream_end: ^fx.Node,
+	layer: BubbleLayer,
+	density: proc(center: ^fx.Node, data: [2]^fx.Node) -> ^fx.Node,
+	data: [2]^fx.Node,
+) -> (
+	light, cover: ^fx.Node,
+) {
 	cell := layer.cell
 	column := fx.floor(fx.div(component(p, "x"), cell))
-	rise := fx.mul(fx.add(0.7, fx.mul(fx.hash(fx.vec2(column, layer.seed + 3.7)), 0.6)), layer.rise)
+	rise := fx.mul(
+		fx.add(0.7, fx.mul(fx.hash(fx.vec2(column, layer.seed + 3.7)), 0.6)),
+		layer.rise,
+	)
 	lift := fx.add(fx.mul(s, rise), fx.mul(fx.hash(fx.vec2(column, layer.seed + 9.1)), 37 * cell))
 	g := fx.div(fx.add(p, fx.vec2(0, lift)), cell)
 	id := fx.floor(g)
@@ -353,15 +463,27 @@ bubble_layer :: proc(p, s, stream_end: ^fx.Node, layer: BubbleLayer, density: pr
 	h4 := fx.hash(fx.add(id, layer.seed + 47.9))
 	h5 := fx.hash(fx.add(id, layer.seed + 61.3))
 	r := fx.add(0.07, fx.mul(fx.mul(h2, h2), 0.28)) // in cells: many small, a few big
-	wobble := fx.mul(fx.sin(fx.add(fx.mul(s, fx.add(4, fx.mul(h1, 5))), fx.mul(h3, 50))), fx.mul(h5, 0.07))
-	center := fx.add(fx.mul(fx.sub(fx.vec2(h1, h3), 0.5), fx.mul(fx.max(fx.sub(0.44, r), 0), 2)), fx.vec2(wobble, 0)) // ring and all within its cell
+	wobble := fx.mul(
+		fx.sin(fx.add(fx.mul(s, fx.add(4, fx.mul(h1, 5))), fx.mul(h3, 50))),
+		fx.mul(h5, 0.07),
+	)
+	center := fx.add(
+		fx.mul(fx.sub(fx.vec2(h1, h3), 0.5), fx.mul(fx.max(fx.sub(0.44, r), 0), 2)),
+		fx.vec2(wobble, 0),
+	) // ring and all within its cell
 	middle := fx.sub(fx.mul(fx.add(fx.add(id, 0.5), center), cell), fx.vec2(0, lift))
 	// When it came in at the bottom of the screen: none after the stream stopped
 	came_in := fx.add(s, fx.div(fx.sub(component(middle, "y"), 1.1), rise))
-	present := fx.mul(fx.step(h4, fx.mul(density(middle, data), layer.share)), fx.step(came_in, stream_end))
+	present := fx.mul(
+		fx.step(h4, fx.mul(density(middle, data), layer.share)),
+		fx.step(came_in, stream_end),
+	)
 	off := fx.sub(f, center)
 	// Out of round: squeezed and stretched, each its own way and pace
-	stretch := fx.mul(fx.sin(fx.add(fx.mul(s, fx.add(3, fx.mul(h2, 4))), fx.mul(h1, 40))), fx.mul(fx.add(0.3, fx.mul(h3, 0.7)), max(layer.stretch, 0.05)))
+	stretch := fx.mul(
+		fx.sin(fx.add(fx.mul(s, fx.add(3, fx.mul(h2, 4))), fx.mul(h1, 40))),
+		fx.mul(fx.add(0.3, fx.mul(h3, 0.7)), max(layer.stretch, 0.05)),
+	)
 	off = fx.mul(off, fx.vec2(fx.add(1, stretch), fx.sub(1, stretch)))
 	// The ring and the edge as thin on screen in every layer as in the 0.24 one
 	thin := max(cell / 0.24, 1)
@@ -369,7 +491,10 @@ bubble_layer :: proc(p, s, stream_end: ^fx.Node, layer: BubbleLayer, density: pr
 	ring := fx.exp(fx.neg(fx.mul(fx.mul(dist, dist), 800 * thin * thin)))
 	inside := fx.sub(1, fx.smoothstep(-0.02 / thin, 0.01 / thin, dist))
 	spot := fx.sub(1, fx.smoothstep(0, 0.07, fx.length(fx.add(off, fx.mul(r, 0.4)))))
-	light = fx.mul(BUBBLE_LIGHT, fx.mul(fx.sum(fx.mul(ring, 0.8), fx.mul(spot, 1.5), fx.mul(inside, 0.12)), present))
+	light = fx.mul(
+		BUBBLE_LIGHT,
+		fx.mul(fx.sum(fx.mul(ring, 0.8), fx.mul(spot, 1.5), fx.mul(inside, 0.12)), present),
+	)
 	cover = fx.mul(fx.max(ring, fx.mul(inside, 0.3)), present)
 	return
 }
@@ -380,23 +505,39 @@ lens_waterline :: proc(line, s, x: ^fx.Node) -> ^fx.Node {
 		line,
 		fx.mul(fx.sin(fx.add(fx.mul(x, 6.3), fx.mul(s, 4.1))), 0.035),
 		fx.mul(fx.sin(fx.sub(fx.mul(x, 13.7), fx.mul(s, 6.3))), 0.025),
-		fx.mul(fx.sub(fx.noise(fx.vec2(fx.add(fx.mul(x, 3), fx.mul(s, 0.7)), fx.mul(s, 1.3))), 0.5), 0.05),
+		fx.mul(
+			fx.sub(fx.noise(fx.vec2(fx.add(fx.mul(x, 3), fx.mul(s, 0.7)), fx.mul(s, 1.3))), 0.5),
+			0.05,
+		),
 	)
 }
 
 lens_look :: proc() -> ^fx.Node {
 	lens := fx.param("lens", [4]f32{-1, 0, 1e6, 0})
-	line, s, stream_end, clear := component(lens, "x"), component(lens, "y"), component(lens, "z"), component(lens, "w")
+	line, s, stream_end, clear :=
+		component(lens, "x"), component(lens, "y"), component(lens, "z"), component(lens, "w")
 	size := fx.size()
 	p := fx.div(fx.add(fx.coord(), fx.mul(size, 0.5)), component(size, "y")) // screen heights from the top left
 	x := component(p, "x")
 	up := fx.sub(1, component(p, "y"))
 	waterline := lens_waterline(line, s, x)
 	below := fx.sub(1, fx.smoothstep(fx.sub(waterline, 0.003), fx.add(waterline, 0.003), up))
-	swirl := fx.add(p, fx.mul(fx.vec2(fx.sin(fx.sum(fx.mul(component(p, "y"), 7), fx.mul(s, 1.9), fx.sin(fx.mul(x, 3)))), fx.cos(fx.sub(fx.mul(x, 6), fx.mul(s, 1.6)))), 0.03))
+	swirl := fx.add(
+		p,
+		fx.mul(
+			fx.vec2(
+				fx.sin(fx.sum(fx.mul(component(p, "y"), 7), fx.mul(s, 1.9), fx.sin(fx.mul(x, 3)))),
+				fx.cos(fx.sub(fx.mul(x, 6), fx.mul(s, 1.6))),
+			),
+			0.03,
+		),
+	)
 	clouds := fx.fbm(fx.add(fx.mul(swirl, 3.2), fx.vec2(fx.mul(s, 0.15), fx.mul(s, -0.25))), 3)
 	near_surface := fx.exp(fx.mul(fx.max(fx.sub(waterline, up), 0), -2.2))
-	murk := fx.mul(MURK, fx.mul(fx.add(0.45, fx.mul(near_surface, 0.9)), fx.add(0.7, fx.mul(clouds, 0.6))))
+	murk := fx.mul(
+		MURK,
+		fx.mul(fx.add(0.45, fx.mul(near_surface, 0.9)), fx.add(0.7, fx.mul(clouds, 0.6))),
+	)
 
 	// Bubbles crowd along the waterline and fill the water below it in a steady stream;
 	// whether a bubble is there goes by its middle (and the waterline there), so it is whole
@@ -405,7 +546,10 @@ lens_look :: proc() -> ^fx.Node {
 		up := fx.sub(1, component(at, "y"))
 		waterline := lens_waterline(line, s, component(at, "x"))
 		gap := fx.div(fx.sub(up, waterline), 0.16)
-		crowd := fx.add(fx.mul(fx.exp(fx.neg(fx.mul(gap, gap))), 0.9), fx.mul(fx.step(up, waterline), BUBBLE_STREAM))
+		crowd := fx.add(
+			fx.mul(fx.exp(fx.neg(fx.mul(gap, gap))), 0.9),
+			fx.mul(fx.step(up, waterline), BUBBLE_STREAM),
+		)
 		return fx.mul(crowd, fx.sub(1, fx.smoothstep(waterline, fx.add(waterline, 0.02), up)))
 	}
 	data := [2]^fx.Node{line, s}
@@ -419,7 +563,10 @@ lens_look :: proc() -> ^fx.Node {
 		light = fx.add(light, fx.mul(l, in_water))
 		cover = fx.max(cover, fx.mul(c, in_water))
 	}
-	froth := fx.mul(fx.sub(1, fx.smoothstep(0, 0.03, fx.abs(fx.sub(up, waterline)))), fx.smoothstep(0.3, 0.7, fx.noise(fx.vec2(fx.mul(x, 30), fx.mul(s, 4)))))
+	froth := fx.mul(
+		fx.sub(1, fx.smoothstep(0, 0.03, fx.abs(fx.sub(up, waterline)))),
+		fx.smoothstep(0.3, 0.7, fx.noise(fx.vec2(fx.mul(x, 30), fx.mul(s, 4)))),
+	)
 	light = fx.add(light, fx.mul(linear(FOAM), fx.mul(froth, 0.12)))
 	return finish(light, fx.saturate(fx.max(cover, fx.mul(froth, 0.85))))
 }

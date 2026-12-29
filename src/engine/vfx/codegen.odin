@@ -6,9 +6,9 @@ import "core:strconv"
 import "core:strings"
 
 ParamSlot :: struct {
-	name:   string,
-	offset: int,
-	type:   Type,
+	name:    string,
+	offset:  int,
+	type:    Type,
 	count:   int, // param_array / data_array: number of values; 0 for a single value
 	texture: bool, // data_array: `offset` is into the material's data texture, not the uniforms
 }
@@ -16,10 +16,10 @@ ParamSlot :: struct {
 // Result of compiling a look. Two trees with the same structure (and parameter names)
 // produce identical sources; layout() tells that without generating the source.
 Program :: struct {
-	source:   string,
-	defaults: []f32, // initial value of every parameter slot, padded to a multiple of 4
-	params:   []ParamSlot, // named slots, settable at runtime
-	animated: bool, // reads time(), age() or the scene lights, so it changes from frame to frame
+	source:    string,
+	defaults:  []f32, // initial value of every parameter slot, padded to a multiple of 4
+	params:    []ParamSlot, // named slots, settable at runtime
+	animated:  bool, // reads time(), age() or the scene lights, so it changes from frame to frame
 	data_size: int, // floats in the data texture that the look's data_arrays need; 0 = none
 	instances: [2]int, // instanced looks: first value and values per record of the instance records in the data texture; {0, 0} = not instanced
 	layer:     int, // the buffer layer the look samples (vfx.layer_sample); -1 = none
@@ -125,7 +125,19 @@ compile :: proc(root: Expr, allocator := context.allocator, bake_constants := fa
 		fmt.tprintf(to_rgba[r.type], value),
 	)
 
-	return clone_program({strings.to_string(sb), w.values[:], w.named[:], g.animated, w.data_size, w.instances, g.layer, g.layer2}, allocator)
+	return clone_program(
+		{
+			strings.to_string(sb),
+			w.values[:],
+			w.named[:],
+			g.animated,
+			w.data_size,
+			w.instances,
+			g.layer,
+			g.layer2,
+		},
+		allocator,
+	)
 }
 
 // What the shader cache needs from a look, without generating any GLSL: a key for its
@@ -223,7 +235,10 @@ walk :: proc(w: ^Walker, n: ^Node) -> int {
 	case .Param:
 		for s in w.named {
 			if s.name == n.name {
-				assert(s.type == n.type && s.count == 0, "vfx: param used with two different types")
+				assert(
+					s.type == n.type && s.count == 0,
+					"vfx: param used with two different types",
+				)
 				slot = s.offset
 			}
 		}
@@ -241,7 +256,10 @@ walk :: proc(w: ^Walker, n: ^Node) -> int {
 		// The instance records: an instanced look computes world() and coord() differently
 		records := n.args[1] if n.op == .Instanced else n.args[0]
 		offset := array_slot(w, records)
-		assert(w.instances[1] == 0 || w.instances[0] == offset, "vfx: a look reads one instances array")
+		assert(
+			w.instances[1] == 0 || w.instances[0] == offset,
+			"vfx: a look reads one instances array",
+		)
 		w.instances = {offset, int(records.value[0])}
 	}
 	append(&w.slots, slot)
@@ -255,7 +273,10 @@ array_slot :: proc(w: ^Walker, n: ^Node) -> int {
 	count, texture := n.count[0], n.count[1] != 0
 	for s in w.named {
 		if s.name == n.name {
-			assert(s.count == count && s.texture == texture, "vfx: array used with two different lengths or kinds")
+			assert(
+				s.count == count && s.texture == texture,
+				"vfx: array used with two different lengths or kinds",
+			)
 			return s.offset
 		}
 	}
@@ -286,14 +307,14 @@ slot_of :: proc(g: ^Gen, n: ^Node) -> int {
 
 clone_program :: proc(prog: Program, allocator := context.allocator) -> Program {
 	out := Program {
-		source   = strings.clone(prog.source, allocator),
-		defaults = make([]f32, len(prog.defaults), allocator),
-		params   = make([]ParamSlot, len(prog.params), allocator),
-		animated = prog.animated,
+		source    = strings.clone(prog.source, allocator),
+		defaults  = make([]f32, len(prog.defaults), allocator),
+		params    = make([]ParamSlot, len(prog.params), allocator),
+		animated  = prog.animated,
 		data_size = prog.data_size,
 		instances = prog.instances,
-		layer = prog.layer,
-		layer2 = prog.layer2,
+		layer     = prog.layer,
+		layer2    = prog.layer2,
 	}
 	copy(out.defaults, prog.defaults)
 	for s, i in prog.params {
@@ -323,7 +344,13 @@ slot_expr :: proc(offset: int, type: Type) -> string {
 	case .Vec2:
 		return fmt.tprintf("vec2(%s, %s)", slot(offset), slot(offset + 1))
 	case .Vec4:
-		return fmt.tprintf("vec4(%s, %s, %s, %s)", slot(offset), slot(offset + 1), slot(offset + 2), slot(offset + 3))
+		return fmt.tprintf(
+			"vec4(%s, %s, %s, %s)",
+			slot(offset),
+			slot(offset + 1),
+			slot(offset + 2),
+			slot(offset + 3),
+		)
 	}
 	unreachable()
 }
@@ -349,7 +376,13 @@ literal :: proc(value: [4]f32, type: Type) -> string {
 	case .Vec2:
 		return fmt.tprintf("vec2(%s, %s)", number(value[0]), number(value[1]))
 	case .Vec4:
-		return fmt.tprintf("vec4(%s, %s, %s, %s)", number(value[0]), number(value[1]), number(value[2]), number(value[3]))
+		return fmt.tprintf(
+			"vec4(%s, %s, %s, %s)",
+			number(value[0]),
+			number(value[1]),
+			number(value[2]),
+			number(value[3]),
+		)
 	}
 	unreachable()
 }
@@ -434,7 +467,15 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 			fmt.sbprintf(&l.sb, "\t%s %s = %s;\n", type, name, body)
 		} else {
 			// Statements in a block of their own, so their names don't clash
-			fmt.sbprintf(&l.sb, "\t%s %s; {{ %s%s = %s; }}\n", type, name, strings.to_string(stmts), name, body)
+			fmt.sbprintf(
+				&l.sb,
+				"\t%s %s; {{ %s%s = %s; }}\n",
+				type,
+				name,
+				strings.to_string(stmts),
+				name,
+				body,
+			)
 		}
 	}
 	if n.op != .Gate {
@@ -449,7 +490,15 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 // when the statements return it themselves). `args` are the arguments' values; `c` their
 // function ids, only for the nodes that call a child at another position (function form).
 @(private)
-node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]string, c: [MAX_ARGS]int) -> (body: string) {
+node_code :: proc(
+	g: ^Gen,
+	sb: ^strings.Builder,
+	n: ^Node,
+	args: [MAX_ARGS]string,
+	c: [MAX_ARGS]int,
+) -> (
+	body: string,
+) {
 	switch n.op {
 	case .Const:
 		if g.w.bake {
@@ -462,7 +511,8 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 	case .Coord:
 		body = "p"
 	case .World:
-		body = "u_origin + rot2(v_center + p, u_rot)" if g.w.instances[1] > 0 else "u_origin + rot2(p, u_rot)"
+		body =
+			"u_origin + rot2(v_center + p, u_rot)" if g.w.instances[1] > 0 else "u_origin + rot2(p, u_rot)"
 	case .Uv:
 		body = "p / u_size + 0.5"
 	case .Size:
@@ -584,7 +634,12 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 	case .Over:
 		body = fmt.tprintf("over(%s, %s)", args[0], args[1])
 	case .Shade:
-		body = fmt.tprintf("vec4(%s.rgb * %s, %s.a)", args[0], vec3_of(n.args[1].type, args[1]), args[0])
+		body = fmt.tprintf(
+			"vec4(%s.rgb * %s, %s.a)",
+			args[0],
+			vec3_of(n.args[1].type, args[1]),
+			args[0],
+		)
 	case .Mask:
 		body = fmt.tprintf("%s * vec4(1.0, 1.0, 1.0, %s)", args[0], args[1])
 	case .Lit:
@@ -599,7 +654,14 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 			h,
 			h,
 		)
-		body = fmt.tprintf("light(%s, g * %s, %s, %s, %s)", args[0], args[2], args[3], args[4], args[5])
+		body = fmt.tprintf(
+			"light(%s, g * %s, %s, %s, %s)",
+			args[0],
+			args[2],
+			args[3],
+			args[4],
+			args[5],
+		)
 	case .LitScene:
 		h := c[1]
 		fmt.sbprintf(
@@ -611,7 +673,13 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 			h,
 			h,
 		)
-		body = fmt.tprintf("scene_light(%s, g * %s, %s, %s, u_origin + rot2(p, u_rot))", args[0], args[2], args[3], args[4])
+		body = fmt.tprintf(
+			"scene_light(%s, g * %s, %s, %s, u_origin + rot2(p, u_rot))",
+			args[0],
+			args[2],
+			args[3],
+			args[4],
+		)
 		g.animated = true
 	case .ParamArray:
 		// As a value it reads as its first number; its readers index the slots directly.
@@ -620,8 +688,20 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 	case .Curve:
 		offset, get := array_offset(g, n.args[0])
 		count := n.args[0].count[0]
-		fmt.sbprintf(sb, "float t = clamp(%s, 0.0, %d.0); int i = min(int(t), %d); ", args[1], count - 1, count - 2)
-		body = fmt.tprintf("mix(%s(%d + i), %s(%d + i + 1), t - float(i))", get, offset, get, offset)
+		fmt.sbprintf(
+			sb,
+			"float t = clamp(%s, 0.0, %d.0); int i = min(int(t), %d); ",
+			args[1],
+			count - 1,
+			count - 2,
+		)
+		body = fmt.tprintf(
+			"mix(%s(%d + i), %s(%d + i + 1), t - float(i))",
+			get,
+			offset,
+			get,
+			offset,
+		)
 	case .SdCapsules:
 		offset, get := array_offset(g, n.args[1])
 		shape := fmt.tprintf(
@@ -631,7 +711,18 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 			get,
 			get,
 		)
-		emit_shape_loop(g, sb, n, args[0], args[2], args[3], n.args[1].count[0] / CAPSULE_STRIDE, "float d = 1e9;", shape, n.args[4])
+		emit_shape_loop(
+			g,
+			sb,
+			n,
+			args[0],
+			args[2],
+			args[3],
+			n.args[1].count[0] / CAPSULE_STRIDE,
+			"float d = 1e9;",
+			shape,
+			n.args[4],
+		)
 		body = "d"
 	case .Metaballs:
 		offset, get := array_offset(g, n.args[1])
@@ -641,14 +732,33 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 			offset,
 			GLOW_STRIDE,
 		)
-		emit_shape_loop(g, sb, n, args[0], args[2], args[3], n.args[1].count[0] / GLOW_STRIDE, "vec4 f = vec4(0.0);", shape, n.args[4])
+		emit_shape_loop(
+			g,
+			sb,
+			n,
+			args[0],
+			args[2],
+			args[3],
+			n.args[1].count[0] / GLOW_STRIDE,
+			"vec4 f = vec4(0.0);",
+			shape,
+			n.args[4],
+		)
 		body = "f"
 	case .Gate:
 		body = args[1] // the test is the caller's (emit, emit_local)
 	case .Instance:
-		body = fmt.tprintf("%s(instance_base() + %d)", "dget4" if n.type == .Vec4 else "dget", n.count[0])
+		body = fmt.tprintf(
+			"%s(instance_base() + %d)",
+			"dget4" if n.type == .Vec4 else "dget",
+			n.count[0],
+		)
 	case .InstanceOf:
-		body = fmt.tprintf("dget4(u_instances.x + int(%s) * u_instances.y + %d)", args[1], n.count[0])
+		body = fmt.tprintf(
+			"dget4(u_instances.x + int(%s) * u_instances.y + %d)",
+			args[1],
+			n.count[0],
+		)
 	case .Instanced:
 		body = args[0]
 	case .InstanceIndex:
@@ -666,9 +776,25 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 			get,
 		)
 		// Where each group ends (first is the clamped start the loop sets up)
-		init := fmt.tprintf("vec4 d = vec4(1e9); int e0 = first + int(%s); int e1 = e0 + int(%s); int e2 = e1 + int(%s);", args[3], args[4], args[5])
+		init := fmt.tprintf(
+			"vec4 d = vec4(1e9); int e0 = first + int(%s); int e1 = e0 + int(%s); int e2 = e1 + int(%s);",
+			args[3],
+			args[4],
+			args[5],
+		)
 		total := fmt.tprintf("(%s + %s + %s + %s)", args[3], args[4], args[5], args[6])
-		emit_shape_loop(g, sb, n, args[0], args[2], total, n.args[1].count[0] / CAPSULE_STRIDE, init, shape, n.args[7])
+		emit_shape_loop(
+			g,
+			sb,
+			n,
+			args[0],
+			args[2],
+			total,
+			n.args[1].count[0] / CAPSULE_STRIDE,
+			init,
+			shape,
+			n.args[7],
+		)
 		body = "d"
 	case .LayerSample:
 		// The first layer a look samples is u_layer, a second one u_layer2
@@ -676,14 +802,29 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 		if g.layer < 0 || g.layer == n.count[0] {
 			g.layer = n.count[0]
 		} else {
-			assert(g.layer2 < 0 || g.layer2 == n.count[0], "vfx: a look samples two layers at most")
+			assert(
+				g.layer2 < 0 || g.layer2 == n.count[0],
+				"vfx: a look samples two layers at most",
+			)
 			g.layer2 = n.count[0]
 			sampler = "u_layer2"
 		}
 		// Render textures are upside down: the screen's top is the image's last row
-		body = fmt.tprintf("texture(%s, vec2(%s.x / u_screen.x, 1.0 - %s.y / u_screen.y))", sampler, args[0], args[0])
+		body = fmt.tprintf(
+			"texture(%s, vec2(%s.x / u_screen.x, 1.0 - %s.y / u_screen.y))",
+			sampler,
+			args[0],
+			args[0],
+		)
 	case .IntFbm:
-		body = fmt.tprintf("int_fbm(%s, uint(%s) * 65536u + uint(%s) + %du, %d)", args[0], args[1], args[2], n.count[1], n.count[0])
+		body = fmt.tprintf(
+			"int_fbm(%s, uint(%s) * 65536u + uint(%s) + %du, %d)",
+			args[0],
+			args[1],
+			args[2],
+			n.count[1],
+			n.count[0],
+		)
 	case .GlowPoints:
 		offset, get := array_offset(g, n.args[1])
 		shape := fmt.tprintf(
@@ -693,7 +834,18 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 			GLOW_STRIDE,
 			FALLOFF_FUNCTION[GlowFalloff(n.count[0])],
 		)
-		emit_shape_loop(g, sb, n, args[0], args[2], args[3], n.args[1].count[0] / GLOW_STRIDE, "float light = 0.0;", shape, n.args[4])
+		emit_shape_loop(
+			g,
+			sb,
+			n,
+			args[0],
+			args[2],
+			args[3],
+			n.args[1].count[0] / GLOW_STRIDE,
+			"float light = 0.0;",
+			shape,
+			n.args[4],
+		)
 		body = "light"
 	case .Shatter:
 		emit_shatter(sb, n, c)
@@ -771,11 +923,26 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 			CAPSULE3_STRIDE,
 		)
 		bins: ^Node = n.args[7] if n.nargs > 7 else nil
-		emit_shape_loop(g, sb, n, args[6], args[3], args[4], n.args[2].count[0] / CAPSULE3_STRIDE, init, shape, bins)
+		emit_shape_loop(
+			g,
+			sb,
+			n,
+			args[6],
+			args[3],
+			args[4],
+			n.args[2].count[0] / CAPSULE3_STRIDE,
+			init,
+			shape,
+			bins,
+		)
 		body = "vis"
 	case .CapsuleOcclusion:
 		offset, get := array_offset(g, n.args[2])
-		init := fmt.tprintf("vec3 P = (%s).xyz; vec3 N = (%s).xyz; float sky = 1.0;", args[0], args[1])
+		init := fmt.tprintf(
+			"vec3 P = (%s).xyz; vec3 N = (%s).xyz; float sky = 1.0;",
+			args[0],
+			args[1],
+		)
 		shape := fmt.tprintf(
 			"vec4 s0 = %s4(%d + i * %d); vec4 s1 = %s4(%d + i * %d + 4); vec3 ba = s1.xyz - s0.xyz; " +
 			"vec3 to = s0.xyz + ba * clamp(dot(P - s0.xyz, ba) / max(dot(ba, ba), 1e-12), 0.0, 1.0) - P; float d2 = dot(to, to); " +
@@ -788,7 +955,18 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 			CAPSULE3_STRIDE,
 		)
 		bins: ^Node = n.args[6] if n.nargs > 6 else nil
-		emit_shape_loop(g, sb, n, args[5], args[3], args[4], n.args[2].count[0] / CAPSULE3_STRIDE, init, shape, bins)
+		emit_shape_loop(
+			g,
+			sb,
+			n,
+			args[5],
+			args[3],
+			args[4],
+			n.args[2].count[0] / CAPSULE3_STRIDE,
+			init,
+			shape,
+			bins,
+		)
 		body = "sky"
 	case .HazeLights:
 		offset, get := array_offset(g, n.args[3])
@@ -813,9 +991,23 @@ node_code :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, args: [MAX_ARGS]strin
 		)
 		body = "vec4(sum, 0.0)"
 	case .MarchSolid:
-		body = fmt.tprintf("march_solid(int(%s), (%s).xyz, (%s).xyz, %s, %s, %s, %d)", args[0], args[1], args[2], args[3], args[4], args[5], n.count[0])
+		body = fmt.tprintf(
+			"march_solid(int(%s), (%s).xyz, (%s).xyz, %s, %s, %s, %d)",
+			args[0],
+			args[1],
+			args[2],
+			args[3],
+			args[4],
+			args[5],
+			n.count[0],
+		)
 	case .SolidNormal:
-		body = fmt.tprintf("vec4(solid_normal(int(%s), (%s).xyz, %s), 0.0)", args[0], args[1], args[2])
+		body = fmt.tprintf(
+			"vec4(solid_normal(int(%s), (%s).xyz, %s), 0.0)",
+			args[0],
+			args[1],
+			args[2],
+		)
 	}
 	return
 }
@@ -833,7 +1025,15 @@ array_offset :: proc(g: ^Gen, n: ^Node) -> (offset: int, get: string) {
 // are visited: the lists are ascending, so a binary search finds `first` and the loop stops
 // at `last`.
 @(private)
-emit_shape_loop :: proc(g: ^Gen, sb: ^strings.Builder, n: ^Node, p, first, count: string, entries: int, init, body: string, bins: ^Node) {
+emit_shape_loop :: proc(
+	g: ^Gen,
+	sb: ^strings.Builder,
+	n: ^Node,
+	p, first, count: string,
+	entries: int,
+	init, body: string,
+	bins: ^Node,
+) {
 	fmt.sbprintf(
 		sb,
 		"vec2 q = %s; int first = max(int(%s), 0); int count = int(%s); int last = count < 0 ? %d : min(first + count, %d); %s ",

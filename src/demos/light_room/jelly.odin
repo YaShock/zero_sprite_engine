@@ -80,7 +80,11 @@ hsl :: proc(h, s, l: f32) -> [3]f32 {
 // color families look about equally bright
 jelly_brightness_gain :: proc(hue, saturation, rim_hue: f32) -> f32 {
 	luma :: proc(h, s, l: f32) -> f32 {
-		return 0.2126 * hsl_channel(h, s, l, 0) + 0.7152 * hsl_channel(h, s, l, 8) + 0.0722 * hsl_channel(h, s, l, 4)
+		return(
+			0.2126 * hsl_channel(h, s, l, 0) +
+			0.7152 * hsl_channel(h, s, l, 8) +
+			0.0722 * hsl_channel(h, s, l, 4) \
+		)
 	}
 	brightness := 0.6 * luma(hue, saturation / 100, 0.5) + 0.4 * luma(rim_hue, 1, 0.73)
 	return min(1.6, max(0.6, math.pow(0.45 / brightness, 0.6)))
@@ -140,7 +144,10 @@ jelly_shape :: proc(f: ^JellyFeatures, w, time: f32) -> JellyShape {
 	for k in 0 ..< JELLY_RIM_POINTS {
 		u := f32(k) / 24
 		a := math.PI - u * math.PI
-		s.rim[k] = {(u * 2 - 1) * s.bw, abs(math.sin(u * f32(f.lobes) * math.PI)) * s.bw * f.lobe_depth}
+		s.rim[k] = {
+			(u * 2 - 1) * s.bw,
+			abs(math.sin(u * f32(f.lobes) * math.PI)) * s.bw * f.lobe_depth,
+		}
 		s.dome[k] = {math.cos(a) * s.bw, -math.pow(math.sin(a), f.peak) * s.bh}
 	}
 	for i in 0 ..< min(f.arms, MAX_JELLY_ARMS) {
@@ -161,7 +168,13 @@ jelly_arm_edge :: proc(f: ^JellyFeatures, arm: JellyArm, i: int, w, time, u, sid
 }
 
 // A filament's point k of 0..12
-jelly_filament_point :: proc(f: ^JellyFeatures, s: ^JellyShape, i: int, w, time: f32, k: int) -> [2]f32 {
+jelly_filament_point :: proc(
+	f: ^JellyFeatures,
+	s: ^JellyShape,
+	i: int,
+	w, time: f32,
+	k: int,
+) -> [2]f32 {
 	x0 := ((f32(i) + 0.5) / f32(f.filaments) * 2 - 1) * s.bw * 0.95
 	if k == 0 {
 		return {x0, s.rim[js_round((f32(i) + 0.5) / f32(f.filaments) * 24)].y}
@@ -176,7 +189,12 @@ ARM_PARAMS := [MAX_JELLY_ARMS]string{"arm0", "arm1", "arm2", "arm3", "arm4"}
 // The jellyfish's entities, one per jellyfish in its layer's out-of-focus image
 add_jellies :: proc() {
 	for &id, i in room.jellies {
-		id = eng.add_entity(jelly_look(), {}, {1, 1}, {z_index = LAYER_JELLY + JELLIES[i].layer, blend = .Premultiplied})
+		id = eng.add_entity(
+			jelly_look(),
+			{},
+			{1, 1},
+			{z_index = LAYER_JELLY + JELLIES[i].layer, blend = .Premultiplied},
+		)
 	}
 }
 
@@ -193,7 +211,10 @@ update_jellies :: proc(t: f32) {
 		f := jelly_features(place, slot)
 		w := place.size
 		// AlgoGame's sway, in the plane facing the camera
-		at := place.at + cam.right * (math.sin(t * 0.05 + f.phase) * w) + Vec3{0, math.sin(t * 0.12 + f.phase) * w * 0.25, 0}
+		at :=
+			place.at +
+			cam.right * (math.sin(t * 0.05 + f.phase) * w) +
+			Vec3{0, math.sin(t * 0.12 + f.phase) * w * 0.25, 0}
 		center_px, depth := project(cam, at)
 		if depth < 2 {
 			e.visible = false
@@ -231,7 +252,8 @@ update_jellies :: proc(t: f32) {
 		line(values[:], &k, shape.dome[:], strand_width, s, blur, &lo, &hi)
 		for i in 0 ..< f.canals {
 			m := shape.rim[js_round((f32(i) + 0.5) / f32(f.canals) * 24)]
-			p0, c, p1 := [2]f32{m.x * 0.15, -shape.bh * 0.55}, [2]f32{m.x * 0.6, -shape.bh * 0.45}, m
+			p0, c, p1 :=
+				[2]f32{m.x * 0.15, -shape.bh * 0.55}, [2]f32{m.x * 0.6, -shape.bh * 0.45}, m
 			pts: [13][2]f32
 			for q in 0 ..= 12 {
 				u := f32(q) / 12
@@ -286,7 +308,12 @@ update_jellies :: proc(t: f32) {
 		a :: proc(f: ^JellyFeatures, alpha: f32) -> f32 {return min(1, alpha * f.gain)}
 		edge_hue := (f.hue + f.rim_hue) / 2
 		sat := f.saturation / 100
-		color :: proc(rgb: [3]f32, alpha: f32 = 1) -> [4]f32 {return {rgb.r * alpha, rgb.g * alpha, rgb.b * alpha, 0}}
+		color :: proc(rgb: [3]f32, alpha: f32 = 1) -> [4]f32 {return {
+				rgb.r * alpha,
+				rgb.g * alpha,
+				rgb.b * alpha,
+				0,
+			}}
 		eng.set_param(id, "unit", s)
 		eng.set_param(id, "origin", eng.Vector2{-center.x, -center.y})
 		eng.set_param(id, "bw", shape.bw)
@@ -299,11 +326,24 @@ update_jellies :: proc(t: f32) {
 		eng.set_param(id, "lobe_depth", f.lobe_depth)
 		for i in 0 ..< MAX_JELLY_ARMS {
 			arm := shape.arms[i]
-			eng.set_param(id, ARM_PARAMS[i], [4]f32{arm.x0, arm.length, arm.width, 1 if i < arms else 0})
+			eng.set_param(
+				id,
+				ARM_PARAMS[i],
+				[4]f32{arm.x0, arm.length, arm.width, 1 if i < arms else 0},
+			)
 		}
 		eng.set_param(id, "body_color", color(hsl(f.hue, sat, 0.5)))
 		eng.set_param(id, "body_at", [4]f32{-shape.bh, 0, w * 0.3, w * 1.5})
-		eng.set_param(id, "body_alpha", [4]f32{a(&f, f.body * 0.45), a(&f, f.body * 1.35), a(&f, f.body * 0.9), a(&f, f.body * 0.7)})
+		eng.set_param(
+			id,
+			"body_alpha",
+			[4]f32 {
+				a(&f, f.body * 0.45),
+				a(&f, f.body * 1.35),
+				a(&f, f.body * 0.9),
+				a(&f, f.body * 0.7),
+			},
+		)
 		eng.set_param(id, "strand_color", color(hsl(edge_hue, sat, 0.63)))
 		eng.set_param(id, "strand_at", [4]f32{-shape.bh, -shape.bh * 0.8, -w * 0.04, w * 0.15})
 		eng.set_param(id, "strand_alpha", [4]f32{a(&f, 0.5), a(&f, 0.3), a(&f, 0.3), a(&f, 0.62)})
@@ -317,7 +357,10 @@ update_jellies :: proc(t: f32) {
 		c, n := math.cos(f.tilt), math.sin(f.tilt)
 		e.visible = true
 		e.size = (hi - lo) * s
-		e.pos = {center_px.x + center.x * c - center.y * n, center_px.y + center.x * n + center.y * c}
+		e.pos = {
+			center_px.x + center.x * c - center.y * n,
+			center_px.y + center.x * n + center.y * c,
+		}
 		e.rotation = f.tilt * math.DEG_PER_RAD
 	}
 }

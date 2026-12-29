@@ -63,7 +63,10 @@ camera_pixel :: proc() -> ^fx.Node {return fx.param("cam_pix", f32(0.001))}
 // grid of their reach on screen for the occlusion.
 lights_list :: proc() -> ^fx.Node {return fx.param_array("lights", MAX_LIGHTS * fx.LIGHT_STRIDE)}
 light_count :: proc() -> ^fx.Node {return fx.param("light_count", f32(0))}
-occluders_list :: proc() -> ^fx.Node {return fx.data_array("occluders", MAX_OCCLUDERS * fx.CAPSULE3_STRIDE)}
+occluders_list :: proc() -> ^fx.Node {return fx.data_array(
+		"occluders",
+		MAX_OCCLUDERS * fx.CAPSULE3_STRIDE,
+	)}
 occluder_count :: proc() -> ^fx.Node {return fx.param("occluder_count", f32(0))}
 
 // Param names of the logo's capsules: ca<k>/cb<k> = the ends of capsule k of a letter
@@ -98,9 +101,26 @@ Surface :: struct {
 // the sea's in the deep). Linear color, w 0.
 shade :: proc(s: Surface, shadow, mask: fx.Expr, occlusion: ^fx.Node) -> ^fx.Node {
 	up := fx.add(fx.mul(component(s.normal, "y"), 0.5), 0.5)
-	ambient := fx.mul(s.albedo, fx.mix(fx.param("ambient_ground", AMBIENT_GROUND), fx.param("ambient_sky", AMBIENT_SKY), up))
+	ambient := fx.mul(
+		s.albedo,
+		fx.mix(
+			fx.param("ambient_ground", AMBIENT_GROUND),
+			fx.param("ambient_sky", AMBIENT_SKY),
+			up,
+		),
+	)
 	material := fx.rgba(s.specular, s.shininess, 0, 0)
-	direct := fx.point_lights(s.pos, s.normal, s.view, s.albedo, material, lights_list(), light_count(), shadow, mask)
+	direct := fx.point_lights(
+		s.pos,
+		s.normal,
+		s.view,
+		s.albedo,
+		material,
+		lights_list(),
+		light_count(),
+		shadow,
+		mask,
+	)
 	if occlusion != nil {
 		ambient = fx.mul(ambient, occlusion)
 		direct = fx.mul(direct, fx.add(1 - OCCLUSION_DIRECT, fx.mul(occlusion, OCCLUSION_DIRECT)))
@@ -122,7 +142,10 @@ haze_through :: proc(far: ^fx.Node) -> ^fx.Node {return fx.exp(fx.mul(far, -HAZE
 haze_scattered :: proc(ray: Ray, far: ^fx.Node) -> ^fx.Node {
 	return fx.add(
 		fx.mul(HAZE_GLOW, fx.sub(1, haze_through(far))),
-		fx.mul(fx.haze_lights(ray.origin, ray.dir, far, lights_list(), light_count(), HAZE_CORE), HAZE_DENSITY),
+		fx.mul(
+			fx.haze_lights(ray.origin, ray.dir, far, lights_list(), light_count(), HAZE_CORE),
+			HAZE_DENSITY,
+		),
 	)
 }
 
@@ -136,15 +159,26 @@ finish :: proc(light: ^fx.Node, alpha: fx.Expr, loc := #caller_location) -> ^fx.
 // The same for a surface seen in the floor (a ray of the mirrored camera, which crosses the
 // floor before it gets there), for the reflection's layer: premultiplied by its coverage
 // times how much the floor reflects there
-reflected :: proc(light: ^fx.Node, coverage: fx.Expr, ray: Ray, loc := #caller_location) -> ^fx.Node {
-	mapped := fx.pow(fx.sub(1, fx.exp(fx.neg(fx.mul(light, fx.param("exposure", f32(1)))))), 1 / 2.2)
+reflected :: proc(
+	light: ^fx.Node,
+	coverage: fx.Expr,
+	ray: Ray,
+	loc := #caller_location,
+) -> ^fx.Node {
+	mapped := fx.pow(
+		fx.sub(1, fx.exp(fx.neg(fx.mul(light, fx.param("exposure", f32(1)))))),
+		1 / 2.2,
+	)
 	k := fx.mul(reflectivity(ray), coverage)
 	return fx.add(fx.mul(mapped, k), fx.mul(W1, k), loc)
 }
 
 // Of the floor at uv (meters), the share that is grout (anti-aliased over `aa` meters)
 floor_grout :: proc(uv, aa: fx.Expr) -> ^fx.Node {
-	d := fx.sd_box(fx.tile(uv, [2]f32{TILE_SIZE, TILE_SIZE}), [2]f32{TILE_SIZE / 2 - GROUT_WIDTH, TILE_SIZE / 2 - GROUT_WIDTH})
+	d := fx.sd_box(
+		fx.tile(uv, [2]f32{TILE_SIZE, TILE_SIZE}),
+		[2]f32{TILE_SIZE / 2 - GROUT_WIDTH, TILE_SIZE / 2 - GROUT_WIDTH},
+	)
 	return fx.smoothstep(fx.neg(aa), aa, d)
 }
 
@@ -160,12 +194,18 @@ reflectivity :: proc(ray: Ray) -> ^fx.Node {
 	k := fx.mix(REFLECT_FACING, REFLECT_GRAZING, fx.pow(fx.sub(1, fx.saturate(rise)), 5))
 	rr, _ := from_hatch(at)
 	dry := fx.sub(1, flooded(water_param(), rr))
-	return fx.mul(fx.mul(k, dry), fx.sub(1, fx.mul(floor_grout(uv, fx.mul(t, camera_pixel())), 0.8)))
+	return fx.mul(
+		fx.mul(k, dry),
+		fx.sub(1, fx.mul(floor_grout(uv, fx.mul(t, camera_pixel())), 0.8)),
+	)
 }
 
 // The floor's contact shading of a surface point: undersides near the floor see mostly floor
 floor_contact :: proc(pos, normal: ^fx.Node) -> ^fx.Node {
-	near := fx.mul(fx.sub(1, fx.smoothstep(0, FLOOR_CONTACT, component(pos, "y"))), fx.saturate(fx.neg(component(normal, "y"))))
+	near := fx.mul(
+		fx.sub(1, fx.smoothstep(0, FLOOR_CONTACT, component(pos, "y"))),
+		fx.saturate(fx.neg(component(normal, "y"))),
+	)
 	return fx.sub(1, fx.mul(near, 0.85))
 }
 
@@ -200,12 +240,23 @@ room_hit :: proc(ray: Ray) -> RoomHit {
 corner_occlusion :: proc(hit: RoomHit) -> ^fx.Node {
 	p := hit.pos
 	x, y := component(p, "x"), component(p, "y")
-	gaps := fx.rgba(fx.sub(ROOM_HALF_WIDTH, x), fx.add(x, ROOM_HALF_WIDTH), y, fx.sub(ROOM_HEIGHT, y))
+	gaps := fx.rgba(
+		fx.sub(ROOM_HALF_WIDTH, x),
+		fx.add(x, ROOM_HALF_WIDTH),
+		y,
+		fx.sub(ROOM_HEIGHT, y),
+	)
 	n := fx.abs(hit.normal)
-	across := fx.sub(1, fx.rgba(component(n, "x"), component(n, "x"), component(n, "y"), component(n, "y")))
+	across := fx.sub(
+		1,
+		fx.rgba(component(n, "x"), component(n, "x"), component(n, "y"), component(n, "y")),
+	)
 	near := fx.add(
 		fx.dot(fx.exp(fx.div(gaps, -CORNER_REACH)), across),
-		fx.mul(fx.exp(fx.div(fx.sub(ROOM_DEPTH, component(p, "z")), -CORNER_REACH)), fx.sub(1, component(n, "z"))),
+		fx.mul(
+			fx.exp(fx.div(fx.sub(ROOM_DEPTH, component(p, "z")), -CORNER_REACH)),
+			fx.sub(1, component(n, "z")),
+		),
 	)
 	return fx.saturate(fx.sub(1, fx.mul(near, CORNER_STRENGTH)))
 }
@@ -227,24 +278,38 @@ room_look :: proc(effects: Effects) -> ^fx.Node {
 
 	// Floor: two tones of tiles with grout between them
 	tile := [2]f32{TILE_SIZE, TILE_SIZE}
-	tone := fx.mix(linear(FLOOR_TILE_A), linear(FLOOR_TILE_B), fx.mul(fx.hash(fx.cell_id(uv, tile)), 0.8))
+	tone := fx.mix(
+		linear(FLOOR_TILE_A),
+		linear(FLOOR_TILE_B),
+		fx.mul(fx.hash(fx.cell_id(uv, tile)), 0.8),
+	)
 	tiles := fx.mix(tone, linear(GROUT), floor_grout(uv, aa))
 	floor_color := fx.mul(tiles, fx.add(0.7, fx.mul(grime, 0.5)))
 
 	// Walls: plaster with a dark trim along the floor
-	trim := fx.sub(1, fx.smoothstep(fx.sub(TRIM_HEIGHT, aa), fx.add(TRIM_HEIGHT, aa), component(pos, "y")))
+	trim := fx.sub(
+		1,
+		fx.smoothstep(fx.sub(TRIM_HEIGHT, aa), fx.add(TRIM_HEIGHT, aa), component(pos, "y")),
+	)
 	plaster := fx.mul(linear(WALL), fx.add(0.82, fx.mul(grime, 0.3)))
 	wall_color := fx.mix(plaster, linear(TRIM), trim)
 	ceiling_color := fx.mul(linear(CEILING), fx.add(0.9, fx.mul(grime, 0.15)))
 
 	// The jet's water on the ceiling and running down the walls: a dark, shiny film
 	water := water_param()
-	film := fx.gate(component(water, "w"), wet_film(pos, uv, ceiling, fx.sub(1, component(face, "y")), water))
+	film := fx.gate(
+		component(water, "w"),
+		wet_film(pos, uv, ceiling, fx.sub(1, component(face, "y")), water),
+	)
 	surface := Surface {
 		pos       = pos,
 		normal    = hit.normal,
 		view      = fx.neg(ray.dir),
-		albedo    = fx.mix(fx.mix(fx.mix(wall_color, floor_color, floor), ceiling_color, ceiling), linear(WET_FILM), fx.mul(film, 0.85)),
+		albedo    = fx.mix(
+			fx.mix(fx.mix(wall_color, floor_color, floor), ceiling_color, ceiling),
+			linear(WET_FILM),
+			fx.mul(film, 0.85),
+		),
 		specular  = fx.sum(0.04, fx.mul(floor, 0.3), fx.mul(film, 0.5)),
 		shininess = fx.mix(fx.add(10, fx.mul(floor, 50)), 60, film),
 	}
@@ -285,7 +350,14 @@ air_buffer_look :: proc(effects: Effects) -> ^fx.Node {
 	sky: fx.Expr = f32(1)
 	if effects.occlusion {
 		bins := fx.data_array("occlusion_bins", MAX_BINS)
-		sky = fx.capsule_occlusion(hit.pos, hit.normal, occluders_list(), 0, occluder_count(), bins)
+		sky = fx.capsule_occlusion(
+			hit.pos,
+			hit.normal,
+			occluders_list(),
+			0,
+			occluder_count(),
+			bins,
+		)
 	}
 	return fx.add(scattered, fx.mul(W1, sky))
 }
@@ -298,7 +370,15 @@ shadow_buffer_look :: proc() -> ^fx.Node {
 	hit := room_hit(camera_ray())
 	pos := fx.add(hit.pos, fx.mul(hit.normal, 0.002))
 	bins := fx.data_array("shadow_bins", MAX_BINS)
-	return fx.capsule_shadows(pos, lights_list(), occluders_list(), 0, occluder_count(), LIGHT_SIZE, bins)
+	return fx.capsule_shadows(
+		pos,
+		lights_list(),
+		occluders_list(),
+		0,
+		occluder_count(),
+		LIGHT_SIZE,
+		bins,
+	)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -344,10 +424,17 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 
 	local := fx.add(local_origin, fx.mul(local_dir, t))
 	n := fx.solid_normal(kind, local, size)
-	normal := fx.sum(fx.mul(xyz(r0), component(n, "x")), fx.mul(xyz(r1), component(n, "y")), fx.mul(xyz(r2), component(n, "z")))
+	normal := fx.sum(
+		fx.mul(xyz(r0), component(n, "x")),
+		fx.mul(xyz(r1), component(n, "y")),
+		fx.mul(xyz(r2), component(n, "z")),
+	)
 	pos := fx.add(ray.origin, fx.mul(ray.dir, t))
 	// Nothing below the floor (a prop sunk into it: the floor covers that part)
-	coverage := fx.mul(component(march, "y"), fx.smoothstep(fx.neg(fx.mul(t, pix)), fx.mul(t, pix), component(pos, "y")))
+	coverage := fx.mul(
+		component(march, "y"),
+		fx.smoothstep(fx.neg(fx.mul(t, pix)), fx.mul(t, pix), component(pos, "y")),
+	)
 
 	// Patterns in the object's space, scaled to its size, each worked out only where it is
 	// used (the same for a whole object, so whole groups of pixels skip the others)
@@ -359,14 +446,28 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	is_bands := fx.mul(fx.step(1.5, pattern), fx.sub(1, fx.step(2.5, pattern)))
 	is_rust := fx.mul(fx.step(2.5, pattern), fx.sub(1, fx.step(3.5, pattern)))
 	is_marble := fx.sub(1, fx.step(0.5, pattern))
-	flow := fx.add(fx.mul(fx.add(fx.swizzle(q, "xy"), fx.mul(fx.swizzle(q, "zz"), [2]f32{0.9, -0.6})), scale), seed)
-	marble := fx.smoothstep(-0.6, 0.9, fx.sin(fx.add(fx.mul(qy, fx.mul(scale, 2)), fx.mul(fx.fbm(flow, 4), 7))))
+	flow := fx.add(
+		fx.mul(fx.add(fx.swizzle(q, "xy"), fx.mul(fx.swizzle(q, "zz"), [2]f32{0.9, -0.6})), scale),
+		seed,
+	)
+	marble := fx.smoothstep(
+		-0.6,
+		0.9,
+		fx.sin(fx.add(fx.mul(qy, fx.mul(scale, 2)), fx.mul(fx.fbm(flow, 4), 7))),
+	)
 	k := fx.mul(scale, 3.14159)
-	checker := fx.smoothstep(-0.08, 0.08, fx.mul(fx.mul(fx.sin(fx.mul(qx, k)), fx.sin(fx.mul(qy, k))), fx.sin(fx.mul(qz, k))))
+	checker := fx.smoothstep(
+		-0.08,
+		0.08,
+		fx.mul(fx.mul(fx.sin(fx.mul(qx, k)), fx.sin(fx.mul(qy, k))), fx.sin(fx.mul(qz, k))),
+	)
 	wave := fx.add(fx.mul(qy, fx.mul(scale, 4)), fx.mul(fx.sin(fx.add(fx.mul(qx, 3), seed)), 1.2))
 	bands := fx.smoothstep(-0.15, 0.15, fx.sin(wave))
 	// Rust: patches (scale per meter is RUST_SCALE on every prop) with grain at their edges
-	smear := fx.add(fx.mul(fx.add(fx.swizzle(q, "xz"), fx.mul(fx.swizzle(q, "yy"), [2]f32{0.7, -0.4})), scale), seed)
+	smear := fx.add(
+		fx.mul(fx.add(fx.swizzle(q, "xz"), fx.mul(fx.swizzle(q, "yy"), [2]f32{0.7, -0.4})), scale),
+		seed,
+	)
 	grain := fx.sub(fx.fbm(fx.mul(smear, 5.3), 2), 0.5)
 	rust := fx.saturate(fx.add(fx.smoothstep(0.4, 0.62, fx.fbm(smear, 4)), fx.mul(grain, 0.6)))
 	mix_t := fx.sum(
@@ -392,7 +493,10 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	}
 	occlusion: ^fx.Node
 	if effects.occlusion {
-		occlusion = fx.mul(fx.capsule_occlusion(pos, normal, neighbors, first, NEIGHBORS), floor_contact(pos, normal))
+		occlusion = fx.mul(
+			fx.capsule_occlusion(pos, normal, neighbors, first, NEIGHBORS),
+			floor_contact(pos, normal),
+		)
 	}
 	light := shade(surface, shadow, component(r2, "w"), occlusion)
 	light = fx.add(light, fx.mul(surface.albedo, component(mat, "z"))) // its own glow
@@ -423,7 +527,12 @@ segment_approach :: proc(origin, dir, a, b: ^fx.Node) -> (t, gap: ^fx.Node) {
 	baba := fx.dot(ba, ba)
 	bard := fx.dot(ba, dir)
 	rdoa := fx.dot(dir, oa)
-	s := fx.saturate(fx.div(fx.sub(fx.dot(ba, oa), fx.mul(bard, rdoa)), fx.max(fx.sub(baba, fx.mul(bard, bard)), 1e-6)))
+	s := fx.saturate(
+		fx.div(
+			fx.sub(fx.dot(ba, oa), fx.mul(bard, rdoa)),
+			fx.max(fx.sub(baba, fx.mul(bard, bard)), 1e-6),
+		),
+	)
 	t = fx.max(fx.sub(fx.mul(bard, s), rdoa), 0)
 	gap = fx.length(fx.sub(fx.add(oa, fx.mul(dir, t)), fx.mul(ba, s)))
 	return
@@ -522,7 +631,10 @@ logo_look :: proc(capsules: []Capsule, effects: Effects, mirror := false) -> ^fx
 	}
 	occlusion: ^fx.Node
 	if effects.occlusion {
-		occlusion = fx.mul(fx.capsule_occlusion(pos, normal, neighbors, 0, NEIGHBORS), floor_contact(pos, normal))
+		occlusion = fx.mul(
+			fx.capsule_occlusion(pos, normal, neighbors, 0, NEIGHBORS),
+			floor_contact(pos, normal),
+		)
 	}
 	light := shade(surface, shadow, f32(-1), occlusion)
 	// The foil mirrors the room
@@ -540,7 +652,10 @@ logo_look :: proc(capsules: []Capsule, effects: Effects, mirror := false) -> ^fx
 letter_hit :: proc(capsules: []Capsule, ray: Ray) -> (pos, smooth, shade_t, coverage: ^fx.Node) {
 	ends := make([][2]^fx.Node, len(capsules), context.temp_allocator)
 	for k in 0 ..< len(capsules) {
-		ends[k] = {fx.param(logo_a_names[k], [4]f32{0, 0, 0, 0}), fx.param(logo_b_names[k], [4]f32{0, 1, 0, 0})}
+		ends[k] = {
+			fx.param(logo_a_names[k], [4]f32{0, 0, 0, 0}),
+			fx.param(logo_b_names[k], [4]f32{0, 1, 0, 0}),
+		}
 	}
 	// Besides its ends, the chosen one brings the far ends of its neighbors on the line (its
 	// own where it has none), for the directions across its joints
@@ -574,9 +689,16 @@ letter_hit :: proc(capsules: []Capsule, ray: Ray) -> (pos, smooth, shade_t, cove
 	out := fx.sub(pos, fx.add(seg_a, fx.mul(ba, clamped))) // from the center line
 	// Taken across the direction blended between the joints' (each across its two
 	// capsules), except on a free end's cap
-	tangent := normalize3(fx.mix(normalize3(fx.sub(seg_b, before)), normalize3(fx.sub(after, seg_a)), clamped))
-	on_cap := fx.add(fx.mul(fx.step(along, 0), component(free, "x")), fx.mul(fx.step(1, along), component(free, "y")))
-	smooth = normalize3(fx.sub(out, fx.mul(tangent, fx.mul(fx.dot(out, tangent), fx.sub(1, on_cap)))))
+	tangent := normalize3(
+		fx.mix(normalize3(fx.sub(seg_b, before)), normalize3(fx.sub(after, seg_a)), clamped),
+	)
+	on_cap := fx.add(
+		fx.mul(fx.step(along, 0), component(free, "x")),
+		fx.mul(fx.step(1, along), component(free, "y")),
+	)
+	smooth = normalize3(
+		fx.sub(out, fx.mul(tangent, fx.mul(fx.dot(out, tangent), fx.sub(1, on_cap)))),
+	)
 	return
 }
 
@@ -588,7 +710,9 @@ cables_look :: proc(count: int, effects: Effects, mirror := false) -> ^fx.Node {
 	ray := camera_ray()
 	key, shade_t, coverage, seg_a, seg_b: ^fx.Node
 	for k in 0 ..< count {
-		a, b := fx.param(cable_a_names[k], [4]f32{0, 1, 0, 0}), fx.param(cable_b_names[k], [4]f32{0, 0, 0, 0})
+		a, b :=
+			fx.param(cable_a_names[k], [4]f32{0, 1, 0, 0}),
+			fx.param(cable_b_names[k], [4]f32{0, 0, 0, 0})
 		k_key, k_t, cover := tube_approach(ray, a, b, CABLE_RADIUS)
 		if key == nil {
 			key, shade_t, coverage, seg_a, seg_b = k_key, k_t, cover, a, b
@@ -603,7 +727,13 @@ cables_look :: proc(count: int, effects: Effects, mirror := false) -> ^fx.Node {
 	}
 	pos := fx.add(ray.origin, fx.mul(ray.dir, shade_t))
 	ba := fx.sub(seg_b, seg_a)
-	out := fx.sub(pos, fx.add(seg_a, fx.mul(ba, fx.saturate(fx.div(fx.dot(fx.sub(pos, seg_a), ba), fx.dot(ba, ba))))))
+	out := fx.sub(
+		pos,
+		fx.add(
+			seg_a,
+			fx.mul(ba, fx.saturate(fx.div(fx.dot(fx.sub(pos, seg_a), ba), fx.dot(ba, ba)))),
+		),
+	)
 	surface := Surface {
 		pos       = pos,
 		normal    = normalize3(out),
@@ -629,7 +759,15 @@ tube_approach :: proc(ray: Ray, a, b: ^fx.Node, r: fx.Expr) -> (key, t, coverage
 
 // The end of a letter's or cable's look: through the air, on the screen or in the
 // reflection, only where it covers the pixel
-finish_object :: proc(light: ^fx.Node, coverage: ^fx.Node, ray: Ray, t: ^fx.Node, effects: Effects, mirror: bool, loc := #caller_location) -> ^fx.Node {
+finish_object :: proc(
+	light: ^fx.Node,
+	coverage: ^fx.Node,
+	ray: Ray,
+	t: ^fx.Node,
+	effects: Effects,
+	mirror: bool,
+	loc := #caller_location,
+) -> ^fx.Node {
 	light := light
 	if mirror {
 		if effects.haze {

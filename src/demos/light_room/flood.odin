@@ -171,7 +171,10 @@ rise_after :: proc() -> f32 {return arc_starts_after() + ARC_SECONDS}
 arc_position :: proc(u: f32) -> Vec3 {
 	angle := -f32(ARC_DEGREES) * math.RAD_PER_DEG * u // to the left
 	height := math.lerp(f32(CAMERA_HEIGHT), ARC_END_HEIGHT, u)
-	return ROOM_CENTER + Vec3{ORBIT_RADIUS * math.sin(angle), height, -ORBIT_RADIUS * math.cos(angle)}
+	return(
+		ROOM_CENTER +
+		Vec3{ORBIT_RADIUS * math.sin(angle), height, -ORBIT_RADIUS * math.cos(angle)} \
+	)
 }
 
 flood_camera :: proc(tau: f32) -> Camera {
@@ -325,7 +328,9 @@ drop_at :: proc(slot: int, tau: f32) -> (p, v: Vec3, r, foam: f32, ok: bool) {
 		}
 		cycle := int((tau - phase) / period)
 		t0 := phase + f32(cycle) * period
-		if t0 < LEAK_START || t0 >= BURST || rnd(slot, cycle, 3) > (t0 - LEAK_START) / (BURST - LEAK_START) {
+		if t0 < LEAK_START ||
+		   t0 >= BURST ||
+		   rnd(slot, cycle, 3) > (t0 - LEAK_START) / (BURST - LEAK_START) {
 			return
 		}
 		age = tau - t0
@@ -344,7 +349,10 @@ drop_at :: proc(slot: int, tau: f32) -> (p, v: Vec3, r, foam: f32, ok: bool) {
 		age = s - t0
 		angle := math.TAU * rnd(slot, 0, 3)
 		out := Vec3{math.cos(angle), 0, math.sin(angle)}
-		p0 = ROOM_CENTER + out * (JET_RADIUS * (0.8 + 0.3 * rnd(slot, 0, 4))) + {0, 0.1 + 0.5 * rnd(slot, 0, 5), 0}
+		p0 =
+			ROOM_CENTER +
+			out * (JET_RADIUS * (0.8 + 0.3 * rnd(slot, 0, 4))) +
+			{0, 0.1 + 0.5 * rnd(slot, 0, 5), 0}
 		v0 = out * (1.5 + 4.5 * rnd(slot, 0, 6)) + {0, 2 + 5 * rnd(slot, 0, 7), 0}
 		r = 0.008 + 0.018 * rnd(slot, 0, 8)
 		foam = rnd(slot, 0, 9)
@@ -395,7 +403,13 @@ update_flood :: proc() {
 		reach := f32(JET_RADIUS * (1 + JET_FLARE) * 1.3) + (1 if head >= ROOM_HEIGHT else 0)
 		box: [8]Vec3
 		for k in 0 ..< 8 {
-			box[k] = ROOM_CENTER + {reach if k & 1 != 0 else -reach, head if k & 2 != 0 else 0, reach if k & 4 != 0 else -reach}
+			box[k] =
+				ROOM_CENTER +
+				{
+						reach if k & 1 != 0 else -reach,
+						head if k & 2 != 0 else 0,
+						reach if k & 4 != 0 else -reach,
+					}
 		}
 		center, size, ok := screen_quad(cam, box[:])
 		jet.visible = ok
@@ -438,7 +452,26 @@ update_drops :: proc(tau: f32) {
 				continue
 			}
 			d := linalg.distance(cam.pos, p)
-			append(&sides[0 if d > room.jet_key else 1], Far{d, {center.x, center.y, size.x / 2, size.y / 2, p.x, p.y, p.z, r, b.x, b.y, b.z, foam}})
+			append(
+				&sides[0 if d > room.jet_key else 1],
+				Far {
+					d,
+					{
+						center.x,
+						center.y,
+						size.x / 2,
+						size.y / 2,
+						p.x,
+						p.y,
+						p.z,
+						r,
+						b.x,
+						b.y,
+						b.z,
+						foam,
+					},
+				},
+			)
 		}
 	}
 	for &side, k in sides {
@@ -464,7 +497,11 @@ hide_drowned :: proc() {
 		return
 	}
 	s := tau - BURST
-	floor_gone := s > 0 && front_radius(s) > math.sqrt(f32(ROOM_HALF_WIDTH * ROOM_HALF_WIDTH + ROOM_DEPTH * ROOM_DEPTH / 4)) + FRONT_SLOPE
+	floor_gone :=
+		s > 0 &&
+		front_radius(s) >
+			math.sqrt(f32(ROOM_HALF_WIDTH * ROOM_HALF_WIDTH + ROOM_DEPTH * ROOM_DEPTH / 4)) +
+				FRONT_SLOPE
 	lens_under := s > covered_after()
 	for &view in room.views {
 		if !view.on || !(lens_under || (view.mirror && floor_gone)) {
