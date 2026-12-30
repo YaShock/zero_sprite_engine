@@ -10,7 +10,53 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Choose the GPU by kind, with a low-power preference for light games
+## Place instanced records in 3D in the engine
+
+Light Room's object buckets, corals and drops are instanced looks, one quad per record, and the game projected every record through its camera, culled and sorted them itself, after the letters, cables and jet had moved to the engine's 3D entities (24cdc43).
+
+- `set_instances_3d(id, name, records, spheres, order)` sets an instanced look's records with an `eng.Sphere` around what each draws. The engine keeps them and places them in every frame, through the camera of the entity's layer, as it places 3D entities (`place_3d_records`, at the end of `place_3d_entities`): it writes each record's first four values, its quad. With `.Far_To_Near`, the default, it sorts them farthest first by their sphere's center and leaves out those out of view; with `.Kept` they keep their order and index, for arrays read by `vfx.instance_index` beside them, and those out of view get an empty quad. `set_instances` undoes it.
+- Light Room's buckets use `.Kept`, since each object's nearest occluders are a data array read by its index; the corals and drops are sorted and culled by the engine. The drops now sort by the center of their smear instead of their head, which changes no frame.
+- Frames are identical in every demo (Light Room outside the frame-rate text, in its three scenes and in the flood at 4, 6, 8, 11 and 14 s, with drops on screen; the stress test outside its label). Validation is clean in Light Room's scenes; every demo and the editor type-check, also for Windows.
+
+Measured alternately with 9de4f03 in one session, two rounds, headless on the NVIDIA GPU. The machine ran slower in this session than in the previous entry's (Breakout 71–74 FPS against 89 there), so compare within this entry.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 70.8 | 13.53 / 20.49 / 909.20 | 6 | 0.71 | 95% | 45 | 0 (36 from manifest in 6–14 ms) |
+| Tower defense | 56.8 | 16.83 / 28.52 / 39.30 | 7 | 0.20 | 95% | 71 | 0 (42 from manifest in 8–23 ms) |
+| Galcon | 55.8 | 17.01 / 29.33 / 49.18 | 4 | 0.71 | 94% | 34 | 0 (29 from manifest in 4–7 ms) |
+| AlgoGame | 46.9 | 21.12 / 27.57 / 32.69 | 0 | 1.59 | 95% | 88 | 0 (24 from manifest in 4–7 ms) |
+| Light Room | 35.3 | 28.01 / 36.80 / 52.96 | 0 | 2.24 | 98% | 273 | 0 (34 from manifest in 18–21 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.38 ms, `brick_look` 0.27 ms; Tower defense: `enemy_look` 0.08 ms, `boulder_look` 0.03 ms; Galcon: `space_look` 0.51 ms, `planet_look` 0.17 ms; AlgoGame: `unless_hidden` 0.37 ms, `light_splats_look` 0.28 ms, `jelly_look` 0.28 ms; Light Room: `object_look` 0.73 ms, `logo_look` 0.41 ms, `room_look` 0.40 ms.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 74.2 → 70.8 (-5%) | 0.70 → 0.71 (+2%) | 0.155 → 0.168 (+8%) | 0.184 → 0.514 (+179%) | 12.00 → 12.28 (+2%) | 38 → 45 (+19%) |
+| Tower defense | 57.4 → 56.8 (-1%) | 0.22 → 0.20 (-8%) | 0.067 → 0.066 (-1%) | 0.253 → 0.253 | 15.43 → 15.59 (+1%) | 58 → 71 (+23%) |
+| Galcon | 54.8 → 55.8 (+2%) | 0.75 → 0.71 (-5%) | 0.196 → 0.193 (-2%) | 0.311 → 0.303 (-3%) | 16.30 → 15.87 (-3%) | 45 → 34 (-24%) |
+| Stress test | 34.7 → 33.6 (-3%) | 1.84 → 1.87 (+2%) | 0.418 → 0.431 (+3%) | 2.181 → 2.271 (+4%) | 25.24 → 25.91 (+3%) | 85 → 85 |
+| AlgoGame | 45.2 → 46.9 (+4%) | 1.68 → 1.59 (-5%) | 2.304 → 2.292 | 0.745 → 0.750 (+1%) | 17.66 → 16.89 (-4%) | 88 → 88 (+1%) |
+| Light Room | 33.0 → 35.3 (+7%) | 2.45 → 2.24 (-9%) | 2.195 → 2.104 (-4%) | 0.587 → 0.597 (+2%) | 26.48 → 24.61 (-7%) | 265 → 273 (+3%) |
+
+- Light Room: its `buckets` zone takes 0.175 → 0.137 ms and `update` 0.09 ms less, while `render`, where the records are now placed, takes 0.01 ms more.
+- Breakout's `render` comes from one stall in the first new run (a 909 ms frame, 159 ms in `render`); the other new run took 0.180 ms, as did 9de4f03's, and a third pair took 0.209 (9de4f03) and 0.193 ms (new).
+- The stress test, which uses none of this, came out 3–4% slower in `update`, `render` and `present`, the new runs always following the old ones. Run in the other order, new first, the two took the same time (`render` 2.274 ms new, 2.284 ms 9de4f03; `update` 0.439 and 0.445 ms), so that is the machine slowing down during the session.
+- Startup moved both ways by up to 13 ms (tower defense up, Galcon down).
+
+Stress test, the average of two runs (9de4f03 in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 16.7 | 25.6 (25.2) | 30.9 (29.3) |
+| 2. animated | 800 | 15.0 | 27.2 (26.9) | 33.9 (30.6) |
+| 3. movers and lights | 1,160 | 9.4 | 29.5 (28.7) | 36.0 (35.2) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 30.4 (29.6) | 34.6 (34.0) |
+| 5. double load | 1,860 | 25.7 | 35.5 (33.1) | 50.6 (44.3) |
+
+Over the whole run: draw calls per frame 604 → 602; GPU 1.84 → 1.87 ms.
+
+## 9de4f03 — Choose the GPU by kind, with a low-power preference for light games
 
 Until now the engine drew with the first GPU in the Vulkan loader's order that could present to the window, which on a laptop with hybrid graphics is the integrated one driving the screen, whatever the game.
 

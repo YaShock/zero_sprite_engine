@@ -330,10 +330,14 @@ set_param :: proc {
 // Replaces the values of a vfx.param_array or vfx.data_array (as many as given, up to its
 // length).
 set_param_array :: proc(id: int, name: string, values: []f32) {
-	params, slot := find_param(id, name)
+	_, slot := find_param(id, name)
 	assert(slot.count > 0, "set_param_array: not a param_array or data_array")
+	write_array(&get_entity(id).drawable.(Material), slot, values)
+}
+
+@(private)
+write_array :: proc(m: ^Material, slot: vfx.ParamSlot, values: []f32) {
 	if slot.texture {
-		m := &get_entity(id).drawable.(Material)
 		// Only what was written is uploaded (often a small part of a long list)
 		n := copy(m.data[slot.offset:slot.offset + slot.count], values)
 		if m.dirty_hi <= m.dirty_lo {
@@ -343,12 +347,14 @@ set_param_array :: proc(id: int, name: string, values: []f32) {
 		}
 		return
 	}
-	copy(params[slot.offset:slot.offset + slot.count], values)
+	copy(m.params[slot.offset:slot.offset + slot.count], values)
 }
 
 // Sets the records of an instanced look's vfx.instances array and draws one quad per record
-// (len(values) / its stride of them, up to its max_count; none draws nothing).
+// (len(values) / its stride of them, up to its max_count; none draws nothing). It undoes
+// set_instances_3d.
 set_instances :: proc(id: int, name: string, values: []f32) {
+	clear_records_3d(id)
 	set_param_array(id, name, values)
 	m := &get_entity(id).drawable.(Material)
 	prog := shader_cache.entries[m.shader].program

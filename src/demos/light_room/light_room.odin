@@ -1729,6 +1729,7 @@ update_buckets :: proc(view: ^View) {
 	slice.reverse(dividers[:]) // far to near
 	shaded := !view.mirror && (room.effects.shadows || room.effects.occlusion)
 	records := make([]f32, len(order) * OBJECT_RECORD, context.temp_allocator)
+	spheres := make([]eng.Sphere, len(order), context.temp_allocator)
 	neighbors := make([]f32, len(order) * NEIGHBORS * fx.CAPSULE3_STRIDE, context.temp_allocator)
 	next, used := 0, 0
 	for stretch := 0; stretch <= len(dividers) && next < len(order); stretch += 1 {
@@ -1745,13 +1746,8 @@ update_buckets :: proc(view: ^View) {
 		for next < len(order) && order[next].distance > near_end {
 			o := room.objects[order[next].index]
 			k := next - first
-			corners := eng.sphere_corners(o.pos, o.bound)
-			center, size, ok := eng.screen_quad(cam, corners[:])
-			if !ok {
-				size = {}
-			}
-			rec := records[k * OBJECT_RECORD:][:OBJECT_RECORD]
-			rec[0], rec[1], rec[2], rec[3] = center.x, center.y, size.x / 2, size.y / 2
+			spheres[k] = {o.pos, o.bound}
+			rec := records[k * OBJECT_RECORD:][:OBJECT_RECORD] // its quad from the engine
 			rec[4], rec[5], rec[6], rec[7] = o.pos.x, o.pos.y, o.pos.z, o.bound
 			for r, j in o.rows {
 				data := [3]f32{f32(o.kind), f32(o.pattern), f32(o.mask)}
@@ -1773,7 +1769,14 @@ update_buckets :: proc(view: ^View) {
 			next += 1
 		}
 		count := next - first
-		eng.set_instances(id, "objects", records[:count * OBJECT_RECORD])
+		// Kept in order, for their neighbors
+		eng.set_instances_3d(
+			id,
+			"objects",
+			records[:count * OBJECT_RECORD],
+			spheres[:count],
+			.Kept,
+		)
 		if shaded {
 			eng.set_param_array(
 				id,

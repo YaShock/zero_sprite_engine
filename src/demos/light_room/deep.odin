@@ -24,7 +24,6 @@ import eng "../../engine"
 import fx "../../engine/vfx"
 import "core:math"
 import "core:math/linalg"
-import "core:slice"
 
 DEEP_REVEAL :: 2
 REVEAL_LIFT :: 3.5 // extra seconds of rising the last bubbles get by the end of it
@@ -647,7 +646,14 @@ update_deep :: proc(t: f32) {
 		d < DEEP_REVEAL + 0.2,
 	)
 	// What belongs to the room before
-	for id in ([?]int{room.room, room.shadow_buffer, room.air_buffer, room.jet, room.drops[0], room.drops[1]}) {
+	for id in ([?]int {
+			room.room,
+			room.shadow_buffer,
+			room.air_buffer,
+			room.jet,
+			room.drops[0],
+			room.drops[1],
+		}) {
 		if id >= 0 {
 			eng.get_entity(id).visible = false
 		}
@@ -756,9 +762,9 @@ update_plants :: proc(t: f32) {
 					}
 				}
 			}
-			records := cone_records(cones[:], cam)
-			eng.set_instances(id, "branches", records)
-			e.visible = len(records) > 0
+			records, spheres := cone_records(cones[:])
+			eng.set_instances_3d(id, "branches", records, spheres)
+			e.visible = len(cones) > 0
 			e.pos, e.size = {}, {1, 1}
 			p.key = linalg.distance((lo + hi) / 2, cam.pos)
 			eng.set_sort_key(id, p.key)
@@ -824,7 +830,16 @@ update_spores :: proc(t: f32) {
 		seed:   int,
 		inside: bool,
 	}
-	for drift in ([2]Drift{{{-ROOM_HALF_WIDTH, 0, 0}, {ROOM_HALF_WIDTH, ROOM_HEIGHT, ROOM_DEPTH}, MAX_SPORES, 0, true}, {{-30, 0, -28}, {24, 12, 14}, MAX_SEA_SPORES, 5000, false}}) {
+	for drift in ([2]Drift {
+			{
+				{-ROOM_HALF_WIDTH, 0, 0},
+				{ROOM_HALF_WIDTH, ROOM_HEIGHT, ROOM_DEPTH},
+				MAX_SPORES,
+				0,
+				true,
+			},
+			{{-30, 0, -28}, {24, 12, 14}, MAX_SEA_SPORES, 5000, false},
+		}) {
 		records := make([dynamic]f32, context.temp_allocator)
 		size := drift.hi - drift.lo
 		for i in drift.seed ..< drift.seed + drift.count {
@@ -897,36 +912,17 @@ update_pipe_letters :: proc() {
 	}
 }
 
-// Round cones as instanced records (CORAL_RECORD), ordered far to near, those off screen left
-// out
-cone_records :: proc(cones: []Cone, cam: Camera) -> []f32 {
-	Far :: struct {
-		distance: f32,
-		cone:     Cone,
-	}
-	order := make([]Far, len(cones), context.temp_allocator)
+// Round cones as instanced records (CORAL_RECORD), with the spheres around them that the
+// engine places, sorts far to near and culls them by
+cone_records :: proc(cones: []Cone) -> (records: []f32, spheres: []eng.Sphere) {
+	records = make([]f32, len(cones) * CORAL_RECORD, context.temp_allocator)
+	spheres = make([]eng.Sphere, len(cones), context.temp_allocator)
 	for c, k in cones {
-		order[k] = {linalg.distance((c.a + c.b) / 2, cam.pos), c}
-	}
-	slice.sort_by(order, proc(a, b: Far) -> bool {return a.distance > b.distance})
-	records := make([]f32, len(order) * CORAL_RECORD, context.temp_allocator)
-	used := 0
-	for f in order {
-		c := f.cone
-		corners := eng.sphere_corners(
-			(c.a + c.b) / 2,
-			linalg.distance(c.a, c.b) / 2 + max(c.ra, c.rb),
-		)
-		center, size, ok := eng.screen_quad(cam, corners[:])
-		if !ok {
-			continue
-		}
-		rec := records[used * CORAL_RECORD:][:CORAL_RECORD]
-		rec[0], rec[1], rec[2], rec[3] = center.x, center.y, size.x / 2, size.y / 2
+		spheres[k] = {(c.a + c.b) / 2, linalg.distance(c.a, c.b) / 2 + max(c.ra, c.rb)}
+		rec := records[k * CORAL_RECORD:][:CORAL_RECORD] // its quad from the engine
 		rec[4], rec[5], rec[6], rec[7] = c.a.x, c.a.y, c.a.z, c.ra
 		rec[8], rec[9], rec[10], rec[11] = c.b.x, c.b.y, c.b.z, c.rb
 		rec[12] = f32(c.level)
-		used += 1
 	}
-	return records[:used * CORAL_RECORD]
+	return
 }

@@ -9,6 +9,9 @@ package engine
 
 import "core:math"
 import "core:math/linalg"
+import "core:slice"
+
+import "vfx"
 
 Vec3 :: [3]f32
 
@@ -139,6 +142,105 @@ place_3d_entities :: proc() {
 		if p, sorts := b.sort_from.?; sorts {
 			e.sort_key = linalg.distance(p, cam.pos)
 		}
+	}
+	place_3d_records()
+}
+
+// Instanced records in 3D: an instanced look's records (vfx.instances) given a sphere in the
+// world each (set_instances_3d) are placed by the engine when the frame is drawn, through the
+// camera of the entity's layer, as 3D entities are: the first four values of each record
+// become its quad on screen (center, half size), and those out of view are left out or drawn
+// empty. The engine keeps the records and places them again in every frame until they are
+// replaced.
+
+Sphere :: struct {
+	center: Vec3,
+	radius: f32,
+}
+
+RecordOrder :: enum {
+	Far_To_Near, // farthest first, by the distance of their sphere's center; those out of view left out
+	Kept, // as given, so that arrays read by vfx.instance_index beside them still match; those out of view as empty quads
+}
+
+@(private)
+Records3D :: struct {
+	slot:    vfx.ParamSlot, // the instances array
+	stride:  int, // values per record
+	records: [dynamic]f32,
+	spheres: [dynamic]Sphere,
+	order:   RecordOrder,
+}
+
+// Sets the records of an instanced look's vfx.instances array, with a sphere in the world
+// around what each draws, for the engine to place in 3D. The first four values of each record
+// are left for the engine (its quad).
+set_instances_3d :: proc(
+	id: int,
+	name: string,
+	records: []f32,
+	spheres: []Sphere,
+	order := RecordOrder.Far_To_Near,
+) {
+	_, slot := find_param(id, name)
+	m := &get_entity(id).drawable.(Material)
+	stride := shader_cache.entries[m.shader].program.instances[1]
+	assert(stride > 0, "set_instances_3d: not an instanced look")
+	assert(len(records) == len(spheres) * stride, "set_instances_3d: a sphere per record")
+	if id not_in scene.records {
+		scene.records[id] = {}
+	}
+	r := &scene.records[id]
+	r.slot, r.stride, r.order = slot, stride, order
+	clear(&r.records)
+	clear(&r.spheres)
+	append(&r.records, ..records)
+	append(&r.spheres, ..spheres)
+}
+
+@(private)
+clear_records_3d :: proc(id: int) {
+	if r, ok := scene.records[id]; ok {
+		delete(r.records)
+		delete(r.spheres)
+		delete_key(&scene.records, id)
+	}
+}
+
+@(private)
+place_3d_records :: proc() {
+	Placed :: struct {
+		distance:     f32,
+		index:        int,
+		center, size: Vector2,
+	}
+	for id, &r in scene.records {
+		e := &scene.entities[id]
+		if !e.visible {
+			continue
+		}
+		m := &e.drawable.(Material)
+		cam := engine.cameras[scene.layers[e.z_index].camera]
+		n := min(len(r.spheres), r.slot.count / r.stride)
+		placed := make([dynamic]Placed, 0, n, context.temp_allocator)
+		for s, i in r.spheres[:n] {
+			corners := sphere_corners(s.center, s.radius)
+			center, size, ok := screen_quad(cam, corners[:])
+			if ok || r.order == .Kept {
+				append(&placed, Placed{linalg.distance(s.center, cam.pos), i, center, size})
+			}
+		}
+		if r.order == .Far_To_Near {
+			slice.sort_by(placed[:], proc(a, b: Placed) -> bool {return a.distance > b.distance})
+		}
+		out := make([]f32, len(placed) * r.stride, context.temp_allocator)
+		for p, k in placed {
+			rec := out[k * r.stride:][:r.stride]
+			copy(rec, r.records[p.index * r.stride:][:r.stride])
+			rec[0], rec[1], rec[2], rec[3] = p.center.x, p.center.y, p.size.x / 2, p.size.y / 2
+		}
+		write_array(m, r.slot, out)
+		m.instances = len(placed)
 	}
 }
 

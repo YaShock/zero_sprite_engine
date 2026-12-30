@@ -23,10 +23,8 @@ package main
 // The looks are in water_looks.odin; every lit look reads the param `water`.
 
 import eng "../../engine"
-import fx "../../engine/vfx"
 import "core:math"
 import "core:math/linalg"
-import "core:slice"
 
 BURST :: 4 // seconds of rattling before the lid flies
 LIGHTS_OUT :: 2 // seconds of flickering before the lights go out
@@ -425,19 +423,20 @@ update_flood :: proc() {
 }
 
 update_drops :: proc(tau: f32) {
-	Far :: struct {
-		distance: f32,
-		values:   [DROP_RECORD]f32,
-	}
-	sides: [2][dynamic]Far
-	for &side in sides {
-		side = make([dynamic]Far, context.temp_allocator)
+	// Each side of the jet: records and the spheres around them, which the engine places,
+	// sorts far to near and culls them by
+	records: [2][dynamic]f32
+	spheres: [2][dynamic]eng.Sphere
+	for k in 0 ..< 2 {
+		records[k] = make([dynamic]f32, context.temp_allocator)
+		spheres[k] = make([dynamic]eng.Sphere, context.temp_allocator)
 	}
 	cam := room.camera
 	if tau >= LEAK_START {
 		for slot in 0 ..< MAX_DROPS {
 			p, v, r, foam, ok := drop_at(slot, tau)
-			if !ok || linalg.distance(p, cam.pos) < DROP_NEAREST {
+			d := linalg.distance(p, cam.pos)
+			if !ok || d < DROP_NEAREST {
 				continue
 			}
 			smear := v * DROP_BLUR
@@ -445,43 +444,16 @@ update_drops :: proc(tau: f32) {
 				smear = {0, 0.003, 0}
 			}
 			b := p - smear
-			corners := eng.sphere_corners((p + b) / 2, linalg.length(smear) / 2 + r)
-			center, size, in_view := eng.screen_quad(cam, corners[:])
-			if !in_view {
-				continue
-			}
-			d := linalg.distance(cam.pos, p)
-			append(
-				&sides[0 if d > room.jet_key else 1],
-				Far {
-					d,
-					{
-						center.x,
-						center.y,
-						size.x / 2,
-						size.y / 2,
-						p.x,
-						p.y,
-						p.z,
-						r,
-						b.x,
-						b.y,
-						b.z,
-						foam,
-					},
-				},
-			)
+			k := 0 if d > room.jet_key else 1
+			append(&spheres[k], eng.Sphere{(p + b) / 2, linalg.length(smear) / 2 + r})
+			// its quad from the engine
+			append(&records[k], 0, 0, 0, 0, p.x, p.y, p.z, r, b.x, b.y, b.z, foam)
 		}
 	}
-	for &side, k in sides {
-		slice.sort_by(side[:], proc(a, b: Far) -> bool {return a.distance > b.distance})
-		records := make([]f32, len(side) * DROP_RECORD, context.temp_allocator)
-		for &d, i in side {
-			copy(records[i * DROP_RECORD:], d.values[:])
-		}
+	for k in 0 ..< 2 {
 		id := room.drops[k]
-		eng.set_instances(id, "drops", records)
-		eng.get_entity(id).visible = len(side) > 0
+		eng.set_instances_3d(id, "drops", records[k][:], spheres[k][:])
+		eng.get_entity(id).visible = len(spheres[k]) > 0
 		eng.set_sort_key(id, room.jet_key + (0.01 if k == 0 else -0.01))
 		set_shared(id)
 	}
@@ -520,7 +492,14 @@ hide_drowned :: proc() {
 		}
 	}
 	if lens_under {
-		for id in ([?]int{room.room, room.shadow_buffer, room.air_buffer, room.jet, room.drops[0], room.drops[1]}) {
+		for id in ([?]int {
+				room.room,
+				room.shadow_buffer,
+				room.air_buffer,
+				room.jet,
+				room.drops[0],
+				room.drops[1],
+			}) {
 			if id >= 0 {
 				eng.get_entity(id).visible = false
 			}

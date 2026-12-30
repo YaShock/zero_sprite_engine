@@ -89,6 +89,7 @@ Layer :: struct {
 Scene :: struct {
 	entities: map[int]Entity,
 	bounds:   map[int]Bounds, // entities placed from 3D bounds (set_bounds), by id
+	records:  map[int]Records3D, // instanced looks whose records are placed in 3D (set_instances_3d)
 	layers:   [dynamic]Layer,
 	next_id:  int,
 }
@@ -477,6 +478,7 @@ remove_entity :: proc(id: int) {
 	}
 	delete_key(&scene.entities, id)
 	delete_key(&scene.bounds, id)
+	clear_records_3d(id)
 }
 
 clear_scene :: proc() {
