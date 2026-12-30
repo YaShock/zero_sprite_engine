@@ -277,7 +277,7 @@ add_deep_entities :: proc() {
 	room.backdrop = eng.add_entity(sea_backdrop_look(), {}, {1, 1}, {z_index = LAYER_SEA})
 	add_jellies()
 	room.sea_spores = eng.add_entity(
-		dots_look("spores", MAX_SEA_SPORES, .Dot),
+		dots_look("spores", MAX_SEA_SPORES, .Dot, in_light = true),
 		{},
 		{1, 1},
 		{z_index = LAYER_SEA_SPORES, blend = .Additive},

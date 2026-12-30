@@ -163,6 +163,19 @@ gfx_draw_texture_pro :: proc(
 	vk_draw_texture_pro(t, source, dest, origin, rotation, tint)
 }
 
+// Makes the screen image half-float (from the next frame), for a scene drawn in linear light
+// and tone mapped (set_layer_tone_map)
+@(private)
+gfx_set_screen_float :: proc(on: bool) {
+	vkx.screen_float = on
+}
+
+// Whether the screen image is half-float
+@(private)
+gfx_screen_float :: proc() -> bool {
+	return vkx.screen_float
+}
+
 // Copies a rectangle of the screen as drawn so far into a target of its size. x, y count
 // from the screen's bottom left corner (GL's window coordinates), as the target's rows do.
 @(private)
@@ -227,6 +240,7 @@ ImageShader :: enum {
 	None,
 	Soften, // one pass of a separable Gaussian blur (see SOFTEN_SHADER)
 	Bloom, // the bright parts of the screen, shrunk (see BLOOM_SHADER)
+	ToneMap, // linear light to display values (see TONE_MAP_SHADER)
 }
 
 @(private)
@@ -234,6 +248,7 @@ ImageShaderParams :: struct {
 	step:      [2]f32, // one texel across or down (Soften), half a small pixel (Bloom)
 	weights:   [5]f32, // Soften's, for offsets 0..4
 	threshold: f32, // Bloom's
+	exposure:  f32, // ToneMap's
 }
 
 @(private)

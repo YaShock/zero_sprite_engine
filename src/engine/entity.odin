@@ -85,6 +85,9 @@ Layer :: struct {
 	depth:      bool, // its draws test and write depth (set_layer_depth)
 	samples:    int, // > 1: drawn into a multisampled image (`multi`), resolved into `image` (set_layer_samples)
 	multi:      RenderTarget,
+	tone_map:   bool, // the screen so far, linear light, made display values (set_layer_tone_map)
+	exposure:   f32, // the tone map's
+	linear:     bool, // below a tone map: its images are half-float
 }
 
 @(private)
@@ -94,6 +97,7 @@ Scene :: struct {
 	records:  map[int]Records3D, // instanced looks whose records are placed in 3D (set_instances_3d)
 	layers:   [dynamic]Layer,
 	next_id:  int,
+	tone_map: int, // the tone map's layer (set_layer_tone_map), -1 if none
 }
 
 @(private)
@@ -102,6 +106,7 @@ scene: Scene
 @(private)
 init_scene :: proc(num_layers: int) {
 	scene.layers = make([dynamic]Layer, max(num_layers, 1))
+	scene.tone_map = -1
 }
 
 // Draws the layer's entities ordered by the bottom edge of their logical size, so that in
@@ -153,8 +158,8 @@ set_layer_resolution :: proc(
 
 // A layer's image (or the blur's scratch image) of w × h pixels
 @(private)
-load_layer_target :: proc(layer: ^Layer, w, h: i32) -> RenderTarget {
-	return gfx_load_target(w, h, layer.buffer || layer.precise)
+load_layer_target :: proc(layer: ^Layer, w, h: i32, samples := 1) -> RenderTarget {
+	return gfx_load_target(w, h, layer.buffer || layer.precise || layer.linear, samples)
 }
 
 // Draws the layer multisampled (`samples` per pixel: 2, 4 or 8, as many as the GPU supports
@@ -207,6 +212,34 @@ set_layer_bloom :: proc(
 		math.max(divisor, 1) if layer.bloom else 1, soften, true
 }
 
+// Makes a layer a tone map, for scenes lit in linear light (light that adds up past 1, as a
+// renderer's sums of lights do): where it comes in the drawing order, the screen as drawn so
+// far becomes display values, each channel x as (1 - e^(-exposure · x))^(1/2.2): a soft
+// shoulder instead of clipping at 1, then the display's gamma. Looks below it return linear
+// light; the screen and the images of the layers below it (out-of-focus, multisampled, a
+// bloom's) are half-float, so light adds up past 1 and blends, blurs and blooms in linear
+// light. Layers above it (a HUD, text) draw display colors as usual. The layer's own
+// entities are not drawn. Set it before the first frame (the screen becomes half-float
+// from then on); set_exposure changes the exposure at any time.
+set_layer_tone_map :: proc(z_index: int, exposure: f32 = 1) {
+	assert(scene.tone_map < 0 || scene.tone_map == z_index, "only one layer can be a tone map")
+	scene.tone_map = z_index
+	scene.layers[z_index].tone_map = true
+	scene.layers[z_index].exposure = exposure
+	for &layer in scene.layers[:z_index] {
+		layer.linear = true
+	}
+	gfx_set_screen_float(true)
+}
+
+// The tone map's exposure (set_layer_tone_map): what linear light is multiplied by before
+// the curve, e.g. lower when more lights are on, to keep a scene about as bright
+set_exposure :: proc(exposure: f32) {
+	if scene.tone_map >= 0 {
+		scene.layers[scene.tone_map].exposure = exposure
+	}
+}
+
 // The image a buffer layer was drawn into this frame (see vfx.layer_sample)
 @(private)
 layer_texture :: proc(z_index: int) -> Texture {
@@ -218,7 +251,9 @@ layer_texture :: proc(z_index: int) -> Texture {
 @(private)
 render_layer_images :: proc(camera: Camera2D) {
 	for &layer, z in scene.layers {
-		if (layer.divisor <= 1 && layer.samples <= 1 && !layer.buffer) || layer.bloom {
+		if (layer.divisor <= 1 && layer.samples <= 1 && !layer.buffer) ||
+		   layer.bloom ||
+		   layer.tone_map {
 			continue
 		}
 		// A layer with nothing visible would only add a cleared image
@@ -251,7 +286,7 @@ render_layer_images :: proc(camera: Camera2D) {
 				if layer.multi.id != 0 {
 					gfx_unload_target(layer.multi)
 				}
-				layer.multi = gfx_load_target(w, h, layer.buffer || layer.precise, layer.samples)
+				layer.multi = load_layer_target(&layer, w, h, layer.samples)
 			}
 			target = layer.multi
 		}
@@ -337,7 +372,7 @@ draw_bloom :: proc(layer: ^Layer, camera: Camera2D) {
 		if layer.capture.id != 0 {
 			gfx_unload_target(layer.capture)
 		}
-		layer.capture = gfx_load_target(w, h, false)
+		layer.capture = gfx_load_target(w, h, gfx_screen_float())
 	}
 	div := f32(layer.divisor)
 	sw, sh := i32(math.ceil(f32(w) / div)), i32(math.ceil(f32(h) / div))
@@ -384,6 +419,44 @@ draw_bloom :: proc(layer: ^Layer, camera: Camera2D) {
 		{255, 255, 255, k},
 	)
 	gfx_end_blend(.Additive)
+	gpu_timer.dirty = true
+}
+
+// A tone map layer (set_layer_tone_map), drawn in the scene's camera mode: copies the screen
+// so far and draws it back over itself through TONE_MAP_SHADER
+@(private)
+draw_tone_map :: proc(layer: ^Layer, camera: Camera2D) {
+	vp := engine.viewport
+	w, h := i32(engine.width * vp.scale), i32(engine.height * vp.scale)
+	if layer.capture.id == 0 ||
+	   layer.capture.texture.width != w ||
+	   layer.capture.texture.height != h {
+		if layer.capture.id != 0 {
+			gfx_unload_target(layer.capture)
+		}
+		layer.capture = gfx_load_target(w, h, true)
+	}
+	gfx_end_mode2d()
+	gfx_end_scissor()
+	gfx_flush()
+	_, render_h := gfx_render_size()
+	x0, y0 := i32(vp.offset.x), render_h - i32(vp.offset.y) - h
+	gfx_copy_screen(layer.capture, x0, y0, w, h)
+	gfx_begin_scissor(x0, i32(vp.offset.y), w, h)
+	gfx_begin_mode2d(camera)
+	gfx_color_blend(false) // replace
+	gfx_begin_image_shader(.ToneMap, {exposure = layer.exposure})
+	texture := layer.capture.texture
+	gfx_draw_texture_pro(
+		texture,
+		{0, 0, f32(texture.width), -f32(texture.height)}, // targets are upside down
+		{0, 0, engine.width, engine.height},
+		{},
+		0,
+		WHITE,
+	)
+	gfx_end_image_shader()
+	gfx_color_blend(true)
 	gpu_timer.dirty = true
 }
 
@@ -553,6 +626,11 @@ render_entities :: proc(camera: Camera2D) {
 			// Works on the screen as drawn so far
 			flush_batches()
 			draw_bloom(&layer, camera)
+			begin_batching(&scene_batcher)
+		case layer.tone_map:
+			// The same
+			flush_batches()
+			draw_tone_map(&layer, camera)
 			begin_batching(&scene_batcher)
 		case layer.divisor > 1 || layer.samples > 1:
 			// Drawn before the frame (render_layer_images); it covers the whole screen, so

@@ -141,11 +141,12 @@ haze_scattered :: proc(ray: Ray, far: ^fx.Node) -> ^fx.Node {
 	)
 }
 
-// Linear light to the screen: exposure, a soft shoulder instead of clipping at 1 (many
-// lights add up), and back to sRGB.
+// A lit look's color: its linear light, which the engine's tone map (LAYER_TONE_MAP,
+// eng.set_layer_tone_map) turns into display values after everything below it is drawn, with
+// the exposure (eng.set_exposure), a soft shoulder instead of clipping at 1 (many lights add
+// up) and the display's gamma
 finish :: proc(light: ^fx.Node, alpha: fx.Expr, loc := #caller_location) -> ^fx.Node {
-	mapped := fx.sub(1, fx.exp(fx.neg(fx.mul(light, fx.param("exposure", f32(1))))))
-	return fx.add(fx.pow(mapped, 1 / 2.2), fx.mul(W1, alpha), loc) // named after the look calling it, for the profiler
+	return fx.add(light, fx.mul(W1, alpha), loc) // named after the look calling it, for the profiler
 }
 
 // The same for a surface seen in the floor (a ray of the mirrored camera, which crosses the
@@ -157,12 +158,49 @@ reflected :: proc(
 	ray: Ray,
 	loc := #caller_location,
 ) -> ^fx.Node {
-	mapped := fx.pow(
-		fx.sub(1, fx.exp(fx.neg(fx.mul(light, fx.param("exposure", f32(1)))))),
-		1 / 2.2,
-	)
 	k := fx.mul(reflectivity(ray), coverage)
-	return fx.add(fx.mul(mapped, k), fx.mul(W1, k), loc)
+	return fx.add(fx.mul(light, k), fx.mul(W1, k), loc)
+}
+
+// Linear light as the display values the tone map makes of it (the same curve), for the
+// looks drawn above it (the lens)
+to_display :: proc(light, exposure: fx.Expr) -> ^fx.Node {
+	return fx.pow(fx.sub(1, fx.exp(fx.neg(fx.mul(xyz(light), exposure)))), 1 / 2.2)
+}
+
+// The linear light the tone map turns into the display value v (rgb; up to 0.995, past which
+// it would take ever more light)
+to_light :: proc(v, exposure: fx.Expr) -> ^fx.Node {
+	m := fx.pow(fx.min(xyz(v), 0.995), 2.2)
+	return fx.div(fx.neg(fx.log(fx.sub(1, m))), exposure)
+}
+
+// Linear light plus light given as display values added over it (AlgoGame's glows, which
+// were drawn over the finished color): the light that shows as the sum of the two
+plus_display :: proc(light, added, exposure: fx.Expr) -> ^fx.Node {
+	shown := to_display(light, exposure)
+	return fx.add(
+		light,
+		fx.sub(to_light(fx.add(shown, xyz(added)), exposure), to_light(shown, exposure)),
+	)
+}
+
+// Display light drawn over other layers (added, or premultiplied with little cover) as
+// linear light: what brightens a background of the display color `base` (what it is
+// usually drawn over) as much as it did. Over other backgrounds it is close.
+as_light :: proc(added: fx.Expr, base: [4]f32, exposure: fx.Expr) -> ^fx.Node {
+	return fx.sub(to_light(fx.add(base, xyz(added)), exposure), to_light(base, exposure))
+}
+
+// A display color `shown` drawn premultiplied with cover `cover` over a background of the
+// display color `base` (what it is usually drawn over; `shown` already holds its blend with
+// it), as premultiplied linear light: the same display value over `base`, and close over a
+// background of its own color, since the alpha is the cover raised to the gamma (blending
+// in linear light, a thin line's partly covered pixels would show bolder than they did)
+over_display :: proc(shown, cover: fx.Expr, base: [4]f32, exposure: fx.Expr) -> ^fx.Node {
+	alpha := fx.pow(cover, 2.2)
+	behind := fx.mul(to_light(base, exposure), fx.sub(1, alpha))
+	return fx.add(fx.sub(to_light(shown, exposure), behind), fx.mul(W1, alpha))
 }
 
 // Of the floor at uv (meters), the share that is grout (anti-aliased over `aa` meters)
@@ -934,7 +972,13 @@ light_glow_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	halo_strength: f32 = 0.25 if effects.haze && !mirror else 0.55 // the reflection has no haze around the light
 	strength := fx.mul(fx.add(fx.mul(halo, halo_strength), core), fx.param("vis", f32(1)))
 	if mirror {
-		return fx.mul(color, fx.mul(fx.mul(strength, fx.param("reflect", f32(0.2))), XYZ))
+		// In the reflection's layer, below the tone map: the display light added over the
+		// floor, as linear light (as_light)
+		return as_light(
+			fx.mul(color, fx.mul(strength, fx.param("reflect", f32(0.2)))),
+			GLOW_FLOOR,
+			fx.param("exposure", f32(1)),
+		)
 	}
 	return fx.mask(color, strength)
 }

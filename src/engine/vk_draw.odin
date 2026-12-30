@@ -598,6 +598,14 @@ create_sprite_shaders :: proc() {
 	}
 	vkx.sprite_fragment[.Soften] = engine_module(body(SOFTEN_SHADER), .Fragment)
 	vkx.sprite_fragment[.Bloom] = engine_module(body(BLOOM_SHADER), .Fragment)
+	// u_threshold carries ToneMap's exposure (vk_flush)
+	tone_map, _ := strings.replace_all(
+		TONE_MAP_SHADER,
+		"u_exposure",
+		"u_threshold",
+		context.temp_allocator,
+	)
+	vkx.sprite_fragment[.ToneMap] = engine_module(body(tone_map), .Fragment)
 }
 
 // Room for n vertices of the batch drawn with `texture`; starts a new draw where the state
@@ -648,7 +656,7 @@ vk_flush :: proc() {
 	push := VkSpritePush {
 		mvp       = vk_mvp(),
 		step      = p.step,
-		threshold = p.threshold,
+		threshold = p.exposure if b.key.shader == .ToneMap else p.threshold,
 		weights   = p.weights,
 	}
 	vk.CmdPushConstants(cmd, vkx.layout, {.VERTEX, .FRAGMENT}, 0, size_of(push), &push)

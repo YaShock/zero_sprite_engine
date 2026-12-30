@@ -1258,6 +1258,14 @@ BUILTINS := [?]Builtin {
 		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, exp)},
 	},
 	{
+		"log",
+		{"x"},
+		1,
+		false,
+		"natural logarithm of x (of 1e-30 at least)",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, log)},
+	},
+	{
 		"sqrt",
 		{"x"},
 		1,

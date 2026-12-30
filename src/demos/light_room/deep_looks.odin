@@ -68,10 +68,8 @@ sea_backdrop_look :: proc() -> ^fx.Node {
 	period := f32(2 * math.PI / FOG_ANGLE)
 	own := fog(u, v, t)
 	seam := fx.sub(1, fx.smoothstep(0, BACKDROP_SEAM, u))
-	return fx.add(
-		fx.add(own, fx.gate(seam, fx.mul(fx.sub(fog(fx.add(u, period), v, t), own), seam))),
-		W1,
-	)
+	shown := fx.add(own, fx.gate(seam, fx.mul(fx.sub(fog(fx.add(u, period), v, t), own), seam)))
+	return fx.add(to_light(shown, DEEP_EXPOSURE), W1) // AlgoGame's colors as the light that shows them
 }
 
 // The light that `finish` turns back into the sRGB color c: AlgoGame's plants are drawn in
@@ -233,15 +231,13 @@ cave_face :: proc(ray: Ray, hit: RoomHit) -> ^fx.Node {
 	ground := fx.mul(fx.mix(tiles, linear(SILT), silted), fx.sub(1, opening))
 	albedo := fx.mix(rock, ground, floor)
 	light := fx.mul(fx.mul(albedo, cave_ambient(hit.normal, pos)), corner_occlusion(hit))
-	seen := finish(sea_fog(light, ray, hit.exit, hit.exit), 0)
+	seen := sea_fog(light, ray, hit.exit, hit.exit)
 	bare := fx.mul(floor, fx.sub(1, opening)) // the floor round the opening
-	return fx.add(
-		seen,
-		fx.gate(
-			bare,
-			fx.mul(plant_glow(pos, aa), fx.mul(bare, fx.exp(fx.mul(hit.exit, -SEA_FOG)))),
-		),
+	glow := fx.gate(
+		bare,
+		fx.mul(plant_glow(pos, aa), fx.mul(bare, fx.exp(fx.mul(hit.exit, -SEA_FOG)))),
 	)
+	return plus_display(seen, glow, DEEP_EXPOSURE)
 }
 
 // The seabed's sand `t` along the ray, as display light: rippled, AlgoGame's light on it
@@ -259,10 +255,10 @@ seabed :: proc(ray: Ray, t: ^fx.Node) -> ^fx.Node {
 		shading,
 	)
 	light := fx.mul(albedo, cave_ambient([4]f32{0, 1, 0, 0}, at))
-	seen := finish(sea_fog(light, ray, t), 0)
-	return fx.add(
-		seen,
+	return plus_display(
+		sea_fog(light, ray, t),
 		fx.mul(plant_glow(at, fx.mul(t, camera_pixel())), fx.exp(fx.mul(t, -SEA_FOG))),
+		DEEP_EXPOSURE,
 	)
 }
 
@@ -530,10 +526,14 @@ fan_layer :: proc(ray: Ray, t, meets, root, along, opens, center, radius: ^fx.No
 		k := fx.mul(cover(d, half, soft), fx.min(fx.mul(pulse, pass[1] * FAN_GLOW_STRENGTH), 1))
 		glow = k if glow == nil else fx.add(glow, k)
 	}
-	return fx.add(
-		fx.mul(body, fx.rgba(coverage, coverage, coverage, 1)),
+	// AlgoGame draws the lace and its glow over the finished color: as display values over
+	// the sea, turned into light
+	sea := display(SEA_BACKGROUND)
+	shown := fx.add(
+		fx.mix(sea, to_display(body, DEEP_EXPOSURE), coverage),
 		fx.mul(display(SEA_FAN_GLOW), fx.mul(glow, there)),
 	)
+	return over_display(shown, coverage, sea, DEEP_EXPOSURE)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -758,14 +758,16 @@ pipe_letter_look :: proc(capsules: []Capsule) -> ^fx.Node {
 // ---------------------------------------------------------------------------------------
 // Glowing dots, one instanced quad each, over the scene: the spores drifting in the water
 // (added), the corals' tips' soft glow (premultiplied, as AlgoGame draws it: overlapping
-// glows brighten towards their color, never past it). A record (DOT_RECORD): quad | sRGB
-// color, brightness.
+// glows brighten towards their color, never past it), drawn over the tone-mapped image in
+// display values; with in_light (the sea's spores, below the tone map) as linear light. A
+// record (DOT_RECORD): quad | sRGB color, brightness.
 
 dots_look :: proc(
 	name: string,
 	max_count: int,
 	falloff: fx.GlowFalloff,
 	premultiplied := false,
+	in_light := false,
 ) -> ^fx.Node {
 	records := fx.instances(name, DOT_RECORD, max_count)
 	color := fx.instance4(records, 4)
@@ -773,6 +775,13 @@ dots_look :: proc(
 	strength := fx.mul(fx.falloff(r, falloff), component(color, "w"))
 	if premultiplied {
 		return fx.mul(fx.add(xyz(color), W1), strength)
+	}
+	if in_light {
+		// Below the tone map: AlgoGame's display colors, drawn over the sea, as linear light
+		return fx.add(
+			as_light(fx.mul(xyz(color), strength), display(SEA_BACKGROUND), DEEP_EXPOSURE),
+			W1,
+		)
 	}
 	return fx.mask(fx.add(xyz(color), W1), strength)
 }
@@ -877,5 +886,6 @@ jelly_look :: proc() -> ^fx.Node {
 		fx.param("rim_thin", f32(1)),
 	)
 	light = fx.add(light, fx.mul(fx.param("rim_color", [4]f32{0, 0, 0, 0}), rim_cover))
-	return light
+	// AlgoGame's display light, over the sea, as linear light (as_light)
+	return as_light(light, display(SEA_BACKGROUND), DEEP_EXPOSURE)
 }

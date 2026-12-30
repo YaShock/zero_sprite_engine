@@ -50,6 +50,7 @@ Op :: enum u8 {
 	Sin,
 	Cos,
 	Exp,
+	Log,
 	Sqrt,
 	Asin,
 	Pow,
@@ -432,6 +433,8 @@ neg :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Neg
 sin :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Sin, a), loc)}
 cos :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Cos, a), loc)}
 exp :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Exp, a), loc)}
+// Natural logarithm of max(a, 1e-30).
+log :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Log, a), loc)}
 // Square root of max(a, 0).
 sqrt :: proc(a: Expr, loc := #caller_location) -> ^Node {return origin(unary(.Sqrt, a), loc)}
 // Arc sine of a clamped to [-1, 1].

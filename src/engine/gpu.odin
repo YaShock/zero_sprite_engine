@@ -36,7 +36,10 @@ check_glsl_library :: proc() -> (ok: bool, log: string) {
 	if _, log, ok = compile_spirv(vfx.VERTEX_INSTANCED_SHADER_VK, .Vertex); !ok {
 		return
 	}
-	for source in ([]string{vfx.library_test_source(), vfx.batched_source(vfx.library_test_source(), context.temp_allocator)}) {
+	for source in ([]string {
+			vfx.library_test_source(),
+			vfx.batched_source(vfx.library_test_source(), context.temp_allocator),
+		}) {
 		_, fragment, generated := vfx.vulkan_sources(source, context.temp_allocator)
 		if !generated {
 			return false, "the library's test shader is not a look shader of this build"
@@ -109,6 +112,21 @@ void main() {
 		sum += max(texture(texture0, fragTexCoord + o * u_step).rgb - u_threshold, 0.0);
 	}
 	finalColor = vec4(sum / (4.0 * (1.0 - u_threshold)), 1.0);
+}
+`
+
+// Linear light to display values, the copy of the screen drawn so far laid back over it
+// (set_layer_tone_map): exposure (u_exposure), a soft shoulder instead of clipping at 1
+// (1 - e^(-x)), then the display's gamma (1 / 2.2)
+@(private)
+TONE_MAP_SHADER :: `#version 330
+in vec2 fragTexCoord;
+out vec4 finalColor;
+uniform sampler2D texture0;
+uniform float u_exposure;
+void main() {
+	vec3 x = max(texture(texture0, fragTexCoord).rgb, 0.0);
+	finalColor = vec4(pow(1.0 - exp(-x * u_exposure), vec3(1.0 / 2.2)), 1.0);
 }
 `
 

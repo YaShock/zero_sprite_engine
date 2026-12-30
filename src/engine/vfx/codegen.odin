@@ -975,6 +975,8 @@ node_code :: proc(
 		body = fmt.tprintf("cos(%s)", args[0])
 	case .Exp:
 		body = fmt.tprintf("exp(%s)", args[0])
+	case .Log:
+		body = fmt.tprintf("log(max(%s, 1e-30))", args[0])
 	case .Sqrt:
 		body = fmt.tprintf("sqrt(max(%s, 0.0))", args[0])
 	case .Asin:

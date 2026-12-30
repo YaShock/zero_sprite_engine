@@ -135,6 +135,7 @@ VkState :: struct {
 	images:          [dynamic]VkImage, // texture ids are indices + 1
 	free_images:     [dynamic]int,
 	screen:          i32, // the screen image's texture id
+	screen_float:    bool, // whether it should be half-float (gfx_set_screen_float)
 	white:           Texture, // 1 × 1, for rectangles and lines
 	samplers:        [VkSamplerKind]vk.Sampler,
 	set_layout:      vk.DescriptorSetLayout,
@@ -737,30 +738,16 @@ create_swapchain :: proc() {
 	if extent.width == 0 || extent.height == 0 || w == 0 || h == 0 {
 		destroy_swapchain(old)
 		if vkx.screen == 0 {
-			vkx.screen = vk_create_image(
-				1,
-				1,
-				.R8G8B8A8_UNORM,
-				{.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST},
-				.Linear,
-			)
+			make_screen_image(1, 1)
 		}
 		return // minimized: the screen image stays as it was, and nothing is presented
 	}
 	// The screen image, at the framebuffer's size
 	if vkx.screen == 0 ||
 	   vkx.images[vkx.screen - 1].width != i32(extent.width) ||
-	   vkx.images[vkx.screen - 1].height != i32(extent.height) {
-		if vkx.screen != 0 {
-			vk_free_image(vkx.screen)
-		}
-		vkx.screen = vk_create_image(
-			i32(extent.width),
-			i32(extent.height),
-			.R8G8B8A8_UNORM,
-			{.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST},
-			.Linear,
-		)
+	   vkx.images[vkx.screen - 1].height != i32(extent.height) ||
+	   vkx.images[vkx.screen - 1].format != screen_format() {
+		make_screen_image(i32(extent.width), i32(extent.height))
 	}
 
 	count: u32
@@ -859,8 +846,33 @@ vk_begin_drawing :: proc() {
 		vk.DeviceWaitIdle(vkx.device)
 		vk_window.resized = false
 		create_swapchain()
+	} else if screen.format != screen_format() {
+		make_screen_image(screen.width, screen.height) // the swapchain stays
 	}
 	vk_begin_target_id(vkx.screen)
+}
+
+// (Re)creates the screen image, w × h, in screen_format (the old one is destroyed once the
+// frames in flight are done with it)
+@(private)
+make_screen_image :: proc(w, h: i32) {
+	if vkx.screen != 0 {
+		vk_free_image(vkx.screen)
+	}
+	vkx.screen = vk_create_image(
+		w,
+		h,
+		screen_format(),
+		{.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST},
+		.Linear,
+	)
+}
+
+// The screen image's format: 8-bit, or half-float for a scene drawn in linear light and tone
+// mapped (set_layer_tone_map; the blit at present converts it)
+@(private)
+screen_format :: proc() -> vk.Format {
+	return .R16G16B16A16_SFLOAT if vkx.screen_float else .R8G8B8A8_UNORM
 }
 
 // Presents the screen image and begins the next frame
@@ -1623,7 +1635,8 @@ vk_copy_screen :: proc(to: RenderTarget, x, y, w, h: i32) {
 @(private)
 vk_save_screenshot :: proc(path: string) {
 	img := vkx.images[vkx.screen - 1]
-	size := int(img.width * img.height * 4)
+	texel := 8 if img.format == .R16G16B16A16_SFLOAT else 4
+	size := int(img.width * img.height) * texel
 	buffer, offset, data := ring_alloc(size, 16)
 	vk_end_rendering()
 	vk_transition(vkx.screen, .TRANSFER_SRC_OPTIMAL)
@@ -1634,7 +1647,17 @@ vk_save_screenshot :: proc(path: string) {
 	}
 	vk.CmdCopyImageToBuffer(vk_cmd(), img.image, .TRANSFER_SRC_OPTIMAL, buffer, 1, &region)
 	vk_submit_and_wait()
-	write_png_rows(path, data[:size], int(img.width), int(img.height), bottom_up = true)
+	pixels := data[:size]
+	if texel == 8 {
+		// Half-float (display values by then, after the tone map): to 8 bits as the blit to
+		// the swapchain rounds them
+		halves := ([^]f16)(raw_data(pixels))[:size / 2]
+		pixels = make([]u8, size / 2, context.temp_allocator)
+		for v, i in halves {
+			pixels[i] = u8(clamp(f32(v), 0, 1) * 255 + 0.5)
+		}
+	}
+	write_png_rows(path, pixels, int(img.width), int(img.height), bottom_up = true)
 }
 
 @(private)

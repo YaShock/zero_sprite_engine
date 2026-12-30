@@ -575,5 +575,9 @@ lens_look :: proc() -> ^fx.Node {
 		fx.smoothstep(0.3, 0.7, fx.noise(fx.vec2(fx.mul(x, 30), fx.mul(s, 4)))),
 	)
 	light = fx.add(light, fx.mul(linear(FOAM), fx.mul(froth, 0.12)))
-	return finish(light, fx.saturate(fx.max(cover, fx.mul(froth, 0.85))))
+	// Over the tone map (LAYER_LENS): display values
+	return fx.add(
+		to_display(light, fx.param("exposure", f32(1))),
+		fx.mul(W1, fx.saturate(fx.max(cover, fx.mul(froth, 0.85)))),
+	)
 }

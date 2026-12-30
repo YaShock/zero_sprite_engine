@@ -10,7 +10,52 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Add soft shadows and occlusion from 3D shapes
+## Draw Light Room in linear light, tone mapped by the engine
+
+The engine can tone-map a scene drawn in linear light (phase 3 of `docs/3D_TRANSITION.md`, "HDR and a tone map").
+
+- `set_layer_tone_map(z, exposure)` makes a layer a tone map: where it comes in the drawing order, the screen drawn so far is copied and drawn back through `TONE_MAP_SHADER` (`gpu.odin`), `(1 - e^(-exposure · x))^(1/2.2)`, the curve Light Room applied in every lit look. The screen image becomes RGBA16F (`screen_format` in `vk_device.odin`; only the screen image is replaced, the swapchain stays, and the blit at present converts it; screenshots convert it to 8 bits), and so do the images of the layers below the tone map (`Layer.linear`: out-of-focus, multisampled), so light adds up past 1 and blends and blurs in linear light. Layers above it draw display colors as before, and a bloom's capture is half-float when the screen is. `set_exposure` changes the exposure. Games without a tone map are unchanged: their screen stays 8-bit.
+- The look language has `log` (natural logarithm, of 1e-30 at least), in the look scripts too.
+- Light Room's looks return linear light: `finish` no longer applies the exposure and gamma, and no entity carries an `exposure` param except the lens (`lens_look`, above the tone map, which needs the curve itself, `to_display`) and the glows in the reflection. `LAYER_TONE_MAP` comes after the objects; the glows round the lights and the corals' tips, the bloom, the lens, the fade and the text are above it, in display values, like a lens's glare (blended in linear light, the overlapping tips' glows added up to far less). The bloom keeps its threshold on display values.
+- AlgoGame's colors in the deep were display values added over the finished color; they are now the light that shows them (`to_light`), added to the scene's light so that the sum shows as the two did added (`plus_display`: the cave's and seabed's glow pools), or blended over the sea's color as before (`over_display`, with the alpha raised to the gamma, since blending thin lines' partly covered pixels in linear light showed them bolder: the fans' lace and glow), or what brightens the sea as much (`as_light`: the sea's spores, the jellyfish, the lights' glows in the reflection).
+- Frames: outside the frame-rate text, Light Room differs from b766c3d by 0.34 channel values on average in scene 1 (0.23% of the pixels by more than 24), 0.07 in the flood and 0.82 in the deep (0.25%). The largest change is the lamp's bulb seen in the floor: its reflection now has the bulb's own brightness (it was the display's white times the floor's reflectivity) and shows as a bright spot. The other demos draw identical frames; no validation messages; `editor --check` passes, and every demo and the editor type-check, also for Windows.
+
+Measured alternately with b766c3d in one session, headless on the NVIDIA GPU, in the order old, new, new, old (before the screen image was replaced on its own instead of with the swapchain, which only changes the first frame).
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 80.0 | 12.30 / 18.08 / 27.99 | 4 | 0.73 | 95% | 41 | 0 (36 from manifest in 7–14 ms) |
+| Tower defense | 58.5 | 16.70 / 23.93 / 35.55 | 4 | 0.18 | 89% | 57 | 0 (42 from manifest in 10–15 ms) |
+| Galcon | 59.0 | 16.69 / 21.38 / 29.90 | 0 | 0.76 | 92% | 38 | 0 (29 from manifest in 4–6 ms) |
+| AlgoGame | 50.2 | 19.50 / 27.72 / 37.48 | 0 | 1.69 | 96% | 90 | 0 (24 from manifest in 4 ms) |
+| Light Room | 35.2 | 27.89 / 39.29 / 47.97 | 0 | 2.98 | 98% | 325 | 0 (36 from manifest in 21–25 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.38 ms, `brick_look` 0.27 ms; Tower defense: `tree_look` 0.04 ms, `boulder_look` 0.04 ms; Galcon: `space_look` 0.54 ms, `planet_look` 0.18 ms; AlgoGame: `unless_hidden` 0.34 ms, `light_splats_look` 0.30 ms, `jelly_look` 0.28 ms; Light Room: `object_look` 0.88 ms, `logo_look` 0.51 ms, `room_look` 0.50 ms.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 79.2 → 80.0 (+1%) | 0.66 → 0.73 (+11%) | 0.155 → 0.153 (-1%) | 0.169 → 0.170 (+1%) | 11.24 → 11.10 (-1%) | 48 → 41 (-14%) |
+| Tower defense | 57.2 → 58.5 (+2%) | 0.18 → 0.18 (+5%) | 0.067 → 0.064 (-5%) | 0.259 → 0.245 (-5%) | 14.98 → 14.37 (-4%) | 66 → 57 (-13%) |
+| Galcon | 58.5 → 59.0 (+1%) | 0.80 → 0.76 (-4%) | 0.198 → 0.198 | 0.305 → 0.303 (-1%) | 14.53 → 14.57 | 44 → 38 (-15%) |
+| Stress test | 37.0 → 36.5 (-2%) | 1.96 → 1.90 (-3%) | 0.389 → 0.396 (+2%) | 2.089 → 2.123 (+2%) | 23.56 → 23.90 (+1%) | 81 → 79 (-3%) |
+| AlgoGame | 51.2 → 50.2 (-2%) | 1.71 → 1.69 (-1%) | 2.159 → 2.200 (+2%) | 0.691 → 0.706 (+2%) | 15.39 → 15.71 (+2%) | 83 → 90 (+8%) |
+| Light Room | 35.6 → 35.2 (-1%) | 2.86 → 2.98 (+4%) | 1.988 → 2.032 (+2%) | 0.502 → 0.540 (+7%) | 24.64 → 24.90 (+1%) | 256 → 325 (+27%) |
+
+Light Room's looks take as long as before or a little less without the exposure curve (`object_look` 0.96/0.87 ms before, 0.89/0.86 after; all its looks together 2.72/2.38 before, 2.45/2.55 after); its GPU time outside the looks rose from 0.29–0.33 to 0.48–0.49 ms: the tone map's copy and pass over the half-float screen, about 0.17 ms at 1600×900. The first new run's startup (386 ms) built the new pipelines into the pipeline cache; the second took 263 ms, as the second old one did. The other demos' differences are the clock and noise.
+
+Stress test, the average of two runs (b766c3d in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 15.1 | 23.3 (23.4) | 27.9 (31.9) |
+| 2. animated | 800 | 14.8 | 25.9 (25.4) | 31.2 (35.2) |
+| 3. movers and lights | 1,160 | 10.0 | 27.3 (26.8) | 33.2 (32.5) |
+| 4. spawn churn | 1,160 | 0 | 28.5 (27.6) | 33.5 (31.4) |
+| 5. double load | 1,860 | 23.2 | 31.2 (30.6) | 38.4 (35.1) |
+
+Over the whole run: draw calls per frame 604 → 603; GPU 1.96 → 1.90 ms.
+
+## b766c3d — Add soft shadows and occlusion from 3D shapes
 
 Shapes now shade themselves (phase 2 of `docs/3D_TRANSITION.md`, "Shadows and occlusion from the shapes themselves").
 

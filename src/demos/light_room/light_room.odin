@@ -121,6 +121,7 @@ BOB_AMPLITUDE :: 0.12
 LIGHT_CLEARANCE :: 0.3 // lights keep this far from objects
 LIGHT_PACE :: 0.5 // the lights fly this much slower than their paths' frequencies (make_lights) say
 GLOW_RADIUS :: 0.35 // of a light's drawn halo, meters
+GLOW_FLOOR :: [4]f32{0.3, 0.3, 0.3, 0} // the floor's display color under a light's reflection (light_glow_look)
 BENCH_SEED :: 12345
 MARCH_STEPS :: 40 // sphere tracing steps per object pixel at most
 SHADOW_STEPS :: 16 // steps of an object's shadow on itself, per light, at most
@@ -211,12 +212,13 @@ LAYER_SEA_SPORES :: 6 // the spores out in the sea, which the cave's walls hide
 LAYER_ROOM :: 7
 LAYER_REFLECTION :: 8 // out of focus, sorted: the mirrored view, over the floor
 LAYER_OBJECTS :: 9 // objects and letters, sorted by distance
-LAYER_GLOWS :: 10
-LAYER_BLOOM :: 11 // the screen's bright parts, blurred and added back (eng.set_layer_bloom)
-LAYER_LENS :: 12 // the camera's lens going under water (lens_look)
-LAYER_FADE :: 13 // black over everything, fading the sequence in and out
-LAYER_TEXT :: 14
-LAYER_COUNT :: 15
+LAYER_TONE_MAP :: 10 // linear light to display values (eng.set_layer_tone_map): the looks below return light
+LAYER_GLOWS :: 11 // halos round the lights and the corals' tips, over the tone-mapped image (display values)
+LAYER_BLOOM :: 12 // the screen's bright parts, blurred and added back (eng.set_layer_bloom)
+LAYER_LENS :: 13 // the camera's lens going under water (lens_look), in display values
+LAYER_FADE :: 14 // black over everything, fading the sequence in and out
+LAYER_TEXT :: 15
+LAYER_COUNT :: 16
 
 Camera :: eng.Camera3D
 
@@ -479,7 +481,9 @@ set_shared :: proc(id: int) {
 	if eng.has_param(id, "light_count") {
 		eng.set_param(id, "light_count", f32(lights_in_use()))
 	}
-	eng.set_param(id, "exposure", exposure())
+	if eng.has_param(id, "exposure") {
+		eng.set_param(id, "exposure", exposure())
+	}
 	if eng.has_param(id, "water") {
 		eng.set_param(id, "water", room.water)
 	}
@@ -1887,6 +1891,12 @@ update_room :: proc() {
 	e := eng.get_entity(room.room)
 	e.pos, e.size, e.visible = screen / 2, screen, true // hide_drowned may hide it after
 	set_shared(room.room)
+	eng.set_exposure(exposure())
+	if room.views[1].on {
+		for id in room.views[1].glows {
+			eng.set_param(id, "exposure", exposure()) // the reflection's glows return light
+		}
+	}
 	if room.air_buffer >= 0 {
 		b := eng.get_entity(room.air_buffer)
 		b.pos, b.size, b.visible = screen / 2, screen, true
@@ -2171,6 +2181,7 @@ main :: proc() {
 		}
 		eng.fill_monitor(monitor)
 	}
+	eng.set_layer_tone_map(LAYER_TONE_MAP)
 	eng.set_layer_buffer(LAYER_SHADOW_BUFFER, SHADOW_BUFFER_DIVISOR)
 	eng.set_layer_buffer(LAYER_AIR_BUFFER, AIR_BUFFER_DIVISOR)
 	eng.set_layer_sorted(LAYER_OBJECTS, true)
