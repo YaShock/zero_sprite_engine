@@ -78,7 +78,11 @@ parse_script :: proc(source: string) -> (script: Script, err: ScriptError, ok: b
 	}
 	_ = err
 	if !p.failed && p.script.look == nil {
-		fail(&p, peek(&p), "the script has no look: end it with an expression, e.g. fill(sd_circle(coord, 40))")
+		fail(
+			&p,
+			peek(&p),
+			"the script has no look: end it with an expression, e.g. fill(sd_circle(coord, 40))",
+		)
 	}
 	if p.failed {
 		return {}, p.err, false
@@ -145,7 +149,12 @@ tokenize :: proc(source: string) -> (tokens: []Token, err: ScriptError, ok: bool
 	line, col := 1, 1
 	depth := 0 // open parentheses/brackets: newlines inside them don't end a statement
 	i := 0
-	is_ident :: proc(c: u8) -> bool {return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')}
+	is_ident :: proc(c: u8) -> bool {return(
+			c == '_' ||
+			(c >= 'a' && c <= 'z') ||
+			(c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') \
+		)}
 	is_digit :: proc(c: u8) -> bool {return c >= '0' && c <= '9'}
 	for i < len(source) {
 		c := source[i]
@@ -171,14 +180,20 @@ tokenize :: proc(source: string) -> (tokens: []Token, err: ScriptError, ok: bool
 				i += 1
 			}
 			continue
-		case is_digit(c) || (c == '.' && i + 1 < len(source) && is_digit(source[i + 1]) && !follows_value(out[:])):
+		case is_digit(c) ||
+		     (c == '.' &&
+				     i + 1 < len(source) &&
+				     is_digit(source[i + 1]) &&
+				     !follows_value(out[:])):
 			for i < len(source) && (is_digit(source[i]) || source[i] == '.') {
 				i += 1
 			}
 			tok.kind = .Number
 			value, parsed := strconv.parse_f32(source[start:i])
 			if !parsed {
-				return nil, {line, start_col, fmt.tprintf("bad number '%s'", source[start:i])}, false
+				return nil,
+					{line, start_col, fmt.tprintf("bad number '%s'", source[start:i])},
+					false
 			}
 			tok.number = value
 		case c == '#':
@@ -189,13 +204,26 @@ tokenize :: proc(source: string) -> (tokens: []Token, err: ScriptError, ok: bool
 			hex := source[start + 1:i]
 			value, parsed := strconv.parse_u64_of_base(hex, 16)
 			if !parsed || (len(hex) != 6 && len(hex) != 8) {
-				return nil, {line, start_col, fmt.tprintf("colors are #rrggbb or #rrggbbaa, not '%s'", source[start:i])}, false
+				return nil,
+					{
+						line,
+						start_col,
+						fmt.tprintf("colors are #rrggbb or #rrggbbaa, not '%s'", source[start:i]),
+					},
+					false
 			}
 			if len(hex) == 6 {
 				value = value << 8 | 0xff
 			}
 			tok.kind = .Color
-			tok.color = {f32((value >> 24) & 0xff), f32((value >> 16) & 0xff), f32((value >> 8) & 0xff), f32(value & 0xff)} / 255
+			tok.color =
+				{
+					f32((value >> 24) & 0xff),
+					f32((value >> 16) & 0xff),
+					f32((value >> 8) & 0xff),
+					f32(value & 0xff),
+				} /
+				255
 		case is_ident(c):
 			for i < len(source) && is_ident(source[i]) {
 				i += 1
@@ -613,7 +641,16 @@ arithmetic :: proc(p: ^Parser, op: Token, a, b: Value) -> (result: Value, ok: bo
 		return nil, false
 	}
 	if ta != .Float && tb != .Float && ta != tb {
-		fail(p, op, fmt.tprintf("can't combine %s and %s with '%s'", TYPE_NAME[ta], TYPE_NAME[tb], op.text))
+		fail(
+			p,
+			op,
+			fmt.tprintf(
+				"can't combine %s and %s with '%s'",
+				TYPE_NAME[ta],
+				TYPE_NAME[tb],
+				op.text,
+			),
+		)
 		return nil, false
 	}
 	_, a_node := a.(^Node)
@@ -745,7 +782,8 @@ list :: proc(p: ^Parser, open: Token) -> (result: Value, ok: bool) {
 		if all_numbers {
 			return [4]f32{items[0].(f32), items[1].(f32), items[2].(f32), items[3].(f32)}, true
 		}
-		return rgba(to_expr(items[0]), to_expr(items[1]), to_expr(items[2]), to_expr(items[3])), true
+		return rgba(to_expr(items[0]), to_expr(items[1]), to_expr(items[2]), to_expr(items[3])),
+			true
 	}
 	fail(p, open, "vectors have 2 or 4 components")
 	return nil, false
@@ -764,12 +802,12 @@ Call :: struct {
 // A script function. Arguments bind to `params` by position or by name; arguments past the
 // declared ones are allowed for variadic functions.
 Builtin :: struct {
-	name:      string,
-	params:    []string,
-	required:  int, // leading params that must be given
-	variadic:  bool,
-	help:      string,
-	call:      proc(c: ^Call, a: []Value) -> (Value, bool),
+	name:     string,
+	params:   []string,
+	required: int, // leading params that must be given
+	variadic: bool,
+	help:     string,
+	call:     proc(c: ^Call, a: []Value) -> (Value, bool),
 }
 
 find_builtin :: proc(name: string) -> (Builtin, bool) {
@@ -828,7 +866,11 @@ call :: proc(p: ^Parser, name: Token) -> (result: Value, ok: bool) {
 					}
 				}
 				if index < 0 {
-					fail(p, at, fmt.tprintf("%s has no argument '%s'", builtin_signature(b), at.text))
+					fail(
+						p,
+						at,
+						fmt.tprintf("%s has no argument '%s'", builtin_signature(b), at.text),
+					)
 					return nil, false
 				}
 				args[index] = expression(p) or_return
@@ -856,7 +898,11 @@ call :: proc(p: ^Parser, name: Token) -> (result: Value, ok: bool) {
 	}
 	for i in 0 ..< b.required {
 		if !given[i] {
-			fail(p, name, fmt.tprintf("missing argument '%s': %s", b.params[i], builtin_signature(b)))
+			fail(
+				p,
+				name,
+				fmt.tprintf("missing argument '%s': %s", b.params[i], builtin_signature(b)),
+			)
 			return nil, false
 		}
 	}
@@ -880,7 +926,17 @@ need :: proc(c: ^Call, v: Value, what: string, types: bit_set[Type]) -> bool {
 		append(&wanted, TYPE_NAME[k])
 	}
 	got := TYPE_NAME[t] if is_value else "a list"
-	fail(c.p, c.at, fmt.tprintf("%s: '%s' must be %s, got %s", c.name, what, strings.join(wanted[:], " or "), got))
+	fail(
+		c.p,
+		c.at,
+		fmt.tprintf(
+			"%s: '%s' must be %s, got %s",
+			c.name,
+			what,
+			strings.join(wanted[:], " or "),
+			got,
+		),
+	)
 	return false
 }
 
@@ -897,7 +953,17 @@ need_whole :: proc(c: ^Call, v: Value, what: string, default, lo, hi: int) -> (i
 	}
 	n, is_number := v.(f32)
 	if !is_number || n < f32(lo) || n > f32(hi) || n != math.floor(n) {
-		fail(c.p, c.at, fmt.tprintf("%s: '%s' must be a constant whole number between %d and %d", c.name, what, lo, hi))
+		fail(
+			c.p,
+			c.at,
+			fmt.tprintf(
+				"%s: '%s' must be a constant whole number between %d and %d",
+				c.name,
+				what,
+				lo,
+				hi,
+			),
+		)
 		return 0, false
 	}
 	return int(n), true
@@ -907,7 +973,11 @@ need_whole :: proc(c: ^Call, v: Value, what: string, default, lo, hi: int) -> (i
 need_points :: proc(c: ^Call, v: Value, at_least: int) -> ([][2]f32, bool) {
 	items, is_list := v.([]Value)
 	if !is_list || len(items) < at_least {
-		fail(c.p, c.at, fmt.tprintf("%s: expected a list of at least %d [x, y] points", c.name, at_least))
+		fail(
+			c.p,
+			c.at,
+			fmt.tprintf("%s: expected a list of at least %d [x, y] points", c.name, at_least),
+		)
 		return nil, false
 	}
 	points := make([][2]f32, len(items))
@@ -923,7 +993,11 @@ compatible :: proc(c: ^Call, a, b: Value) -> bool {
 	ta, _ := value_type(a)
 	tb, _ := value_type(b)
 	if ta != .Float && tb != .Float && ta != tb {
-		fail(c.p, c.at, fmt.tprintf("%s: can't combine %s and %s", c.name, TYPE_NAME[ta], TYPE_NAME[tb]))
+		fail(
+			c.p,
+			c.at,
+			fmt.tprintf("%s: can't combine %s and %s", c.name, TYPE_NAME[ta], TYPE_NAME[tb]),
+		)
 		return false
 	}
 	return true
@@ -939,13 +1013,56 @@ V2 :: bit_set[Type]{.Vec2}
 COLOR :: bit_set[Type]{.Vec4}
 
 @(private)
-unary_builtin :: proc(c: ^Call, a: []Value, f: proc(a: Expr, loc := #caller_location) -> ^Node) -> (result: Value, ok: bool) {
+unary_builtin :: proc(
+	c: ^Call,
+	a: []Value,
+	f: proc(a: Expr, loc := #caller_location) -> ^Node,
+) -> (
+	result: Value,
+	ok: bool,
+) {
 	need(c, a[0], "x", ANY) or_return
 	return f(to_expr(a[0])), true
 }
 
 @(private)
-binary_builtin :: proc(c: ^Call, a: []Value, f: proc(a, b: Expr, loc := #caller_location) -> ^Node) -> (result: Value, ok: bool) {
+smooth_builtin :: proc(
+	c: ^Call,
+	a: []Value,
+	f: proc(a, b, k: Expr, loc := #caller_location) -> ^Node,
+) -> (
+	result: Value,
+	ok: bool,
+) {
+	need(c, a[0], "a", NUM) or_return
+	need(c, a[1], "b", NUM) or_return
+	need(c, a[2], "k", NUM) or_return
+	return f(to_expr(a[0]), to_expr(a[1]), to_expr(a[2])), true
+}
+
+@(private)
+rotate3_builtin :: proc(
+	c: ^Call,
+	a: []Value,
+	f: proc(p, angle: Expr, loc := #caller_location) -> ^Node,
+) -> (
+	result: Value,
+	ok: bool,
+) {
+	need(c, a[0], "p", COLOR) or_return
+	need(c, a[1], "angle", NUM) or_return
+	return f(to_expr(a[0]), to_expr(a[1])), true
+}
+
+@(private)
+binary_builtin :: proc(
+	c: ^Call,
+	a: []Value,
+	f: proc(a, b: Expr, loc := #caller_location) -> ^Node,
+) -> (
+	result: Value,
+	ok: bool,
+) {
 	need(c, a[0], "a", ANY) or_return
 	need(c, a[1], "b", ANY) or_return
 	compatible(c, a[0], a[1]) or_return
@@ -955,38 +1072,254 @@ binary_builtin :: proc(c: ^Call, a: []Value, f: proc(a, b: Expr, loc := #caller_
 // Every function a look script can call.
 BUILTINS := [?]Builtin {
 	// Inputs
-	{"coord", {}, 0, false, "local position: origin at the center, in units", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return coord(), true}},
-	{"world", {}, 0, false, "world position in units", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return world(), true}},
-	{"uv", {}, 0, false, "(0,0) top-left .. (1,1) bottom-right of the size", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return uv(), true}},
-	{"size", {}, 0, false, "logical size of the entity", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return size(), true}},
-	{"time", {}, 0, false, "scene time in seconds", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return time(), true}},
-	{"age", {}, 0, false, "seconds since the entity spawned", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return age(), true}},
-	{"px", {}, 0, false, "one screen pixel in units", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return px(), true}},
+	{
+		"coord",
+		{},
+		0,
+		false,
+		"local position: origin at the center, in units",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return coord(), true},
+	},
+	{
+		"world",
+		{},
+		0,
+		false,
+		"world position in units",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return world(), true},
+	},
+	{
+		"uv",
+		{},
+		0,
+		false,
+		"(0,0) top-left .. (1,1) bottom-right of the size",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return uv(), true},
+	},
+	{
+		"size",
+		{},
+		0,
+		false,
+		"logical size of the entity",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return size(), true},
+	},
+	{
+		"time",
+		{},
+		0,
+		false,
+		"scene time in seconds",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return time(), true},
+	},
+	{
+		"age",
+		{},
+		0,
+		false,
+		"seconds since the entity spawned",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return age(), true},
+	},
+	{
+		"px",
+		{},
+		0,
+		false,
+		"one screen pixel in units",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return px(), true},
+	},
 	// Arithmetic
-	{"add", {"a", "b"}, 2, false, "a + b", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, add)}},
-	{"sub", {"a", "b"}, 2, false, "a - b", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, sub)}},
-	{"mul", {"a", "b"}, 2, false, "a * b", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, mul)}},
-	{"div", {"a", "b"}, 2, false, "a / b", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, div)}},
-	{"min", {"a", "b"}, 2, false, "smaller of a and b", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, min)}},
-	{"max", {"a", "b"}, 2, false, "larger of a and b", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, max)}},
-	{"pow", {"x", "exponent"}, 2, false, "x to the power", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, pow)}},
-	{"dot", {"a", "b"}, 2, false, "dot product", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, dot)}},
-	{"step", {"edge", "x"}, 2, false, "0 below edge, 1 above", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, step)}},
-	{"saturate", {"x"}, 1, false, "clamp to 0..1", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, saturate)}},
-	{"abs", {"x"}, 1, false, "absolute value", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, abs)}},
-	{"neg", {"x"}, 1, false, "-x", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, neg)}},
-	{"sin", {"x"}, 1, false, "sine", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, sin)}},
-	{"cos", {"x"}, 1, false, "cosine", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, cos)}},
-	{"exp", {"x"}, 1, false, "e to the x", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, exp)}},
-	{"sqrt", {"x"}, 1, false, "square root", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, sqrt)}},
-	{"asin", {"x"}, 1, false, "arc sine", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, asin)}},
-	{"floor", {"x"}, 1, false, "round down", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, floor)}},
-	{"fract", {"x"}, 1, false, "fractional part", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, fract)}},
-	{"length", {"v"}, 1, false, "vector length", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, length)}},
-	{"angle", {"v"}, 1, false, "polar angle of a vec2", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+	{
+		"add",
+		{"a", "b"},
+		2,
+		false,
+		"a + b",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, add)},
+	},
+	{
+		"sub",
+		{"a", "b"},
+		2,
+		false,
+		"a - b",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, sub)},
+	},
+	{
+		"mul",
+		{"a", "b"},
+		2,
+		false,
+		"a * b",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, mul)},
+	},
+	{
+		"div",
+		{"a", "b"},
+		2,
+		false,
+		"a / b",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, div)},
+	},
+	{
+		"min",
+		{"a", "b"},
+		2,
+		false,
+		"smaller of a and b",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, min)},
+	},
+	{
+		"max",
+		{"a", "b"},
+		2,
+		false,
+		"larger of a and b",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, max)},
+	},
+	{
+		"pow",
+		{"x", "exponent"},
+		2,
+		false,
+		"x to the power",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, pow)},
+	},
+	{
+		"dot",
+		{"a", "b"},
+		2,
+		false,
+		"dot product",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(c, a, dot)},
+	},
+	{
+		"step",
+		{"edge", "x"},
+		2,
+		false,
+		"0 below edge, 1 above",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return binary_builtin(
+				c,
+				a,
+				step,
+			)},
+	},
+	{
+		"saturate",
+		{"x"},
+		1,
+		false,
+		"clamp to 0..1",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(
+				c,
+				a,
+				saturate,
+			)},
+	},
+	{
+		"abs",
+		{"x"},
+		1,
+		false,
+		"absolute value",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, abs)},
+	},
+	{
+		"neg",
+		{"x"},
+		1,
+		false,
+		"-x",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, neg)},
+	},
+	{
+		"sin",
+		{"x"},
+		1,
+		false,
+		"sine",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, sin)},
+	},
+	{
+		"cos",
+		{"x"},
+		1,
+		false,
+		"cosine",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, cos)},
+	},
+	{
+		"exp",
+		{"x"},
+		1,
+		false,
+		"e to the x",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, exp)},
+	},
+	{
+		"sqrt",
+		{"x"},
+		1,
+		false,
+		"square root",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, sqrt)},
+	},
+	{
+		"asin",
+		{"x"},
+		1,
+		false,
+		"arc sine",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(c, a, asin)},
+	},
+	{
+		"floor",
+		{"x"},
+		1,
+		false,
+		"round down",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(
+				c,
+				a,
+				floor,
+			)},
+	},
+	{
+		"fract",
+		{"x"},
+		1,
+		false,
+		"fractional part",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(
+				c,
+				a,
+				fract,
+			)},
+	},
+	{
+		"length",
+		{"v"},
+		1,
+		false,
+		"vector length",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return unary_builtin(
+				c,
+				a,
+				length,
+			)},
+	},
+	{
+		"angle",
+		{"v"},
+		1,
+		false,
+		"polar angle of a vec2",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "v", V2) or_return
 			return angle(to_expr(a[0])), true
-		}},
+		},
+	},
 	{"sum", {"a"}, 1, true, "a + b + ...", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			terms := make([]Expr, len(a))
 			for x, i in a {
@@ -996,146 +1329,612 @@ BUILTINS := [?]Builtin {
 			}
 			return sum(..terms), true
 		}},
-	{"mix", {"a", "b", "t"}, 3, false, "blend from a to b by t", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+	{
+		"mix",
+		{"a", "b", "t"},
+		3,
+		false,
+		"blend from a to b by t",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			compatible(c, a[0], a[1]) or_return
 			need(c, a[2], "t", ANY) or_return
 			return mix(to_expr(a[0]), to_expr(a[1]), to_expr(a[2])), true
-		}},
-	{"smoothstep", {"edge0", "edge1", "x"}, 3, false, "smooth 0..1 ramp between the edges", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"smoothstep",
+		{"edge0", "edge1", "x"},
+		3,
+		false,
+		"smooth 0..1 ramp between the edges",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "edge0", NUM) or_return
 			need(c, a[1], "edge1", NUM) or_return
 			return smoothstep(to_expr(a[0]), to_expr(a[1]), to_expr(a[2])), true
-		}},
-	{"vec2", {"x", "y"}, 2, false, "build a vec2", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"vec2",
+		{"x", "y"},
+		2,
+		false,
+		"build a vec2",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "x", NUM) or_return
 			need(c, a[1], "y", NUM) or_return
 			return vec2(to_expr(a[0]), to_expr(a[1])), true
-		}},
-	{"rgba", {"r", "g", "b", "a"}, 3, false, "build a color", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"rgba",
+		{"r", "g", "b", "a"},
+		3,
+		false,
+		"build a color",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			names := [4]string{"r", "g", "b", "a"}
 			for x, i in a {
 				need(c, x, names[i], NUM) or_return
 			}
-			return rgba(to_expr(a[0]), to_expr(a[1]), to_expr(a[2]), to_expr(a[3]) if a[3] != nil else f32(1)), true
-		}},
+			return rgba(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					to_expr(a[2]),
+					to_expr(a[3]) if a[3] != nil else f32(1),
+				),
+				true
+		},
+	},
 	// Coordinates
-	{"rotate", {"v", "angle"}, 2, false, "rotate a vec2 by radians", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+	{
+		"rotate",
+		{"v", "angle"},
+		2,
+		false,
+		"rotate a vec2 by radians",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "v", V2) or_return
 			need(c, a[1], "angle", NUM) or_return
 			return rotate(to_expr(a[0]), to_expr(a[1])), true
-		}},
-	{"tile", {"p", "cell"}, 2, false, "repeat space in cells; local centered position", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"tile",
+		{"p", "cell"},
+		2,
+		false,
+		"repeat space in cells; local centered position",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
 			return tile(to_expr(a[0]), to_expr(a[1])), true
-		}},
-	{"cell_id", {"p", "cell"}, 2, false, "integer cell of p", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"cell_id",
+		{"p", "cell"},
+		2,
+		false,
+		"integer cell of p",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
 			return cell_id(to_expr(a[0]), to_expr(a[1])), true
-		}},
-	{"brick_local", {"p", "cell", "shift"}, 2, false, "running-bond bricks: local position", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"brick_local",
+		{"p", "cell", "shift"},
+		2,
+		false,
+		"running-bond bricks: local position",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
-			return brick_local(to_expr(a[0]), to_expr(a[1]), to_expr(a[2]) if a[2] != nil else f32(0.5)), true
-		}},
-	{"brick_id", {"p", "cell", "shift"}, 2, false, "running-bond bricks: brick id", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return brick_local(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					to_expr(a[2]) if a[2] != nil else f32(0.5),
+				),
+				true
+		},
+	},
+	{
+		"brick_id",
+		{"p", "cell", "shift"},
+		2,
+		false,
+		"running-bond bricks: brick id",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
-			return brick_id(to_expr(a[0]), to_expr(a[1]), to_expr(a[2]) if a[2] != nil else f32(0.5)), true
-		}},
-	{"at", {"look", "p"}, 2, false, "evaluate a look at another position", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return brick_id(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					to_expr(a[2]) if a[2] != nil else f32(0.5),
+				),
+				true
+		},
+	},
+	{
+		"at",
+		{"look", "p"},
+		2,
+		false,
+		"evaluate a look at another position",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[1], "p", V2) or_return
 			return at(to_expr(a[0]), to_expr(a[1])), true
-		}},
+		},
+	},
 	// Patterns
-	{"hash", {"v"}, 1, false, "random 0..1 from a number or vec2", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+	{
+		"hash",
+		{"v"},
+		1,
+		false,
+		"random 0..1 from a number or vec2",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "v", NUM | V2) or_return
 			return hash(to_expr(a[0])), true
-		}},
-	{"noise", {"p"}, 1, false, "smooth value noise, one feature per unit", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
-			need(c, a[0], "p", V2) or_return
+		},
+	},
+	{
+		"noise",
+		{"p"},
+		1,
+		false,
+		"smooth value noise, one feature per unit (p a vec2, or a 3D point)",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "p", V2 | COLOR) or_return
 			return noise(to_expr(a[0])), true
-		}},
-	{"fbm", {"p", "octaves", "lacunarity", "gain"}, 1, false, "fractal noise", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
-			need(c, a[0], "p", V2) or_return
+		},
+	},
+	{
+		"fbm",
+		{"p", "octaves", "lacunarity", "gain"},
+		1,
+		false,
+		"fractal noise (p a vec2, or a 3D point)",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "p", V2 | COLOR) or_return
 			octaves := need_int(c, a[1], "octaves", 5) or_return
-			return fbm(to_expr(a[0]), octaves, to_expr(a[2]) if a[2] != nil else f32(2), to_expr(a[3]) if a[3] != nil else f32(0.5)), true
-		}},
-	{"voronoi", {"p"}, 1, false, "distance to the nearest cell point", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return fbm(
+					to_expr(a[0]),
+					octaves,
+					to_expr(a[2]) if a[2] != nil else f32(2),
+					to_expr(a[3]) if a[3] != nil else f32(0.5),
+				),
+				true
+		},
+	},
+	{
+		"voronoi",
+		{"p"},
+		1,
+		false,
+		"distance to the nearest cell point",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
 			return voronoi(to_expr(a[0])), true
-		}},
-	{"voronoi_edge", {"p"}, 1, false, "distance to the nearest cell border", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"voronoi_edge",
+		{"p"},
+		1,
+		false,
+		"distance to the nearest cell border",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
 			return voronoi_edge(to_expr(a[0])), true
-		}},
-	{"int_fbm", {"p", "seed_hi", "seed_lo", "octaves", "offset"}, 3, false, "fractal noise with integer hashing (AlgoGame's fog); offset varies the seed", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"int_fbm",
+		{"p", "seed_hi", "seed_lo", "octaves", "offset"},
+		3,
+		false,
+		"fractal noise with integer hashing (AlgoGame's fog); offset varies the seed",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
 			need(c, a[1], "seed_hi", NUM) or_return
 			need(c, a[2], "seed_lo", NUM) or_return
 			octaves := need_int(c, a[3], "octaves", 3) or_return
 			offset := need_whole(c, a[4], "offset", 0, 0, 1000) or_return
 			return int_fbm(to_expr(a[0]), to_expr(a[1]), to_expr(a[2]), octaves, offset), true
-		}},
+		},
+	},
 	// Shapes
-	{"sd_box", {"p", "half_size", "radius"}, 2, false, "rounded box distance", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+	{
+		"sd_box",
+		{"p", "half_size", "radius"},
+		2,
+		false,
+		"rounded box distance",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
 			need(c, a[1], "half_size", NUM | V2) or_return
-			return sd_box(to_expr(a[0]), to_expr(a[1]), to_expr(a[2]) if a[2] != nil else f32(0)), true
-		}},
-	{"sd_circle", {"p", "radius"}, 2, false, "circle distance", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return sd_box(to_expr(a[0]), to_expr(a[1]), to_expr(a[2]) if a[2] != nil else f32(0)),
+				true
+		},
+	},
+	{
+		"sd_circle",
+		{"p", "radius"},
+		2,
+		false,
+		"circle distance",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
 			need(c, a[1], "radius", NUM) or_return
 			return sd_circle(to_expr(a[0]), to_expr(a[1])), true
-		}},
-	{"sd_segment", {"p", "a", "b"}, 3, false, "distance to a line segment", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"sd_segment",
+		{"p", "a", "b"},
+		3,
+		false,
+		"distance to a line segment",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			names := [3]string{"p", "a", "b"}
 			for x, i in a {
 				need(c, x, names[i], V2) or_return
 			}
 			return sd_segment(to_expr(a[0]), to_expr(a[1]), to_expr(a[2])), true
-		}},
-	{"sd_polyline", {"p", "points"}, 2, false, "distance to a path, points: [[x, y], ...]", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"sd_polyline",
+		{"p", "points"},
+		2,
+		false,
+		"distance to a path, points: [[x, y], ...]",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
 			points := need_points(c, a[1], 2) or_return
 			return sd_polyline(to_expr(a[0]), points), true
-		}},
-	{"sd_polygon", {"p", "points"}, 2, false, "convex polygon distance, points: [[x, y], ...]", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"sd_polygon",
+		{"p", "points"},
+		2,
+		false,
+		"convex polygon distance, points: [[x, y], ...]",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "p", V2) or_return
 			points := need_points(c, a[1], 3) or_return
 			return sd_convex_polygon(to_expr(a[0]), points), true
-		}},
-	{"fill", {"d"}, 1, false, "anti-aliased inside of a distance", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"fill",
+		{"d"},
+		1,
+		false,
+		"anti-aliased inside of a distance",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "d", NUM) or_return
 			return fill(to_expr(a[0])), true
-		}},
-	{"stroke", {"d", "width"}, 2, false, "anti-aliased outline of a distance", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"stroke",
+		{"d", "width"},
+		2,
+		false,
+		"anti-aliased outline of a distance",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "d", NUM) or_return
 			need(c, a[1], "width", NUM) or_return
 			return stroke(to_expr(a[0]), to_expr(a[1])), true
-		}},
-	{"glow", {"d", "radius"}, 2, false, "exponential falloff outside a distance", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"glow",
+		{"d", "radius"},
+		2,
+		false,
+		"exponential falloff outside a distance",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "d", NUM) or_return
 			need(c, a[1], "radius", NUM) or_return
 			return glow(to_expr(a[0]), to_expr(a[1])), true
-		}},
-	{"falloff", {"r", "kind"}, 1, false, "round light from 1 at r = 0 to 0 at r = 1; kind 0 soft, 1 dot, 2 quadratic", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"falloff",
+		{"r", "kind"},
+		1,
+		false,
+		"round light from 1 at r = 0 to 0 at r = 1; kind 0 soft, 1 dot, 2 quadratic",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "r", NUM) or_return
 			kind := need_whole(c, a[1], "kind", 0, 0, len(GlowFalloff) - 1) or_return
 			return falloff(to_expr(a[0]), GlowFalloff(kind)), true
-		}},
-	{"gate", {"condition", "value"}, 2, false, "value where condition > 0, else 0 (value is computed only there)", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"gate",
+		{"condition", "value"},
+		2,
+		false,
+		"value where condition > 0, else 0 (value is computed only there)",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "condition", NUM) or_return
 			need(c, a[1], "value", ANY) or_return
 			return gate(to_expr(a[0]), to_expr(a[1])), true
-		}},
+		},
+	},
+	// 3D shapes: distances as functions of point3, 3D points as [x, y, z, 0]
+	{
+		"point3",
+		{},
+		0,
+		false,
+		"the point in a shape's own space (only inside march, shape_normal, shape_at)",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {return point3(), true},
+	},
+	{
+		"sd_sphere",
+		{"p", "radius"},
+		2,
+		false,
+		"sphere distance",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "p", COLOR) or_return
+			need(c, a[1], "radius", NUM) or_return
+			return sd_sphere(to_expr(a[0]), to_expr(a[1])), true
+		},
+	},
+	{
+		"sd_box3",
+		{"p", "half_size", "rounding"},
+		2,
+		false,
+		"rounded box distance, half_size xyz",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "p", COLOR) or_return
+			need(c, a[1], "half_size", NUM | COLOR) or_return
+			need(c, a[2], "rounding", NUM) or_return
+			return sd_box3(to_expr(a[0]), to_expr(a[1]), to_expr(a[2]) if a[2] != nil else f32(0)),
+				true
+		},
+	},
+	{
+		"sd_cylinder",
+		{"p", "radius", "half_height", "rounding"},
+		3,
+		false,
+		"cylinder along y",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "p", COLOR) or_return
+			need(c, a[1], "radius", NUM) or_return
+			need(c, a[2], "half_height", NUM) or_return
+			need(c, a[3], "rounding", NUM) or_return
+			return sd_cylinder(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					to_expr(a[2]),
+					to_expr(a[3]) if a[3] != nil else f32(0),
+				),
+				true
+		},
+	},
+	{
+		"sd_ellipsoid",
+		{"p", "radii"},
+		2,
+		false,
+		"ellipsoid distance (approximate), radii xyz",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "p", COLOR) or_return
+			need(c, a[1], "radii", COLOR) or_return
+			return sd_ellipsoid(to_expr(a[0]), to_expr(a[1])), true
+		},
+	},
+	{
+		"sd_torus",
+		{"p", "radius", "tube"},
+		3,
+		false,
+		"torus in the xz plane",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "p", COLOR) or_return
+			need(c, a[1], "radius", NUM) or_return
+			need(c, a[2], "tube", NUM) or_return
+			return sd_torus(to_expr(a[0]), to_expr(a[1]), to_expr(a[2])), true
+		},
+	},
+	{
+		"sd_capsule3",
+		{"p", "radius", "half_length"},
+		3,
+		false,
+		"capsule along y",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "p", COLOR) or_return
+			need(c, a[1], "radius", NUM) or_return
+			need(c, a[2], "half_length", NUM) or_return
+			return sd_capsule3(to_expr(a[0]), to_expr(a[1]), to_expr(a[2])), true
+		},
+	},
+	{
+		"smooth_union",
+		{"a", "b", "k"},
+		3,
+		false,
+		"union of two distances, the seam rounded over k",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return smooth_builtin(c, a, smooth_union)
+		},
+	},
+	{
+		"smooth_subtract",
+		{"a", "b", "k"},
+		3,
+		false,
+		"a with b cut out, the rim rounded over k",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return smooth_builtin(c, a, smooth_subtract)
+		},
+	},
+	{
+		"smooth_intersect",
+		{"a", "b", "k"},
+		3,
+		false,
+		"intersection of two distances, the seam rounded over k",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return smooth_builtin(c, a, smooth_intersect)
+		},
+	},
+	{
+		"rotate_x",
+		{"p", "angle"},
+		2,
+		false,
+		"turn a 3D point around x by radians",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return rotate3_builtin(c, a, rotate_x)
+		},
+	},
+	{
+		"rotate_y",
+		{"p", "angle"},
+		2,
+		false,
+		"turn a 3D point around y by radians",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return rotate3_builtin(c, a, rotate_y)
+		},
+	},
+	{
+		"rotate_z",
+		{"p", "angle"},
+		2,
+		false,
+		"turn a 3D point around z by radians",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return rotate3_builtin(c, a, rotate_z)
+		},
+	},
+	{
+		"repeat3",
+		{"p", "period"},
+		2,
+		false,
+		"fold a 3D point into a grid's cell, so shapes repeat",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "p", COLOR) or_return
+			need(c, a[1], "period", NUM | COLOR) or_return
+			return repeat3(to_expr(a[0]), to_expr(a[1])), true
+		},
+	},
+	{
+		"choose",
+		{"index", "case0"},
+		2,
+		true,
+		"the case index picks (0, 1, ...), computing only that one",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "index", NUM) or_return
+			if len(a) > MAX_ARGS {
+				fail(c.p, c.at, fmt.tprintf("choose takes at most %d cases", MAX_ARGS - 1))
+				return nil, false
+			}
+			cases := make([]Expr, len(a) - 1)
+			for x, i in a[1:] {
+				need(c, x, "case", ANY) or_return
+				compatible(c, a[1], x) or_return
+				cases[i] = to_expr(x)
+			}
+			return choose(to_expr(a[0]), ..cases), true
+		},
+	},
+	{
+		"march",
+		{"shape", "origin", "dir", "bound", "pix", "steps"},
+		5,
+		false,
+		"sphere-trace a shape along a ray: x distance, y coverage, z hit",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "shape", NUM) or_return
+			need(c, a[1], "origin", COLOR) or_return
+			need(c, a[2], "dir", COLOR) or_return
+			need(c, a[3], "bound", NUM) or_return
+			need(c, a[4], "pix", NUM) or_return
+			steps := need_whole(c, a[5], "steps", 40, 1, 256) or_return
+			return march(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					to_expr(a[2]),
+					to_expr(a[3]),
+					to_expr(a[4]),
+					steps,
+				),
+				true
+		},
+	},
+	{
+		"shape_normal",
+		{"shape", "at"},
+		2,
+		false,
+		"outward unit normal of a shape at a point",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "shape", NUM) or_return
+			need(c, a[1], "at", COLOR) or_return
+			return shape_normal(to_expr(a[0]), to_expr(a[1])), true
+		},
+	},
+	{
+		"shape_at",
+		{"shape", "at"},
+		2,
+		false,
+		"a shape's distance at a point",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "shape", NUM) or_return
+			need(c, a[1], "at", COLOR) or_return
+			return shape_at(to_expr(a[0]), to_expr(a[1])), true
+		},
+	},
 	// Color
-	{"palette", {"t", "a", "b", "c", "d"}, 5, false, "cosine palette a + b*cos(2pi(c*t + d))", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+	{
+		"palette",
+		{"t", "a", "b", "c", "d"},
+		5,
+		false,
+		"cosine palette a + b*cos(2pi(c*t + d))",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "t", NUM) or_return
-			return palette(to_expr(a[0]), to_expr(a[1]), to_expr(a[2]), to_expr(a[3]), to_expr(a[4])), true
-		}},
-	{"gradient", {"t", "from", "to"}, 3, false, "blend between two colors", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return palette(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					to_expr(a[2]),
+					to_expr(a[3]),
+					to_expr(a[4]),
+				),
+				true
+		},
+	},
+	{
+		"gradient",
+		{"t", "from", "to"},
+		3,
+		false,
+		"blend between two colors",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			compatible(c, a[1], a[2]) or_return
 			return gradient(to_expr(a[0]), to_expr(a[1]), to_expr(a[2])), true
-		}},
-	{"ramp", {"t", "c0", "c1"}, 3, true, "gradient through evenly spaced stops", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"ramp",
+		{"t", "c0", "c1"},
+		3,
+		true,
+		"gradient through evenly spaced stops",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "t", NUM) or_return
 			stops := make([]Expr, len(a) - 1)
 			for x, i in a[1:] {
@@ -1143,52 +1942,170 @@ BUILTINS := [?]Builtin {
 				stops[i] = to_expr(x)
 			}
 			return ramp(to_expr(a[0]), ..stops), true
-		}},
-	{"over", {"top", "bottom"}, 2, false, "alpha-composite top over bottom", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"over",
+		{"top", "bottom"},
+		2,
+		false,
+		"alpha-composite top over bottom",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "top", COLOR) or_return
 			need(c, a[1], "bottom", COLOR) or_return
 			return over(to_expr(a[0]), to_expr(a[1])), true
-		}},
-	{"stack", {"bottom"}, 1, true, "composite layers, first at the bottom", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"stack",
+		{"bottom"},
+		1,
+		true,
+		"composite layers, first at the bottom",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			layers := make([]Expr, len(a))
 			for x, i in a {
 				need(c, x, "layer", COLOR) or_return
 				layers[i] = to_expr(x)
 			}
 			return stack(..layers), true
-		}},
-	{"shade", {"color", "k"}, 2, false, "multiply color channels, keep alpha", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"shade",
+		{"color", "k"},
+		2,
+		false,
+		"multiply color channels, keep alpha",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "color", COLOR) or_return
 			return shade(to_expr(a[0]), to_expr(a[1])), true
-		}},
-	{"mask", {"color", "coverage"}, 2, false, "multiply alpha by a coverage", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"mask",
+		{"color", "coverage"},
+		2,
+		false,
+		"multiply alpha by a coverage",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "color", COLOR) or_return
 			need(c, a[1], "coverage", NUM) or_return
 			return mask(to_expr(a[0]), to_expr(a[1])), true
-		}},
-	{"lit", {"color", "height", "strength", "specular", "shininess", "direction", "step"}, 2, false, "light a color as a surface with relief", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+		},
+	},
+	{
+		"lit",
+		{"color", "height", "strength", "specular", "shininess", "direction", "step"},
+		2,
+		false,
+		"light a color as a surface with relief",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "color", COLOR) or_return
 			need(c, a[1], "height", NUM) or_return
 			need(c, a[5], "direction", V2) or_return
-			return lit(to_expr(a[0]), to_expr(a[1]), {strength = to_expr(a[2]), specular = to_expr(a[3]), shininess = to_expr(a[4]), direction = to_expr(a[5]), step = to_expr(a[6])}), true
-		}},
-	{"lit_scene", {"color", "height", "strength", "specular", "shininess", "step"}, 2, false, "light a color as a surface with relief, by the scene's lights", proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {
+			return lit(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					{
+						strength = to_expr(a[2]),
+						specular = to_expr(a[3]),
+						shininess = to_expr(a[4]),
+						direction = to_expr(a[5]),
+						step = to_expr(a[6]),
+					},
+				),
+				true
+		},
+	},
+	{
+		"lit_scene",
+		{"color", "height", "strength", "specular", "shininess", "step"},
+		2,
+		false,
+		"light a color as a surface with relief, by the scene's lights",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {
 			need(c, a[0], "color", COLOR) or_return
 			need(c, a[1], "height", NUM) or_return
-			return lit_scene(to_expr(a[0]), to_expr(a[1]), {strength = to_expr(a[2]), specular = to_expr(a[3]), shininess = to_expr(a[4]), step = to_expr(a[5])}), true
-		}},
+			return lit_scene(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					{
+						strength = to_expr(a[2]),
+						specular = to_expr(a[3]),
+						shininess = to_expr(a[4]),
+						step = to_expr(a[5]),
+					},
+				),
+				true
+		},
+	},
 	// Effects
-	{"shatter", {"look", "progress", "impact", "seed", "speed", "gravity", "spin", "cols", "rows"}, 1, false, "break a look into flying shards", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+	{
+		"shatter",
+		{"look", "progress", "impact", "seed", "speed", "gravity", "spin", "cols", "rows"},
+		1,
+		false,
+		"break a look into flying shards",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[0], "look", COLOR) or_return
 			need(c, a[2], "impact", V2) or_return
 			cols := need_int(c, a[7], "cols", 4) or_return
 			rows := need_int(c, a[8], "rows", 2) or_return
-			return shatter(to_expr(a[0]), {progress = to_expr(a[1]), impact = to_expr(a[2]), seed = to_expr(a[3]), speed = to_expr(a[4]), gravity = to_expr(a[5]), spin = to_expr(a[6]), cols = cols, rows = rows}), true
-		}},
-	{"sparks", {"progress", "origin", "direction", "spread", "speed", "gravity", "radius", "life", "seed", "color", "count"}, 0, false, "burst of glowing streaks", proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			return shatter(
+					to_expr(a[0]),
+					{
+						progress = to_expr(a[1]),
+						impact = to_expr(a[2]),
+						seed = to_expr(a[3]),
+						speed = to_expr(a[4]),
+						gravity = to_expr(a[5]),
+						spin = to_expr(a[6]),
+						cols = cols,
+						rows = rows,
+					},
+				),
+				true
+		},
+	},
+	{
+		"sparks",
+		{
+			"progress",
+			"origin",
+			"direction",
+			"spread",
+			"speed",
+			"gravity",
+			"radius",
+			"life",
+			"seed",
+			"color",
+			"count",
+		},
+		0,
+		false,
+		"burst of glowing streaks",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
 			need(c, a[1], "origin", V2) or_return
 			need(c, a[9], "color", COLOR) or_return
 			count := need_int(c, a[10], "count", 16) or_return
-			return sparks({progress = to_expr(a[0]), origin = to_expr(a[1]), direction = to_expr(a[2]), spread = to_expr(a[3]), speed = to_expr(a[4]), gravity = to_expr(a[5]), radius = to_expr(a[6]), life = to_expr(a[7]), seed = to_expr(a[8]), color = to_expr(a[9]), count = count}), true
-		}},
+			return sparks(
+					{
+						progress = to_expr(a[0]),
+						origin = to_expr(a[1]),
+						direction = to_expr(a[2]),
+						spread = to_expr(a[3]),
+						speed = to_expr(a[4]),
+						gravity = to_expr(a[5]),
+						radius = to_expr(a[6]),
+						life = to_expr(a[7]),
+						seed = to_expr(a[8]),
+						color = to_expr(a[9]),
+						count = count,
+					},
+				),
+				true
+		},
+	},
 }

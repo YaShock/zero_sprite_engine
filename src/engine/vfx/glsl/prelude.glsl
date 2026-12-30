@@ -330,7 +330,7 @@ vec4 sparks(vec2 p, float t, vec2 origin, float dir, float spread, float speed, 
 
 // ---------------------------------------------------------------------------------------
 // 3D, for looks that cast a ray through each pixel (point_lights, capsule_shadows,
-// capsule_occlusion, haze_lights, march_solid). Positions in meters, directions unit length.
+// capsule_occlusion, haze_lights, vfx.march). Positions in meters, directions unit length.
 
 // Where a ray (unit d) comes closest to the segment a-b: x = how far along the ray (0 if the
 // closest point is behind its origin), y = how far apart they are there
@@ -363,97 +363,97 @@ float light_haze(vec3 o, vec3 d, float far, vec3 l, float core) {
 	return (atan((far - b) / h) + atan(b / h)) / h;
 }
 
-// Signed distance to a solid centered at the origin. kind: 0 sphere (radius s.x), 1 box
-// (half sizes s.xyz, edges rounded by s.w), 2 cylinder along y (radius s.x, half height s.y,
-// edges rounded by s.w), 3 ellipsoid (radii s.xyz; approximate), 4 torus around y (radius
-// s.x, tube s.y), 5 capsule along y (radius s.x, half length s.y), 6 blob (scale s.x, seed
-// s.y), 7 twisted box (as 1), 8 carved box (as 1); the last three are not exact distances
-float sd_solid(int kind, vec3 p, vec4 s) {
-	if (kind == 1) {
-		vec3 q = abs(p) - s.xyz + s.w;
-		return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - s.w;
-	}
-	if (kind == 2) {
-		vec2 q = vec2(length(p.xz), abs(p.y)) - s.xy + s.w;
-		return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - s.w;
-	}
-	if (kind == 3) {
-		float k0 = length(p / s.xyz);
-		return k0 * (k0 - 1.0) / max(length(p / (s.xyz * s.xyz)), 1e-6);
-	}
-	if (kind == 4) return length(vec2(length(p.xz) - s.x, p.y)) - s.y;
-	if (kind == 5) {
-		p.y -= clamp(p.y, -s.y, s.y);
-		return length(p) - s.x;
-	}
-	if (kind == 6) {
-		// Blob: four spheres placed by the seed s.y within s.x, melted together (polynomial
-		// smooth minimum); it stays within 1.7 s.x of its center
-		float d = 1e9;
-		float k = 0.35 * s.x;
-		for (int i = 0; i < 4; i++) {
-			float n = s.y + float(i) * 7.13;
-			vec3 c = (fract(sin(vec3(1.0, 1.7, 2.3) * n) * 43758.5453) - 0.5) * 1.1 * s.x;
-			float di = length(p - c) - s.x * (0.42 + 0.2 * fract(sin(n * 3.1) * 9631.7));
-			float h = clamp(0.5 + 0.5 * (di - d) / k, 0.0, 1.0);
-			d = mix(di, d, h) - k * h * (1.0 - h);
-		}
-		return d;
-	}
-	if (kind == 7) {
-		// Twisted: a rounded box (half sizes s.xyz, rounding s.w) turned around y by 1.2
-		// radians from its middle to each end. Twisting stretches distances, so the step is
-		// shortened (enough for boxes at least 1.5 times as tall as wide).
-		float a = p.y * 1.2 / s.y;
-		p.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * p.xz;
-		vec3 q = abs(p) - s.xyz + s.w;
-		return 0.6 * (length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - s.w);
-	}
-	if (kind == 8) {
-		// Carved: a rounded box with three round tunnels through its middle, along x, y and
-		// z, their rims rounded (smooth subtraction)
-		vec3 q = abs(p) - s.xyz + s.w;
-		float box = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - s.w;
-		float holes = min(min(length(p.xy), length(p.yz)), length(p.xz)) - 0.55 * min(s.x, min(s.y, s.z));
-		float h = clamp(0.5 - 0.5 * (box + holes) / 0.04, 0.0, 1.0);
-		return mix(box, -holes, h) + 0.04 * h * (1.0 - h);
-	}
-	return length(p) - s.x;
+// 3D shapes (vfx.sd_sphere ...): signed distances from p to primitives centered at the
+// origin. sd3_ellipsoid is approximate.
+float sd3_sphere(vec3 p, float radius) {
+	return length(p) - radius;
 }
 
-// Sphere tracing of a solid (sd_solid) along a ray (unit d) from o, within its bounding
-// sphere of radius `bound`, at most `steps` steps. x = distance to the hit, or to the
-// closest pass on a miss; y = coverage of the pixel: 1 on a hit, else from how close the ray
-// passed relative to the pixel's angle `pix` (anti-aliasing at the outline); z = 1 on a hit
-vec4 march_solid(int kind, vec3 o, vec3 d, vec4 s, float bound, float pix, int steps) {
-	float b = dot(o, d);
-	float h = b * b - dot(o, o) + bound * bound;
-	if (h <= 0.0) return vec4(0.0);
-	h = sqrt(h);
-	float t = max(-b - h, 0.0);
-	float t_end = -b + h;
-	float best = 1e9;
-	float best_t = t;
-	for (int i = 0; i < steps; i++) {
-		float dist = sd_solid(kind, o + d * t, s);
-		if (dist < 0.25 * pix * t) return vec4(t, 1.0, 1.0, 0.0);
-		float ratio = dist / max(t, 1e-3);
-		if (ratio < best) {
-			best = ratio;
-			best_t = t;
-		}
-		t += dist;
-		if (t > t_end) break;
-	}
-	return vec4(best_t, clamp(0.5 - best / pix, 0.0, 1.0), 0.0, 0.0);
+float sd3_box(vec3 p, vec3 half_size, float rounding) {
+	vec3 q = abs(p) - half_size + rounding;
+	return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - rounding;
 }
 
-// The outward normal of a solid at p (its distance's gradient, tetrahedral differences)
-vec3 solid_normal(int kind, vec3 p, vec4 s) {
-	const vec2 k = vec2(1.0, -1.0);
-	const float e = 5e-4;
-	return normalize(
-		k.xyy * sd_solid(kind, p + k.xyy * e, s) + k.yyx * sd_solid(kind, p + k.yyx * e, s) +
-		k.yxy * sd_solid(kind, p + k.yxy * e, s) + k.xxx * sd_solid(kind, p + k.xxx * e, s)
-	);
+// Along y
+float sd3_cylinder(vec3 p, float radius, float half_height, float rounding) {
+	vec2 q = vec2(length(p.xz), abs(p.y)) - vec2(radius, half_height) + rounding;
+	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rounding;
+}
+
+float sd3_ellipsoid(vec3 p, vec3 radii) {
+	float k0 = length(p / radii);
+	return k0 * (k0 - 1.0) / max(length(p / (radii * radii)), 1e-6);
+}
+
+// In the xz plane
+float sd3_torus(vec3 p, float radius, float tube) {
+	return length(vec2(length(p.xz) - radius, p.y)) - tube;
+}
+
+// Along y
+float sd3_capsule(vec3 p, float radius, float half_length) {
+	p.y -= clamp(p.y, -half_length, half_length);
+	return length(p) - radius;
+}
+
+// Polynomial smooth minimum and maximum of two distances over a width k
+float smin(float a, float b, float k) {
+	float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+	return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float smax(float a, float b, float k) {
+	float h = clamp(0.5 - 0.5 * (a - b) / k, 0.0, 1.0);
+	return mix(a, b, h) + k * h * (1.0 - h);
+}
+
+// A 3D point (w 0) turned by a radians around x, y or z (right-handed)
+vec4 rot_x(vec4 p, float a) {
+	p.yz = mat2(cos(a), sin(a), -sin(a), cos(a)) * p.yz;
+	return p;
+}
+
+vec4 rot_y(vec4 p, float a) {
+	p.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * p.xz;
+	return p;
+}
+
+vec4 rot_z(vec4 p, float a) {
+	p.xy = mat2(cos(a), sin(a), -sin(a), cos(a)) * p.xy;
+	return p;
+}
+
+// A 3D point folded into its cell of a grid `period` apart, around the cell's center
+vec4 repeat3(vec4 p, vec3 period) {
+	return vec4(p.xyz - period * round(p.xyz / period), 0.0);
+}
+
+float hash13(vec3 p3) {
+	p3 = fract(p3 * 0.1031);
+	p3 += dot(p3, p3.zyx + 31.32);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float vnoise3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	vec3 u = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(mix(hash13(i), hash13(i + vec3(1.0, 0.0, 0.0)), u.x),
+		    mix(hash13(i + vec3(0.0, 1.0, 0.0)), hash13(i + vec3(1.0, 1.0, 0.0)), u.x), u.y),
+		mix(mix(hash13(i + vec3(0.0, 0.0, 1.0)), hash13(i + vec3(1.0, 0.0, 1.0)), u.x),
+		    mix(hash13(i + vec3(0.0, 1.0, 1.0)), hash13(i + vec3(1.0, 1.0, 1.0)), u.x), u.y),
+		u.z);
+}
+
+float fbm3(vec3 p, int octaves, float lacunarity, float gain) {
+	float v = 0.0, amp = 1.0, total = 0.0;
+	mat3 r = mat3(0.0, 0.8, 0.6, -0.8, 0.36, -0.48, -0.6, -0.48, 0.64);
+	for (int i = 0; i < octaves; i++) {
+		v += amp * vnoise3(p);
+		total += amp;
+		p = r * p * lacunarity + 17.13;
+		amp *= gain;
+	}
+	return v / total;
 }

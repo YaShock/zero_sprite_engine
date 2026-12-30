@@ -223,9 +223,28 @@ Camera :: eng.Camera3D
 CAMERA_MAIN :: 0
 CAMERA_MIRROR :: 1
 
+// Kinds of object, each a shape (solid_shape in looks.odin) centered at the origin of its own
+// space; `size` means: Sphere (radius), Box (half sizes xyz, edge rounding w), Cylinder along
+// y (radius x, half height y, edge rounding w), Ellipsoid (radii xyz), Torus around y (radius
+// x, tube y), Capsule along y (radius x, half length y), Blob (four spheres melted together:
+// scale x, seed y; within 1.7 x of its center), Twisted (a Box twisted around y by 1.2
+// radians from its middle to each end; at least 1.5 times as tall as wide), Carved (a Box
+// with three round tunnels through it).
+Solid :: enum {
+	Sphere,
+	Box,
+	Cylinder,
+	Ellipsoid,
+	Torus,
+	Capsule,
+	Blob,
+	Twisted,
+	Carved,
+}
+
 Object :: struct {
-	kind:         fx.Solid,
-	size:         [4]f32, // as fx.march_solid reads it
+	kind:         Solid,
+	size:         [4]f32, // as solid_shape reads it
 	bound:        f32, // bounding sphere radius
 	rest:         f32, // height of its center when standing on the floor
 	pattern:      Pattern,
@@ -785,7 +804,7 @@ update_logo :: proc(t: f32, still := false) {
 // neither moves nor turns, `angle` degrees around `axis` from upright, rusty steel unless
 // told otherwise
 add_prop :: proc(
-	kind: fx.Solid,
+	kind: Solid,
 	size: [4]f32,
 	bound: f32,
 	center: Vec3,
@@ -905,7 +924,7 @@ place_lamp :: proc() {
 // A random solid: its kind, size, bounding radius and the height it stands at on the floor
 // (upright: boxes, cylinders and ellipsoids on a face, tori lying flat, capsules on end)
 random_solid :: proc() -> (o: Object) {
-	o.kind = rand.choice_enum(fx.Solid)
+	o.kind = rand.choice_enum(Solid)
 	in_range :: proc(lo, hi: f32) -> f32 {return rand.float32_range(lo, hi)}
 	switch o.kind {
 	case .Sphere:

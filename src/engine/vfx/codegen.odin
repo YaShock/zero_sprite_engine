@@ -45,6 +45,21 @@ Gen :: struct {
 	layer:    int, // see Program
 	layer2:   int, // see Program
 	depth:    DepthUse, // writes gl_FragDepth (vfx.depth), and whether its depth is written
+	shapes:   map[^Node]^ShapeFunction, // the shapes evaluated by march, shape_normal, shape_at
+	varies:   map[^Node]bool, // whether a node depends on point3() (see varies_with_point)
+	in_shape: bool, // emitting a shape's function: point3() is its parameter q
+}
+
+// A shape's GLSL function `float shape_<id>(vec3 q, ...)`, and its march and normal (see
+// glsl/shape.glsl) once something needs them. The parts of the shape that don't depend on the
+// point are computed by the caller, once per pixel, and passed in (`hoisted`, in order).
+@(private)
+ShapeFunction :: struct {
+	id:      int,
+	hoisted: [dynamic]^Node,
+	params:  string, // `, float a0, vec4 a1...`, the hoisted values' parameters
+	march:   bool,
+	normal:  bool,
 }
 
 // Inputs of an instanced look, from vertex_instanced.glsl
@@ -416,8 +431,34 @@ emit :: proc(g: ^Gen, n: ^Node) -> int {
 	if id, ok := g.ids[n]; ok {
 		return id
 	}
+	assert(
+		n.op != .Point3,
+		"vfx: point3() is only defined inside a shape (march, shape_normal, shape_at)",
+	)
 	c: [MAX_ARGS]int
 	args: [MAX_ARGS]string // call of each argument at the current position
+	if is_shape_use(n.op) {
+		// The shape is a function of its own point; its other arguments and the shape's
+		// hoisted parts are calls at p
+		fn := emit_shape(g, n.args[0], n.op)
+		for i in 1 ..< n.nargs {
+			args[i] = fmt.tprintf("n%d(p)", emit(g, n.args[i]))
+		}
+		hoisted := make([]string, len(fn.hoisted), context.temp_allocator)
+		for h, i in fn.hoisted {
+			hoisted[i] = fmt.tprintf("n%d(p)", emit(g, h))
+		}
+		id := len(g.ids)
+		g.ids[n] = id
+		fmt.sbprintf(
+			&g.funcs,
+			"%s n%d(vec2 p) {{ return %s; }}\n",
+			GLSL_TYPE[n.type],
+			id,
+			shape_call(n, fn, args, hoisted),
+		)
+		return id
+	}
 	for i in 0 ..< n.nargs {
 		c[i] = emit(g, n.args[i])
 		args[i] = fmt.tprintf("n%d(p)", c[i])
@@ -460,6 +501,7 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 	name: string
 	#partial switch n.op {
 	case .At, .Lit, .LitScene, .Shatter:
+		assert(!g.in_shape, "vfx: at, lit, lit_scene and shatter can't depend on a shape's point")
 		id := emit(g, n)
 		name = fmt.tprintf("t%d", l.count)
 		fmt.sbprintf(&l.sb, "\t%s %s = n%d(p);\n", type, name, id)
@@ -476,6 +518,37 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 			delete_key(&l.names, made)
 		}
 		resize(&l.made, mark)
+	case .Choose:
+		// Only the chosen case is computed: an if for each but the first, which takes the rest
+		index := emit_local(g, l, n.args[0])
+		name = fmt.tprintf("t%d", l.count)
+		l.count += 1
+		fmt.sbprintf(&l.sb, "\t%s %s;\n\tint %sk = int(%s);\n", type, name, name, index)
+		for i in 2 ..< n.nargs {
+			fmt.sbprintf(
+				&l.sb,
+				"\t%sif (%sk == %d) {{\n",
+				"" if i == 2 else "} else ",
+				name,
+				i - 1,
+			)
+			choose_case(g, l, name, n.args[i])
+		}
+		strings.write_string(&l.sb, "\t} else {\n" if n.nargs > 2 else "\t{\n")
+		choose_case(g, l, name, n.args[1])
+		strings.write_string(&l.sb, "\t}\n")
+	case .March, .ShapeNormal, .ShapeAt:
+		fn := emit_shape(g, n.args[0], n.op)
+		args: [MAX_ARGS]string
+		for i in 1 ..< n.nargs {
+			args[i] = emit_local(g, l, n.args[i])
+		}
+		hoisted := make([]string, len(fn.hoisted), context.temp_allocator)
+		for h, i in fn.hoisted {
+			hoisted[i] = emit_local(g, l, h)
+		}
+		name = fmt.tprintf("t%d", l.count)
+		fmt.sbprintf(&l.sb, "\t%s %s = %s;\n", type, name, shape_call(n, fn, args, hoisted))
 	case:
 		args: [MAX_ARGS]string
 		for i in 0 ..< n.nargs {
@@ -499,12 +572,199 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 			)
 		}
 	}
-	if n.op != .Gate {
+	if n.op != .Gate && n.op != .Choose {
 		l.count += 1
 	}
 	l.names[n] = name
 	append(&l.made, n)
 	return name
+}
+
+// One case of a choose in main: its value into `name`, its locals forgotten after it (as a
+// gate's)
+@(private)
+choose_case :: proc(g: ^Gen, l: ^Locals, name: string, value: ^Node) {
+	mark := len(l.made)
+	v := emit_local(g, l, value)
+	fmt.sbprintf(&l.sb, "\t%s = %s;\n", name, v)
+	for made in l.made[mark:] {
+		delete_key(&l.names, made)
+	}
+	resize(&l.made, mark)
+}
+
+// The ops that evaluate a shape (their first argument) as a function of its own point
+@(private)
+is_shape_use :: proc(op: Op) -> bool {
+	return op == .March || op == .ShapeNormal || op == .ShapeAt
+}
+
+// Writes a shape's function (once) and its march or normal (once each, as `use` needs them).
+// Its parts that don't depend on the point are found first (hoisted), so the body only
+// computes what changes from point to point.
+@(private)
+emit_shape :: proc(g: ^Gen, shape: ^Node, use: Op) -> ^ShapeFunction {
+	fn, ok := g.shapes[shape]
+	if !ok {
+		fn = new(ShapeFunction)
+		fn.id = len(g.shapes)
+		g.shapes[shape] = fn
+		seen: map[^Node]bool
+		collect_hoisted(g, shape, &fn.hoisted, &seen)
+		l: Locals
+		strings.builder_init(&l.sb)
+		params := strings.builder_make()
+		for h, i in fn.hoisted {
+			name := fmt.tprintf("a%d", i)
+			l.names[h] = name
+			fmt.sbprintf(&params, ", %s %s", GLSL_TYPE[h.type], name)
+		}
+		fn.params = strings.to_string(params)
+		was := g.in_shape
+		g.in_shape = true
+		value := emit_local(g, &l, shape)
+		g.in_shape = was
+		fmt.sbprintf(
+			&g.funcs,
+			"float shape_%d(vec3 q%s) {{\n%s\treturn %s;\n}}\n",
+			fn.id,
+			fn.params,
+			strings.to_string(l.sb),
+			value,
+		)
+	}
+	march, normal := shape_template_parts()
+	if use == .March && !fn.march {
+		fn.march = true
+		strings.write_string(
+			&g.funcs,
+			instantiate_shape_template(march, fn.id, fn.params, len(fn.hoisted)),
+		)
+	}
+	if use == .ShapeNormal && !fn.normal {
+		fn.normal = true
+		strings.write_string(
+			&g.funcs,
+			instantiate_shape_template(normal, fn.id, fn.params, len(fn.hoisted)),
+		)
+	}
+	return fn
+}
+
+// The march and normal parts of glsl/shape.glsl
+@(private)
+shape_template_parts :: proc() -> (march, normal: string) {
+	t := SHAPE_TEMPLATE
+	t = t[strings.index(t, "// Sphere tracing"):]
+	i := strings.index(t, "// normal\n")
+	assert(i >= 0, "vfx: glsl/shape.glsl lost its `// normal` line")
+	return t[:i], t[i + len("// normal\n"):]
+}
+
+// A part of glsl/shape.glsl for shape `id`, whose function takes `count` hoisted values
+// (declared by `params`) besides the point
+@(private)
+instantiate_shape_template :: proc(part: string, id: int, params: string, count: int) -> string {
+	args := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< count {
+		fmt.sbprintf(&args, ", a%d", i)
+	}
+	t, _ := strings.replace_all(part, "SHAPE_PARAMS", params, context.temp_allocator)
+	t, _ = strings.replace_all(t, "SHAPE_ARGS", strings.to_string(args), context.temp_allocator)
+	t, _ = strings.replace_all(t, "SHAPE", fmt.tprint(id), context.temp_allocator)
+	return t
+}
+
+// The call that evaluates a shape for a March, ShapeNormal or ShapeAt node: `args` are the
+// node's arguments (from the second on), `hoisted` the shape's hoisted values
+@(private)
+shape_call :: proc(
+	n: ^Node,
+	fn: ^ShapeFunction,
+	args: [MAX_ARGS]string,
+	hoisted: []string,
+) -> string {
+	extra := strings.builder_make(context.temp_allocator)
+	for h in hoisted {
+		fmt.sbprintf(&extra, ", %s", h)
+	}
+	#partial switch n.op {
+	case .March:
+		return fmt.tprintf(
+			"march_%d((%s).xyz, (%s).xyz, %s, %s, %d%s)",
+			fn.id,
+			args[1],
+			args[2],
+			args[3],
+			args[4],
+			n.count[0],
+			strings.to_string(extra),
+		)
+	case .ShapeNormal:
+		return fmt.tprintf(
+			"vec4(normal_%d((%s).xyz%s), 0.0)",
+			fn.id,
+			args[1],
+			strings.to_string(extra),
+		)
+	case .ShapeAt:
+		return fmt.tprintf("shape_%d((%s).xyz%s)", fn.id, args[1], strings.to_string(extra))
+	}
+	unreachable()
+}
+
+// Whether a node depends on point3(): a shape evaluated by March, ShapeNormal or ShapeAt
+// has a point of its own, so those depend on it only through their other arguments
+@(private)
+varies_with_point :: proc(g: ^Gen, n: ^Node) -> bool {
+	if v, ok := g.varies[n]; ok {
+		return v
+	}
+	v := n.op == .Point3
+	for i in (1 if is_shape_use(n.op) else 0) ..< n.nargs {
+		if varies_with_point(g, n.args[i]) {
+			v = true
+		}
+	}
+	g.varies[n] = v
+	return v
+}
+
+// The largest parts of a shape that don't depend on its point, in the order first met:
+// computed by the caller and passed to the shape's function. Constants stay in the function
+// (baked ones fold there), and so do arrays, which their readers address directly.
+@(private)
+collect_hoisted :: proc(g: ^Gen, n: ^Node, out: ^[dynamic]^Node, seen: ^map[^Node]bool) {
+	if n in seen {
+		return
+	}
+	seen[n] = true
+	if !varies_with_point(g, n) {
+		if !constant_only(n) && n.op != .ParamArray {
+			append(out, n)
+		}
+		return
+	}
+	for i in 0 ..< n.nargs {
+		collect_hoisted(g, n.args[i], out, seen)
+	}
+}
+
+// Whether a node is computed from constants alone
+@(private)
+constant_only :: proc(n: ^Node) -> bool {
+	if n.op == .Const {
+		return true
+	}
+	if n.nargs == 0 {
+		return false
+	}
+	for i in 0 ..< n.nargs {
+		if !constant_only(n.args[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // The GLSL for one node: statements written to `sb`, then the expression of its value (empty
@@ -635,9 +895,20 @@ node_code :: proc(
 			body = fmt.tprintf("hash12(vec2(%s))", args[0])
 		}
 	case .Noise:
-		body = fmt.tprintf("vnoise(%s)", args[0])
+		if n.args[0].type == .Vec4 {
+			body = fmt.tprintf("vnoise3((%s).xyz)", args[0])
+		} else {
+			body = fmt.tprintf("vnoise(%s)", args[0])
+		}
 	case .Fbm:
-		body = fmt.tprintf("fbm(%s, %d, %s, %s)", args[0], n.count[0], args[1], args[2])
+		body = fmt.tprintf(
+			"%s(%s, %d, %s, %s)",
+			"fbm3" if n.args[0].type == .Vec4 else "fbm",
+			fmt.tprintf("(%s).xyz", args[0]) if n.args[0].type == .Vec4 else args[0],
+			n.count[0],
+			args[1],
+			args[2],
+		)
 	case .Voronoi:
 		body = fmt.tprintf("voronoi(%s)", args[0])
 	case .VoronoiEdge:
@@ -1027,24 +1298,60 @@ node_code :: proc(
 			LIGHT_STRIDE,
 		)
 		body = "vec4(sum, 0.0)"
-	case .MarchSolid:
-		body = fmt.tprintf(
-			"march_solid(int(%s), (%s).xyz, (%s).xyz, %s, %s, %s, %d)",
-			args[0],
-			args[1],
-			args[2],
-			args[3],
-			args[4],
-			args[5],
-			n.count[0],
+	case .Point3:
+		assert(
+			g.in_shape,
+			"vfx: point3() is only defined inside a shape (march, shape_normal, shape_at)",
 		)
-	case .SolidNormal:
-		body = fmt.tprintf(
-			"vec4(solid_normal(int(%s), (%s).xyz, %s), 0.0)",
-			args[0],
-			args[1],
-			args[2],
-		)
+		body = "vec4(q, 0.0)"
+	case .Primitive3:
+		switch Primitive3(n.count[0]) {
+		case .Sphere:
+			body = fmt.tprintf("sd3_sphere((%s).xyz, %s)", args[0], args[1])
+		case .Box:
+			body = fmt.tprintf(
+				"sd3_box((%s).xyz, %s, %s)",
+				args[0],
+				xyz_of(n.args[1].type, args[1]),
+				args[2],
+			)
+		case .Cylinder:
+			body = fmt.tprintf(
+				"sd3_cylinder((%s).xyz, %s, %s, %s)",
+				args[0],
+				args[1],
+				args[2],
+				args[3],
+			)
+		case .Ellipsoid:
+			body = fmt.tprintf(
+				"sd3_ellipsoid((%s).xyz, %s)",
+				args[0],
+				xyz_of(n.args[1].type, args[1]),
+			)
+		case .Torus:
+			body = fmt.tprintf("sd3_torus((%s).xyz, %s, %s)", args[0], args[1], args[2])
+		case .Capsule:
+			body = fmt.tprintf("sd3_capsule((%s).xyz, %s, %s)", args[0], args[1], args[2])
+		}
+	case .SmoothMin:
+		body = fmt.tprintf("smin(%s, %s, %s)", args[0], args[1], args[2])
+	case .SmoothMax:
+		body = fmt.tprintf("smax(%s, %s, %s)", args[0], args[1], args[2])
+	case .Rotate3:
+		axes := [3]string{"x", "y", "z"}
+		body = fmt.tprintf("rot_%s(%s, %s)", axes[n.count[0]], args[0], args[1])
+	case .Repeat3:
+		body = fmt.tprintf("repeat3(%s, %s)", args[0], xyz_of(n.args[1].type, args[1]))
+	case .Choose:
+		// The function form (emit); main writes its own ifs (emit_local)
+		fmt.sbprintf(sb, "int k = int(%s); ", args[0])
+		for i in 2 ..< n.nargs {
+			fmt.sbprintf(sb, "if (k == %d) return %s; ", i - 1, args[i])
+		}
+		body = args[1]
+	case .March, .ShapeNormal, .ShapeAt:
+		unreachable() // emit and emit_local call shape_call
 	}
 	return
 }
@@ -1112,6 +1419,13 @@ binary_call :: proc(n: ^Node, fn, x, y: string) -> string {
 		return fmt.tprintf("%s(%s, %s)", fn, y, x)
 	}
 	return fmt.tprintf("%s(%s, %s)", fn, x, y)
+}
+
+// A float or a vec4's xyz as a vec3 (3D shapes' sizes)
+@(private)
+xyz_of :: proc(t: Type, s: string) -> string {
+	assert(t != .Vec2, "vfx: a 3D size is a float or a vec4 (xyz)")
+	return fmt.tprintf("vec3(%s)", s) if t == .Float else fmt.tprintf("(%s).xyz", s)
 }
 
 @(private)

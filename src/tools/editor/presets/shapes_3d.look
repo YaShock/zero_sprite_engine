@@ -1,0 +1,39 @@
+// Shapes in 3D: a twisted, perforated column with a ring melted onto it, bumpy, sphere
+// traced per pixel (march) through a fixed camera; its normal and occlusion come from the
+// same shape, which is a distance in terms of point3.
+size 320 320
+param spin = 0.6 in [0, 3]
+param twist = 1.5 in [0, 4]
+param melt = 0.15 in [0.01, 0.5]
+param holes = 0.1 in [0, 0.14]
+param bumps = 0.06 in [0, 0.2]
+param base = #d08a48
+param vein = #3a6ad0
+
+let c = coord / 160
+let origin = [0, 0, -3.2, 0]
+let ray = [c.x, -c.y, 1.8, 0]
+let dir = ray / length(ray)
+let pix = px / 160 / 1.8
+
+// The shape, in its own space, turning
+let p = rotate_y(point3, time * spin)
+let box = sd_box3(rotate_y(p, p.y * twist), [0.32, 0.85, 0.32, 0], 0.06)
+let column = smooth_subtract(box, sd_sphere(repeat3(p, 0.3), holes), 0.03)
+let ring = sd_torus(rotate_x(p, 1.1), 0.62, 0.12)
+let body = smooth_union(column, ring, melt) + (fbm(p * 5, 3) - 0.5) * bumps
+// Bending and bumps stretch distances: scaled down so that no step passes the surface
+let shape = body * 0.6
+
+let hit = march(shape, origin, dir, 1.5, pix, 80)
+let pos = origin + dir * hit.x
+let n = shape_normal(shape, pos)
+let light = [0.55, 0.65, -0.52, 0]
+let diffuse = saturate(dot(n, light))
+let half = light - dir
+let spec = pow(saturate(dot(n, half / length(half))), 30) * 0.5
+// Occlusion: how far the shape is a little way out along the normal (0.6: its scale)
+let occlusion = saturate(shape_at(shape, pos + n * 0.12) / (0.12 * 0.6))
+let tint = smoothstep(0.45, 0.62, fbm(rotate_y(pos, time * spin) * 3, 4))
+let color = shade(mix(base, vein, tint), (0.12 + 0.88 * diffuse) * (0.35 + 0.65 * occlusion))
+mask(color + [spec, spec, spec, 0], hit.y)

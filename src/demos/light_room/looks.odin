@@ -378,7 +378,8 @@ shadow_buffer_look :: proc() -> ^fx.Node {
 // (OBJECT_RECORD values): its quad on screen | center (xyz) and bounding radius | rows of the
 // rotation from room to object space, their w the solid's kind, the pattern and the mask of
 // lights in reach | the solid's size | color A (rgb) and pattern scale | color B (rgb) and
-// seed | specular, shininess. The solid is sphere traced in its own space (fx.march_solid);
+// seed | specular, shininess. The solid is sphere traced in its own space (fx.march of
+// solid_shape);
 // each object is shaded by its NEIGHBORS nearest occluders, listed per record in the
 // `neighbors` data array. With `mirror` it draws the object as the floor reflects it, for the
 // reflection's layer (the view of the mirrored camera, see `reflected`).
@@ -389,6 +390,59 @@ Pattern :: enum {
 	Bands,
 	Rust, // patches of rust on steel (col_a), the props'
 	Plain, // col_a only
+}
+
+// The shape of an object of any kind (a Solid as a float, from its record) and size, as a
+// function of the point in its own space: one shape for all the kinds, so that every object
+// is drawn by one shader, and only the kind's case is computed (fx.choose)
+solid_shape :: proc(kind, size: ^fx.Node) -> ^fx.Node {
+	q := fx.point3()
+	x, y, z, w :=
+		component(size, "x"), component(size, "y"), component(size, "z"), component(size, "w")
+	box := fx.sd_box3(q, size, w)
+
+	// Blob: four spheres placed by the seed y within x, melted together; it stays within 1.7 x
+	// of its center
+	blob: ^fx.Node
+	for i in 0 ..< 4 {
+		n := fx.add(y, f32(i) * 7.13) if i > 0 else y
+		spread :: proc(n: ^fx.Node, axis: f32, scale: ^fx.Node) -> ^fx.Node {
+			hashed := fx.fract(fx.mul(fx.sin(fx.mul(axis, n)), 43758.5453))
+			return fx.mul(fx.mul(fx.sub(hashed, 0.5), 1.1), scale)
+		}
+		center := fx.rgba(spread(n, 1, x), spread(n, 1.7, x), spread(n, 2.3, x), 0)
+		grain := fx.fract(fx.mul(fx.sin(fx.mul(n, 3.1)), 9631.7))
+		sphere := fx.sub(fx.length(fx.sub(q, center)), fx.mul(x, fx.add(0.42, fx.mul(0.2, grain))))
+		blob = sphere if blob == nil else fx.smooth_union(blob, sphere, fx.mul(0.35, x))
+	}
+
+	// Twisted: the box turned around y by 1.2 radians from its middle to each end. Twisting
+	// stretches distances, so the step is shortened (enough for boxes at least 1.5 times as
+	// tall as wide).
+	turn := fx.div(fx.mul(component(q, "y"), 1.2), y)
+	twisted := fx.mul(fx.sd_box3(fx.rotate_y(q, turn), size, w), 0.6)
+
+	// Carved: the box with three round tunnels through its middle, along x, y and z, their
+	// rims rounded
+	tunnels := fx.min(
+		fx.min(fx.length(fx.swizzle(q, "xy")), fx.length(fx.swizzle(q, "yz"))),
+		fx.length(fx.swizzle(q, "xz")),
+	)
+	holes := fx.sub(tunnels, fx.mul(0.55, fx.min(x, fx.min(y, z))))
+	carved := fx.smooth_subtract(box, holes, 0.04)
+
+	return fx.choose(
+		kind,
+		fx.sd_sphere(q, x),
+		box,
+		fx.sd_cylinder(q, x, y, w),
+		fx.sd_ellipsoid(q, size),
+		fx.sd_torus(q, x, y),
+		fx.sd_capsule3(q, x, y),
+		blob,
+		twisted,
+		carved,
+	)
 }
 
 object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
@@ -411,11 +465,12 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	local_dir := to_object(r0, r1, r2, ray.dir)
 	// The bound grown by two pixels at its distance, for the anti-aliased outline
 	bound := fx.add(component(c, "w"), fx.mul(fx.mul(fx.length(from_center), pix), 2))
-	march := fx.march_solid(kind, local_origin, local_dir, size, bound, pix, MARCH_STEPS)
+	shape := solid_shape(kind, size)
+	march := fx.march(shape, local_origin, local_dir, bound, pix, MARCH_STEPS)
 	t := component(march, "x")
 
 	local := fx.add(local_origin, fx.mul(local_dir, t))
-	n := fx.solid_normal(kind, local, size)
+	n := fx.shape_normal(shape, local)
 	normal := fx.sum(
 		fx.mul(xyz(r0), component(n, "x")),
 		fx.mul(xyz(r1), component(n, "y")),

@@ -29,9 +29,11 @@ descriptions.
   pass `odin check` inside `nix develop`.
 - Commit only when the user asks.
 
-## Splitting work into several commits
+## Formatting goes with the change
 
-Keep pure reformatting in its own commit, before the change, so the change's diff shows only
-what it does: format the previous commit's version of each file, commit that, then commit the
-real change on top. Each commit gets its own changelog entry; a formatting-only one says that it
-changes no code and needs no measurements of its own.
+Format every `.odin` file the change touches (the `odin-format` skill) and commit the formatting
+together with the change, in one commit, even when a file wasn't formatted before and the first
+formatting rewraps lines the change didn't touch. Don't split reformatting into a commit of its
+own. When the formatting makes the diff much larger than the change, say so in the commit body
+and in the changelog entry (which file was formatted for the first time), so the size is
+expected.

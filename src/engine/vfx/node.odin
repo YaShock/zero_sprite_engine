@@ -112,9 +112,18 @@ Op :: enum u8 {
 	CapsuleShadows,
 	CapsuleOcclusion,
 	HazeLights,
-	MarchSolid,
-	SolidNormal,
 	Camera, // count[0]: which of the camera's values (camera_value)
+	// 3D shapes: distances as functions of point3()
+	Point3,
+	Primitive3, // count[0]: which (Primitive3)
+	SmoothMin,
+	SmoothMax,
+	Rotate3, // count[0]: the axis
+	Repeat3,
+	Choose,
+	March, // count[0]: steps
+	ShapeNormal,
+	ShapeAt,
 }
 
 MAX_ARGS :: 10
@@ -495,13 +504,13 @@ hash :: proc(v: Expr, loc := #caller_location) -> ^Node {return origin(
 		new_node(.Hash, .Float, v),
 		loc,
 	)}
-// Smooth value noise, one feature per unit.
+// Smooth value noise, one feature per unit; of a 3D point (vec4) too.
 noise :: proc(p: Expr, loc := #caller_location) -> ^Node {return origin(
 		new_node(.Noise, .Float, p),
 		loc,
 	)}
 // Fractal Brownian motion: `octaves` layers of noise, each `lacunarity` times denser
-// and `gain` times weaker than the previous one.
+// and `gain` times weaker than the previous one; of a 3D point (vec4) too.
 fbm :: proc(
 	p: Expr,
 	octaves := 5,
@@ -1187,41 +1196,156 @@ haze_lights :: proc(
 	return origin(new_node(.HazeLights, .Vec4, ray_origin, dir, far, lights, count, core), loc)
 }
 
-// Kinds of solid for march_solid and solid_normal, centered at the origin of their own space;
-// `size` means: Sphere (radius), Box (half sizes xyz, edge rounding w), Cylinder along y
-// (radius x, half height y, edge rounding w), Ellipsoid (radii xyz), Torus around y (radius
-// x, tube y), Capsule along y (radius x, half length y), Blob (four spheres melted together:
-// scale x, seed y; within 1.7 x of its center), Twisted (a Box twisted around y by 1.2
-// radians from its middle to each end; at least 1.5 times as tall as wide), Carved (a Box
-// with three round tunnels through it).
-Solid :: enum {
+// ---------------------------------------------------------------------------------------
+// 3D shapes: a shape is a float expression of point3(), the position in the shape's own space
+// (a vec4 with w 0, in meters), giving the signed distance to its surface: negative inside.
+// Shapes are built by passing points through the primitives below, combining distances
+// (min, max, smooth_union, smooth_subtract, smooth_intersect, choose) and moving or bending
+// the point before it reaches a primitive (sub, rotate_x/y/z, repeat3, abs; noise(point) and
+// fbm(point) for displacement). march, shape_normal and shape_at evaluate a shape: the code
+// generator makes it a GLSL function of the point, and what in the shape doesn't depend on
+// the point (instance records, params, the camera) is computed once per pixel and passed in.
+
+// The position in a shape's own space (vec4, w 0): only inside a shape that march,
+// shape_normal or shape_at evaluates.
+point3 :: proc(loc := #caller_location) -> ^Node {
+	return origin(new_node(.Point3, .Vec4), loc)
+}
+
+// The primitives' kinds (count[0] of a Primitive3 node, and the prelude's sd3_* functions)
+@(private)
+Primitive3 :: enum {
 	Sphere,
 	Box,
 	Cylinder,
 	Ellipsoid,
 	Torus,
 	Capsule,
-	Blob,
-	Twisted,
-	Carved,
 }
 
-// Sphere tracing of a solid (kind: a Solid as a float, so it can come from a param or an
-// instance record) along a ray (origin and unit dir in the solid's space), within its
-// bounding sphere of radius `bound`, in at most `steps` steps. Returns x = distance to the
-// hit (on a miss, to where the ray passed closest), y = coverage of the pixel (1 on a hit;
-// near the outline, from the closest pass and `pix`, the angle of one pixel), z = 1 on a hit.
-march_solid :: proc(
-	kind, ray_origin, dir, size, bound, pix: Expr,
+@(private)
+primitive3 :: proc(kind: Primitive3, args: ..Expr) -> ^Node {
+	assert(type_of_expr(args[0]) == .Vec4, "vfx: a 3D shape's point is a vec4 (w 0)")
+	n := new_node(.Primitive3, .Float, ..args)
+	n.count = {int(kind), 0}
+	return n
+}
+
+// Distance from p to a sphere of `radius` around the origin.
+sd_sphere :: proc(p, radius: Expr, loc := #caller_location) -> ^Node {
+	return origin(primitive3(.Sphere, p, radius), loc)
+}
+// Distance from p to a box of half sizes `half` (xyz) around the origin, its edges rounded
+// by `rounding` (within the half sizes).
+sd_box3 :: proc(p, half: Expr, rounding: Expr = f32(0), loc := #caller_location) -> ^Node {
+	return origin(primitive3(.Box, p, half, rounding), loc)
+}
+// Distance from p to a cylinder along y, its edges rounded by `rounding`.
+sd_cylinder :: proc(
+	p, radius, half_height: Expr,
+	rounding: Expr = f32(0),
+	loc := #caller_location,
+) -> ^Node {
+	return origin(primitive3(.Cylinder, p, radius, half_height, rounding), loc)
+}
+// Approximate distance from p to an ellipsoid of `radii` (xyz).
+sd_ellipsoid :: proc(p, radii: Expr, loc := #caller_location) -> ^Node {
+	return origin(primitive3(.Ellipsoid, p, radii), loc)
+}
+// Distance from p to a torus lying in the xz plane: `radius` to the middle of its tube.
+sd_torus :: proc(p, radius, tube: Expr, loc := #caller_location) -> ^Node {
+	return origin(primitive3(.Torus, p, radius, tube), loc)
+}
+// Distance from p to a capsule along y: a segment from -half_length to half_length, grown
+// by `radius`.
+sd_capsule3 :: proc(p, radius, half_length: Expr, loc := #caller_location) -> ^Node {
+	return origin(primitive3(.Capsule, p, radius, half_length), loc)
+}
+
+// The union of two shapes with the seam rounded over a width k (polynomial smooth minimum).
+smooth_union :: proc(a, b, k: Expr, loc := #caller_location) -> ^Node {
+	return origin(new_node(.SmoothMin, .Float, a, b, k), loc)
+}
+// The intersection of two shapes with the seam rounded over a width k (smooth maximum).
+smooth_intersect :: proc(a, b, k: Expr, loc := #caller_location) -> ^Node {
+	return origin(new_node(.SmoothMax, .Float, a, b, k), loc)
+}
+// Shape a with shape b cut out of it, the rim rounded over a width k.
+smooth_subtract :: proc(a, b, k: Expr, loc := #caller_location) -> ^Node {
+	return origin(new_node(.SmoothMax, .Float, a, neg(b), k), loc)
+}
+
+// A point turned around the x, y or z axis by `angle` radians (right-handed: from y to z,
+// from z to x, from x to y). Turning the point by -angle turns the shape by angle; an angle
+// that depends on the point bends the shape (twist: rotate_y(p, y * rate)).
+rotate_x :: proc(p, angle: Expr, loc := #caller_location) -> ^Node {
+	return origin(rotate3(0, p, angle), loc)
+}
+rotate_y :: proc(p, angle: Expr, loc := #caller_location) -> ^Node {
+	return origin(rotate3(1, p, angle), loc)
+}
+rotate_z :: proc(p, angle: Expr, loc := #caller_location) -> ^Node {
+	return origin(rotate3(2, p, angle), loc)
+}
+
+@(private)
+rotate3 :: proc(axis: int, p, angle: Expr) -> ^Node {
+	assert(type_of_expr(p) == .Vec4, "vfx: rotate_x/y/z turn a 3D point (vec4)")
+	n := new_node(.Rotate3, .Vec4, p, angle)
+	n.count = {axis, 0}
+	return n
+}
+
+// A point folded into the cell of a grid (`period` apart: a float, or xyz for each axis)
+// around the origin, so that a shape built on it repeats endlessly.
+repeat3 :: proc(p, period: Expr, loc := #caller_location) -> ^Node {
+	assert(type_of_expr(p) == .Vec4, "vfx: repeat3 folds a 3D point (vec4)")
+	return origin(new_node(.Repeat3, .Vec4, p, period), loc)
+}
+
+// The value of the case `index` picks (0, 1, ...; anything else picks the first), computing
+// only that one: e.g. one shape per kind, the kind read from an instance record, so that
+// objects of every kind share one shader.
+choose :: proc(index: Expr, cases: ..Expr, loc := #caller_location) -> ^Node {
+	assert(len(cases) > 0 && len(cases) < MAX_ARGS, "vfx: choose takes 1 to MAX_ARGS - 1 cases")
+	type := type_of_expr(cases[0])
+	for c in cases[1:] {
+		assert(type_of_expr(c) == type, "vfx: choose's cases have one type")
+	}
+	n := new_node(.Choose, type, index)
+	for c, i in cases {
+		n.args[i + 1] = to_node(c)
+	}
+	n.nargs = len(cases) + 1
+	return origin(n, loc)
+}
+
+// Sphere tracing of a shape along a ray (origin and unit dir in the shape's space), within a
+// sphere of radius `bound` around the shape's origin, in at most `steps` steps. Returns x =
+// distance to the hit (on a miss, to where the ray passed closest), y = coverage of the pixel
+// (1 on a hit; near the outline, from the closest pass and `pix`, the angle of one pixel), z
+// = 1 on a hit. Shapes whose distance is stretched (bent or displaced) should be scaled down
+// so that a step never passes the surface.
+march :: proc(
+	shape, ray_origin, dir, bound, pix: Expr,
 	steps := 40,
 	loc := #caller_location,
 ) -> ^Node {
-	n := new_node(.MarchSolid, .Vec4, kind, ray_origin, dir, size, bound, pix)
+	assert(type_of_expr(shape) == .Float, "vfx: a shape is a float (distance)")
+	n := new_node(.March, .Vec4, shape, ray_origin, dir, bound, pix)
 	n.count = {steps, 0}
 	return origin(n, loc)
 }
 
-// The outward unit normal of a solid (as for march_solid) at p, in its space; w 0.
-solid_normal :: proc(kind, p, size: Expr, loc := #caller_location) -> ^Node {
-	return origin(new_node(.SolidNormal, .Vec4, kind, p, size), loc)
+// The outward unit normal of a shape at `at` (a point in its space; its distance's gradient,
+// by tetrahedral differences); w 0.
+shape_normal :: proc(shape, at: Expr, loc := #caller_location) -> ^Node {
+	assert(type_of_expr(shape) == .Float, "vfx: a shape is a float (distance)")
+	return origin(new_node(.ShapeNormal, .Vec4, shape, at), loc)
+}
+
+// A shape's distance at `at` (a point in its space), e.g. to probe how near it is.
+shape_at :: proc(shape, at: Expr, loc := #caller_location) -> ^Node {
+	assert(type_of_expr(shape) == .Float, "vfx: a shape is a float (distance)")
+	return origin(new_node(.ShapeAt, .Float, shape, at), loc)
 }

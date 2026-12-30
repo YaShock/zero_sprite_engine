@@ -19,6 +19,10 @@ VERTEX_INSTANCED_SHADER :: #load("glsl/vertex_instanced.glsl", string)
 @(private)
 PRELUDE :: #load("glsl/prelude.glsl", string)
 
+// The sphere tracing and normal written for each shape a look evaluates (emit_shape).
+@(private)
+SHAPE_TEMPLATE :: #load("glsl/shape.glsl", string)
+
 // The first line of an instanced look's fragment shader after the header, so that the right
 // vertex shader can be told from the source alone (see vertex_shader_of).
 @(private)
@@ -26,7 +30,8 @@ INSTANCED_MARKER :: "// instanced look\n"
 
 // The vertex shader a generated fragment shader is linked with.
 vertex_shader_of :: proc(fragment_source: string) -> string {
-	if len(fragment_source) > len(FRAGMENT_HEADER) && strings.has_prefix(fragment_source[len(FRAGMENT_HEADER):], INSTANCED_MARKER) {
+	if len(fragment_source) > len(FRAGMENT_HEADER) &&
+	   strings.has_prefix(fragment_source[len(FRAGMENT_HEADER):], INSTANCED_MARKER) {
 		return VERTEX_INSTANCED_SHADER
 	}
 	return VERTEX_SHADER
@@ -47,11 +52,26 @@ PARAMS_BATCHED :: "#define u_p(i) u_inst[v_params + (i)]\n"
 batched_source :: proc(source: string, allocator := context.allocator) -> string {
 	i := strings.index(source, PARAMS_SINGLE)
 	assert(i >= 0, "vfx: header.glsl lost its u_p definition")
-	return strings.concatenate({source[:i], PARAMS_BATCHED, source[i + len(PARAMS_SINGLE):]}, allocator)
+	return strings.concatenate(
+		{source[:i], PARAMS_BATCHED, source[i + len(PARAMS_SINGLE):]},
+		allocator,
+	)
 }
 
-// A complete shader that only declares the inputs and helpers, for checking the library on
-// its own (see engine.check_glsl_library).
+// A complete shader that only declares the inputs and helpers, plus the shape template for
+// one shape, for checking the library on its own (see engine.check_glsl_library).
 library_test_source :: proc(allocator := context.temp_allocator) -> string {
-	return strings.concatenate({FRAGMENT_HEADER, PRELUDE, "\nvoid main() { finalColor = vec4(0.0); }\n"}, allocator)
+	march, normal := shape_template_parts()
+	params := ", float a0"
+	return strings.concatenate(
+		{
+			FRAGMENT_HEADER,
+			PRELUDE,
+			"float shape_0(vec3 q, float a0) { return sd3_sphere(q, a0); }\n",
+			instantiate_shape_template(march, 0, params, 1),
+			instantiate_shape_template(normal, 0, params, 1),
+			"\nvoid main() { finalColor = march_0(vec3(0.0), vec3(0.0, 0.0, 1.0), 1.0, 0.01, 8, 0.5) + vec4(normal_0(vec3(1.0), 0.5), 0.0); }\n",
+		},
+		allocator,
+	)
 }

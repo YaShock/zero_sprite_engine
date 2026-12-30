@@ -11,7 +11,7 @@ This document looks at how well Zero Sprite Engine suits 3D procedural games, wh
 
 ## How 3D works today
 
-Light Room (`src/demos/light_room/`) draws every object in a quad covering its projected bounding box. The object's look casts the camera ray through each pixel and finds the surface itself: the room and the logo in closed form, the other solids by sphere tracing (`march_solid` in `vfx/glsl/prelude.glsl`). The CPU does the rest:
+Light Room (`src/demos/light_room/`) draws every object in a quad covering its projected bounding box. The object's look casts the camera ray through each pixel and finds the surface itself: the room and the logo in closed form, the other solids by sphere tracing (`vfx.march` of a shape, see phase 2 below). The CPU does the rest:
 
 - the camera and the projection of each object's bounding box onto the screen (`camera_looking`, `project`, `screen_quad`);
 - passing the camera to every look as parameters, rewritten on every entity each frame (`set_camera`, `set_shared`);
@@ -33,7 +33,7 @@ The engine provides the building blocks (ray-cast nodes, parameter arrays, buffe
 
 3. **Every object is an isolated distance field in its own quad.** A look only knows its own solid, so the engine can't do smooth blending between objects, objects merging into terrain, or exact shadows and occlusion from other objects. Light Room approximates shadows and occlusion with capsules (`capsule_shadows`, `capsule_occlusion`) that the CPU picks for each object every frame. There is no scene representation on the GPU that any pixel can query: no object buffer, no grid or BVH, no baked scene distance field.
 
-4. **The look language is 2D.** Every node is a function of a 2D position `p`; 3D exists as special ray-cast nodes on top of that. Solids are a fixed list of 9 kinds (`Solid` in `vfx/node.odin`), hard-coded as an `if` chain in `sd_solid` in the GLSL library. A game can't describe a new shape in looks (union, smooth minimum, repetition, displacement by 3D noise, twisting); it has to edit the GLSL library, which defeats the purpose for procedural 3D content.
+4. **The look language is 2D.** Every node is a function of a 2D position `p`; 3D exists as special ray-cast nodes on top of that. Solids were a fixed list of 9 kinds (`Solid` in `vfx/node.odin`), hard-coded as an `if` chain in `sd_solid` in the GLSL library. A game couldn't describe a new shape in looks (union, smooth minimum, repetition, displacement by 3D noise, twisting); it had to edit the GLSL library, which defeats the purpose for procedural 3D content. *Done in phase 2:* composable shapes and `march` (see "Progress on phase 2").
    *Needed:* 3D distance-field nodes and operations, plus a `march(subtree)` node. The code generator already turns subtrees into functions it can evaluate at other positions (`at`, `lit`, `shatter`), so `march` fits the existing model.
 
 5. **No meshes.** The vertex shader draws four vertices without attributes (`vfx/glsl/vertex.glsl`). Ray marching per pixel per quad doesn't scale to terrain, open worlds or long view distances, and overlapping quads all march, so overdraw multiplies the cost. The usual procedural answer is to turn distance fields into meshes (marching cubes, surface nets) in chunks with levels of detail. Everything that depends on is missing: vertex and index buffers, a mesh pipeline, chunk streaming.
@@ -171,10 +171,19 @@ Done:
 
 - **Edges in any order** (`set_layer_samples`, `vfx.depth(..., write = false)`). A multisampled depth layer is drawn into an image with 2, 4 or 8 samples per pixel and its own depth, resolved, and laid over the screen. A depth look covers as many samples as its coverage says, those farthest along the coverage's derivatives (`cover_samples` in the prelude), and writes them as if it covered the whole pixel, so depth decides per sample and its edges come out right in any order; lines thinner than a pixel keep their weight. Translucent looks (Light Room's water, drops, fans and corals) are tested at their depth without writing it, and a sorted multisampled layer draws the looks that write depth first, then the rest back to front. Light Room's objects and reflection layers have 8 samples: their objects are one instanced draw per view instead of up to 12 buckets between the letters, the jet and the plants. Its frames stay within 2% of before in all but a few dozen pixels, and drawing the layer unsorted changes nothing outside the translucent looks (75, 130 and 15 pixels changed without multisampling). The GPU takes about 5% longer. Where two surfaces cross inside a pixel, the crossing is still aliased: `gl_FragDepth` is one value per pixel.
 
+### Progress on phase 2
+
+Phase 2 gives the look language a 3D domain. Done:
+
+- **Composable 3D shapes and `march`** (`vfx/node.odin`, `codegen.odin`, `glsl/shape.glsl`). A shape is a float expression of `point3()`, the point in the shape's own space: primitives take a point (`sd_sphere`, `sd_box3`, `sd_cylinder`, `sd_ellipsoid`, `sd_torus`, `sd_capsule3`), distances combine (`min`, `max`, `smooth_union`, `smooth_subtract`, `smooth_intersect`), and the point is moved, turned, bent, repeated or displaced before it reaches them (`sub`, `rotate_x`/`y`/`z`, `repeat3`, `noise` and `fbm` of a 3D point). `march(shape, origin, dir, bound, pix, steps)` sphere traces it, and `shape_normal` and `shape_at` evaluate it at a point. The code generator makes each shape a function of its point, straight-line like `main`, with a march and a normal written for it from a template; the parts of the shape that don't depend on the point (instance records, params, the camera) are computed once per pixel and passed in, so a step only computes what changes along the ray. `choose(index, cases...)` computes only the case it picks, so shapes chosen per instance still share one shader.
+  The fixed `Solid` kinds and `sd_solid` are gone from the engine: Light Room's nine kinds are compositions in its own `looks.odin` (`solid_shape`, one `choose` over them; the blob is four spheres melted together, the twisted box a box with its point turned around y by its height, the carved box a box with three tunnels subtracted), and its frames are identical. The look scripts have the new nodes, and the editor's `shapes_3d` preset is a twisted, perforated column with a ring melted onto it and bumps from 3D noise, marched through a fixed camera, shaded with its own normal and with occlusion probed by `shape_at`.
+
 Next:
 
-- **Light culling.** A light buffer in a storage buffer, with the lights culled per screen tile or cluster, for more lights than a uniform block holds and looks that loop only over the lights near them (Light Room's light masks per object do this by hand).
-- **The 3D look domain** (phase 2): composable 3D shapes in the look language (union, smooth minimum, repetition, displacement by 3D noise) in place of the fixed `Solid` kinds, and a `march(shape)` node built on the code generator's functions for re-evaluated subtrees.
+- **A 3D preview in the editor**: an orbit camera for shapes, so a shape is authored without writing the camera ray by hand (the `shapes_3d` preset does it in script).
+- **2D looks as surface materials**: a shape's surface given a uv (planar, triplanar or from the primitive) so that any 2D look colors it, the "mixing the two" step above.
+- **Shadows and occlusion from the shapes themselves**: soft shadows marched against a shape (`shape_at` along the ray to the light) where Light Room now uses capsules.
+- **Light culling** (from phase 1). A light buffer in a storage buffer, with the lights culled per screen tile or cluster, for more lights than a uniform block holds and looks that loop only over the lights near them (Light Room's light masks per object do this by hand). It waits for scenes with many lights: Light Room's first scene has five that each reach the whole room, and the deep scene nine short-range ones.
 
 ### Risks
 

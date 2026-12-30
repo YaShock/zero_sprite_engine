@@ -10,7 +10,55 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Draw depth layers multisampled so their edges need no sorting
+## Add composable 3D shapes and a march node
+
+The look language gets a 3D domain (phase 2 of `docs/3D_TRANSITION.md`). Until now, solids were a fixed list of nine kinds (`vfx.Solid`) hard-coded in the prelude's `sd_solid`, so a new shape meant editing the GLSL library.
+
+- A shape is a float expression of `vfx.point3()`, the point in its own space (a vec4, w 0): primitives take a point (`sd_sphere`, `sd_box3`, `sd_cylinder`, `sd_ellipsoid`, `sd_torus`, `sd_capsule3`, through the prelude's `sd3_*`), distances combine with `min`/`max`, `smooth_union`, `smooth_subtract` and `smooth_intersect` (`smin`/`smax`), and the point is moved, turned, bent, repeated or displaced before it reaches them (`sub`, `rotate_x`/`y`/`z`, `repeat3`, and `noise`/`fbm` of a vec4, the prelude's new `vnoise3`/`fbm3`).
+- `march(shape, origin, dir, bound, pix, steps)` sphere traces a shape, and `shape_normal`/`shape_at` evaluate it at a point. The code generator makes each shape a function `shape_<k>(vec3 q, ...)` (`emit_shape`) and writes its `march_<k>` and `normal_<k>` from the new template `glsl/shape.glsl`; the largest parts of the shape that don't depend on the point (`varies_with_point`, `collect_hoisted`: instance records, params, the camera, but not constants, so baked ones still fold) are computed once per pixel and passed in, so a step computes only what changes along the ray.
+- `choose(index, cases...)` computes only the case it picks (an if-chain), so shapes picked per instance still share one shader.
+- `march_solid`, `solid_normal`, `vfx.Solid` and `sd_solid` are gone. Light Room's nine kinds are compositions in its own `looks.odin` (`solid_shape`: one `choose`, the blob four spheres melted together, the twisted box a box whose point is turned around y by its height, the carved box a box with three tunnels subtracted), and its `Solid` enum keeps the engine's order, so its rooms are the same.
+- The look scripts have the new nodes (`noise` and `fbm` take 3D points; `src/engine/vfx/script.odin` is formatted with odinfmt for the first time, which rewraps its builtin table, one line per builtin until now, so most of its diff is formatting), and the editor has a `shapes_3d` preset: a twisted, perforated column with a ring melted onto it and bumps from 3D noise, marched through a fixed camera, with occlusion probed by `shape_at`. `editor --check` compiles it, and the library check now compiles the shape template for one shape too.
+- Frames are identical in every demo (Light Room's three scenes outside the frame-rate text; the stress test outside its text). A look marching a shape inside `lit` and `at`, which evaluate it from GLSL functions of their own, draws as expected. Every demo and the editor type-check, also for Windows.
+
+Measured alternately with 6c3f05c in one session, headless on the NVIDIA GPU, in the order old, new, new, old. The GPU stayed at a high clock this time (Light Room 1.6–2.4 ms against 3.2–3.5 in the last entry), and its time still moved by 20–30% between runs of the same build (Light Room's old runs 1.63 and 2.12 ms, Breakout's new ones 0.48 and 0.63).
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 73.4 | 13.08 / 21.90 / 29.97 | 6 | 0.55 | 95% | 47 | 0 (72 from manifest in 14–15 ms) |
+| Tower defense | 57.9 | 16.95 / 22.92 / 46.52 | 2 | 0.21 | 93% | 65 | 0 (84 from manifest in 19–20 ms) |
+| Galcon | 54.2 | 17.91 / 28.65 / 44.93 | 4 | 0.64 | 95% | 49 | 0 (87 from manifest in 14–18 ms) |
+| AlgoGame | 46.0 | 21.23 / 29.80 / 48.89 | 1 | 1.57 | 95% | 100 | 0 (72 from manifest in 13–15 ms) |
+| Light Room | 33.2 | 29.51 / 41.42 / 51.12 | 0 | 2.19 | 97% | 265 | 0 (34 from manifest in 19–24 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.29 ms, `brick_look` 0.20 ms; Tower defense: `enemy_look` 0.08 ms, `boulder_look` 0.03 ms; Galcon: `space_look` 0.46 ms, `planet_look` 0.16 ms; AlgoGame: `unless_hidden` 0.38 ms, `light_splats_look` 0.31 ms, `jelly_look` 0.27 ms; Light Room: `object_look` 0.57 ms, `logo_look` 0.42 ms, `room_look` 0.36 ms.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 72.1 → 73.4 (+2%) | 0.70 → 0.55 (-21%) | 0.162 → 0.166 (+2%) | 0.190 → 0.190 | 12.35 → 12.13 (-2%) | 40 → 47 (+18%) |
+| Tower defense | 57.2 → 57.9 (+1%) | 0.17 → 0.21 (+20%) | 0.065 → 0.069 (+5%) | 0.251 → 0.253 (+1%) | 15.38 → 15.27 (-1%) | 54 → 65 (+19%) |
+| Galcon | 57.2 → 54.2 (-5%) | 0.61 → 0.64 (+5%) | 0.199 → 0.204 (+3%) | 0.305 → 0.325 (+7%) | 15.46 → 16.44 (+6%) | 41 → 49 (+20%) |
+| Stress test | 34.0 → 33.5 (-2%) | 1.98 → 1.67 (-15%) | 0.429 → 0.447 (+4%) | 2.306 → 2.301 | 25.59 → 26.05 (+2%) | 86 → 124 (+44%) |
+| AlgoGame | 46.8 → 46.0 (-1%) | 1.62 → 1.57 (-3%) | 2.278 → 2.329 (+2%) | 0.764 → 0.774 (+1%) | 16.93 → 17.19 (+2%) | 92 → 100 (+9%) |
+| Light Room | 33.9 → 33.2 (-2%) | 1.87 → 2.19 (+17%) | 2.138 → 2.150 (+1%) | 0.548 → 0.561 (+2%) | 25.75 → 26.32 (+2%) | 302 → 265 (-12%) |
+
+Light Room's objects are the only looks whose shader changed in substance: they now compute every kind's point-independent values (the blob's centers among them) once per pixel and pass 17 values into the march, instead of five. Their GPU time, against the looks this change doesn't touch: `object_look` / (`logo_look` + `room_look`) was 0.50–0.78 in this round and an earlier one of Light Room alone, both builds overlapping. Three more rounds of 15 s each with a still camera (`ROOM_CAMERA=still`, so that the objects cover the same pixels in every run): `object_look` 0.351, 0.408, 0.335 ms before, 0.298, 0.327, 0.309 ms after, and the ratio 0.420 before, 0.430 after. So the objects cost the same, and the 17% in the table is the clock.
+
+Startup is higher because every shader's source changed (the prelude did): the manifests keep the earlier sources, compiled at startup, until they have gone unused for five runs (Breakout 72 entries, 36 used).
+
+Stress test, the average of two runs (6c3f05c in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 21.0 | 26.1 (25.3) | 33.5 (32.5) |
+| 2. animated | 800 | 16.5 | 27.6 (27.4) | 33.7 (35.2) |
+| 3. movers and lights | 1,160 | 10.3 | 29.5 (29.1) | 36.5 (37.2) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 31.6 (31.0) | 53.0 (44.1) |
+| 5. double load | 1,860 | 26.1 | 33.7 (33.0) | 46.0 (53.3) |
+
+Over the whole run: draw calls per frame 604 → 605; GPU 1.98 → 1.67 ms.
+
+## 6c3f05c — Draw depth layers multisampled so their edges need no sorting
 
 A depth layer's edge pixels write depth too, so until now it still needed back-to-front order for its edges, and Light Room split its objects into buckets between the letters, the jet and the plants in depth, one draw each. Depth layers can now be multisampled, which makes edges right in any order:
 
