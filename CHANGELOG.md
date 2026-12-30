@@ -10,7 +10,51 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Trace Light Room's shadows through a global 3D scene
+## Take Light Room's ambient occlusion from the 3D scene
+
+Light Room's objects and room take their ambient occlusion from the engine's 3D scene, like their shadows (phase 3 of `docs/3D_TRANSITION.md`, "A global scene").
+
+- `scene_occlusion` probes the scene's exact shapes out along the normal (`fx.shape_occlusion` of `room_scene(exact = true)`, 5 samples to `SCENE_OCCLUSION_REACH` = 0.3, within the scene's margin of 0.35: beyond the margin the scene's distance is only a lower bound, which would darken). Every object uses it for its occlusion, with the floor's contact term, in place of its six neighbors' capsules and, for the concave kinds, its own shape (each object is in the scene, so its creases and holes still darken), and the room's quarter-resolution air buffer uses it in place of the occluders' capsules binned on screen.
+- Gone: the objects' neighbor lists (`find_neighbors` keeps only the letters', which still shade them as capsules: a letter would shadow itself through its own proxies in the scene, and `skip` leaves out only one object), the `neighbors` data array of the object buckets, the occlusion bins (`update_occluders` keeps only the occluder list; the `occlusion bins` zone, `MAX_BINS`, `BIN_CELL`, `OCCLUSION_REACH`) and the air buffer's `occluders`/`occluder_count` params. With no array indexed by record, the object buckets' records are now set `.Far_To_Near` instead of `.Kept`, so those out of view are left out. The scene is kept while either shadows or occlusion are on.
+- Frames: Light Room differs from cfe0e99 by 0.45 channel values on average in scene 1, 0.17 in the flood and 0.13 in the deep. The room's occlusion is the same except in thin bands where objects touch the floor; the capsules' wide, faint darkening around each object is gone. No validation messages; `editor --check` passes, and every demo and the editor type-check, also for Windows. The other demos are unchanged.
+- Tried for the scene's speed, and not kept, since they measured no faster: each cell's entries holding their spheres inline, sorted nearest the cell's center first (one load per entry for the skip test instead of two dependent ones, and fewer exact objects; `update` +0.24 ms for the sorting); and the pixels of each 2×2 quad tracing one light each and sharing the results through subgroup operations (four times fewer traces, the same frames, but enabling the subgroup extensions made Light Room's looks slower overall, the room look too, which used none of it). One scene function for both shadows and occlusion (the marching shapes) measured the same as two.
+
+Measured alternately with cfe0e99 in one session, headless on the NVIDIA GPU, in the order old, new, new, old. The GPU ran slower throughout this session than in the previous entries' (Light Room 4.7–5.1 ms against 2.4–3.9), so compare only within this entry.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 80.8 | 11.73 / 17.02 / 25.22 | 1 | 0.95 | 96% | 33 | 0 (36 from manifest in 6 ms) |
+| Tower defense | 59.6 | 16.78 / 18.00 / 24.45 | 0 | 0.38 | 86% | 45 | 0 (42 from manifest in 7–8 ms) |
+| Galcon | 59.5 | 16.78 / 18.75 / 25.91 | 0 | 0.92 | 87% | 29 | 0 (29 from manifest in 4 ms) |
+| AlgoGame | 54.3 | 17.87 / 24.75 / 34.37 | 0 | 2.07 | 96% | 71 | 0 (24 from manifest in 4 ms) |
+| Light Room | 39.2 | 25.22 / 33.92 / 39.82 | 0 | 4.77 | 98% | 235 | 0 (36 from manifest in 19 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.49 ms, `brick_look` 0.36 ms; Tower defense: `terrain_look` 0.09 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.65 ms, `planet_look` 0.22 ms; AlgoGame: `unless_hidden` 0.41 ms, `light_splats_look` 0.41 ms, `jelly_look` 0.36 ms; Light Room: `object_look` 1.71 ms, `scene_shadows` 0.94 ms, `logo_look` 0.58 ms.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 76.9 → 80.8 (+5%) | 1.28 → 0.95 (-26%) | 0.134 → 0.134 | 0.227 → 0.177 (-22%) | 11.69 → 11.11 (-5%) | 38 → 33 (-12%) |
+| Tower defense | 59.5 → 59.6 | 0.63 → 0.38 (-40%) | 0.053 → 0.053 (+1%) | 0.320 → 0.274 (-14%) | 14.18 → 13.61 (-4%) | 49 → 45 (-8%) |
+| Galcon | 57.6 → 59.5 (+3%) | 1.72 → 0.92 (-46%) | 0.155 → 0.169 (+9%) | 0.364 → 0.353 (-3%) | 14.67 → 13.62 (-7%) | 37 → 29 (-21%) |
+| Stress test | 39.1 → 39.2 | 2.61 → 2.58 (-1%) | 0.345 → 0.342 (-1%) | 2.025 → 1.986 (-2%) | 22.31 → 22.22 | 72 → 68 (-6%) |
+| AlgoGame | 54.5 → 54.3 | 2.04 → 2.07 (+1%) | 1.993 → 1.992 | 0.760 → 0.753 (-1%) | 14.50 → 14.58 | 70 → 71 (+1%) |
+| Light Room | 38.7 → 39.2 (+1%) | 4.88 → 4.77 (-2%) | 0.966 → 0.702 (-27%) | 0.539 → 0.500 (-7%) | 23.47 → 23.38 | 230 → 235 (+2%) |
+
+Light Room's `update` drops by the occlusion bins (0.24 ms). Its GPU time stays about the same: `object_look` 1.64/1.58 ms before and 1.72/1.71 after (the scene's five probes cost a little more than the neighbors' capsules), the shadow buffer 1.02/0.94 and 0.95/0.94, the air buffer 0.14/0.18 and 0.15/0.15, the logo and cables 1.08/0.97 and 0.95/0.96. The other demos' code didn't change; their differences are the clock (the first old run's GPU times were up to 2.7 times the others', Galcon's 2.50 ms against 0.91–0.93).
+
+Stress test, the average of two runs (cfe0e99 in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.2 | 20.7 (21.1) | 25.0 (27.0) |
+| 2. animated | 800 | 11.8 | 23.8 (23.7) | 28.5 (27.8) |
+| 3. movers and lights | 1,160 | 8.4 | 27.5 (26.7) | 31.0 (31.2) |
+| 4. spawn churn | 1,160 | 0 | 26.7 (26.9) | 33.3 (32.9) |
+| 5. double load | 1,860 | 19.0 | 28.6 (29.6) | 34.9 (36.8) |
+
+Over the whole run: draw calls per frame 601; GPU 2.61 → 2.58 ms.
+
+## cfe0e99 — Trace Light Room's shadows through a global 3D scene
 
 The engine has a 3D scene that any pixel can query, and Light Room's shadows are traced through it (phase 3 of `docs/3D_TRANSITION.md`, "A global scene"; blocker 3).
 

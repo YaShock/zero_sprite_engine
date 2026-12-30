@@ -49,17 +49,10 @@ camera_ray :: proc() -> Ray {return {fx.camera_origin(), fx.camera_dir()}}
 
 camera_pixel :: proc() -> ^fx.Node {return fx.camera_pixel()}
 
-// The lists every look reads, filled every frame: the lights (the engine's 3D lights,
-// eng.set_lights_3d in on_update, light_count of them in use) and, for the room, every
-// object's and the logo's occluding capsule (fx.CAPSULE3_STRIDE values each) with a bin
-// grid of their reach on screen for the occlusion.
+// The lights every look reads, filled every frame: the engine's 3D lights (eng.set_lights_3d
+// in on_update), light_count of them in use
 lights_list :: proc() -> ^fx.Node {return fx.lights_3d(MAX_LIGHTS)}
 light_count :: proc() -> ^fx.Node {return fx.param("light_count", f32(0))}
-occluders_list :: proc() -> ^fx.Node {return fx.data_array(
-		"occluders",
-		MAX_OCCLUDERS * fx.CAPSULE3_STRIDE,
-	)}
-occluder_count :: proc() -> ^fx.Node {return fx.param("occluder_count", f32(0))}
 
 // Param names of the logo's capsules: ca<k>/cb<k> = the ends of capsule k of a letter
 logo_a_names, logo_b_names: [MAX_LOGO_CAPSULES]string
@@ -367,9 +360,9 @@ room_look :: proc(effects: Effects) -> ^fx.Node {
 }
 
 // The room's slowly changing parts, for the room look to read: the light the air scatters
-// towards the camera (rgb) and what of the sky the objects leave each point (w), drawn into
-// the low-resolution buffer layer as they are (premultiplied blending). A pixel tests only
-// the occluders whose reach covers it (update_occluders).
+// towards the camera (rgb) and what of the sky the occluders leave each point (w,
+// scene_occlusion), drawn into the low-resolution buffer layer as they are (premultiplied
+// blending).
 air_buffer_look :: proc(effects: Effects) -> ^fx.Node {
 	ray := camera_ray()
 	hit := room_hit(ray)
@@ -379,15 +372,7 @@ air_buffer_look :: proc(effects: Effects) -> ^fx.Node {
 	}
 	sky: fx.Expr = f32(1)
 	if effects.occlusion {
-		bins := fx.data_array("occlusion_bins", MAX_BINS)
-		sky = fx.capsule_occlusion(
-			hit.pos,
-			hit.normal,
-			occluders_list(),
-			0,
-			occluder_count(),
-			bins,
-		)
+		sky = scene_occlusion(hit.pos, hit.normal)
 	}
 	return fx.add(scattered, fx.mul(W1, sky))
 }
@@ -535,6 +520,14 @@ scene_shadows :: proc(pos, normal: fx.Expr, mask: ^fx.Node = nil, skip: fx.Expr 
 	return fx.shape_shadows(room_scene(skip = skip), pos, normal, l, LIGHT_SIZE, SHADOW_STEPS)
 }
 
+// What of the sky reaches `pos` (on a surface with the unit `normal`) past the room's
+// occluders, the scene's exact shapes probed out along the normal (fx.shape_occlusion) to
+// SCENE_OCCLUSION_REACH, within the scene's margin: beyond it the scene's distance is only a
+// lower bound, which would darken
+scene_occlusion :: proc(pos, normal: fx.Expr) -> ^fx.Node {
+	return fx.shape_occlusion(room_scene(exact = true), pos, normal, SCENE_OCCLUSION_REACH, 5)
+}
+
 object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	records := fx.instances("objects", OBJECT_RECORD, MAX_OBJECTS)
 	ray := camera_ray()
@@ -552,7 +545,7 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	local_dir := to_object(r0, r1, r2, ray.dir)
 	// The bound grown by two pixels at its distance, for the anti-aliased outline
 	bound := fx.add(component(c, "w"), fx.mul(fx.mul(fx.length(from_center), pix), 2))
-	shape, exact_shape := solid_shape(kind, size, fx.point3())
+	shape, _ := solid_shape(kind, size, fx.point3())
 	march := fx.march(shape, local_origin, local_dir, bound, pix, MARCH_STEPS)
 	t := component(march, "x")
 
@@ -619,14 +612,6 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 		specular  = component(mat, "x"),
 		shininess = component(mat, "y"),
 	}
-	neighbors := fx.data_array("neighbors", MAX_OBJECTS * NEIGHBORS * fx.CAPSULE3_STRIDE)
-	first := fx.mul(fx.instance_index(), NEIGHBORS)
-	// Only the kinds that aren't convex can shadow or occlude themselves (the torus, blob,
-	// twisted and carved ones): the others skip it, whole objects at a time
-	concave := fx.max(
-		fx.sub(fx.step(f32(Solid.Torus) - 0.5, kind), fx.step(f32(Solid.Torus) + 0.5, kind)),
-		fx.step(f32(Solid.Blob) - 0.5, kind),
-	)
 	shadow: fx.Expr = [4]f32{1, 1, 1, 1}
 	if effects.shadows {
 		// Every occluder's, traced through the scene from just off the hit (by the march's
@@ -640,29 +625,8 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	}
 	occlusion: ^fx.Node
 	if effects.occlusion {
-		// The neighbors' capsules, the floor, and the object's own creases and holes
-		occlusion = fx.mul(
-			fx.mul(
-				fx.capsule_occlusion(pos, normal, neighbors, first, NEIGHBORS),
-				floor_contact(pos, normal),
-			),
-			fx.sub(
-				1,
-				fx.gate(
-					concave,
-					fx.sub(
-						1,
-						fx.shape_occlusion(
-							exact_shape,
-							local,
-							n,
-							fx.mul(component(c, "w"), 0.3),
-							4,
-						),
-					),
-				),
-			),
-		)
+		// Every occluder's (the object's own creases and holes too) and the floor's
+		occlusion = fx.mul(scene_occlusion(pos, normal), floor_contact(pos, normal))
 	}
 	light := shade(surface, shadow, component(r2, "w"), occlusion)
 	light = fx.add(light, fx.mul(surface.albedo, component(mat, "z"))) // its own glow

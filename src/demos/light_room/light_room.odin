@@ -8,14 +8,16 @@ package main
 // Every surface is found per pixel by casting the camera ray (looks.odin): the room and the
 // logo in closed form, the solids by sphere tracing. The lights and the occluders are lists
 // the looks loop over (fx.point_lights, fx.capsule_shadows, fx.capsule_occlusion,
-// fx.haze_lights), so their numbers are params, not shader structure. The CPU does the
-// camera, each object's quad, the light paths, which lights reach which object, the
-// neighbors that shade each object and the drawing order.
+// fx.haze_lights), or the engine's 3D scene (eng.set_scene_3d, fx.scene_shape), so their
+// numbers are params, not shader structure. The CPU does the camera, each object's quad, the
+// light paths, which lights reach which object, the scene of the occluders (update_scene)
+// and the drawing order.
 //
-// Effects: soft shadows from the first four lights (on the room at half resolution into a
-// buffer layer, binned on screen by where each occluder's shadow can fall; on each object
-// and letter from its NEIGHBORS nearest occluders), ambient occlusion and haze (the room's
-// at a quarter of the resolution into a second buffer layer, the occlusion binned on screen).
+// Effects: soft shadows from the first four lights, traced through the scene of the objects
+// and the logo's capsules (on the room at half resolution into a buffer layer; on each
+// object; on each letter from its NEIGHBORS nearest objects, as capsules), ambient occlusion
+// (from the scene; the letters' from their neighbors) and haze (the room's at a quarter of
+// the resolution into a second buffer layer).
 // Reflections: the objects, letters and glows drawn again from the camera mirrored below
 // the floor (a second View) into an out-of-focus layer between the room and the objects,
 // each pixel weighted by how much the floor reflects there. Bloom: eng.set_layer_bloom.
@@ -141,17 +143,15 @@ SCENE_CELL :: 0.35
 SCENE_MARGIN :: LIGHT_SIZE + 0.05
 SCENE_LEAST :: 0.1 // objects with smaller bounds (bolts, the cables' weights) cast no shadow worth tracing
 SHADOW_STEPS :: 16 // steps of a shadow traced through it, per light, at most
+SCENE_OCCLUSION_REACH :: 0.3 // how far out occlusion probes it (scene_occlusion), within SCENE_MARGIN
 AIR_BUFFER_DIVISOR :: 4 // the room's occlusion and haze (air_buffer_look)
 far_away := [fx.CAPSULE3_STRIDE]f32{0, -1000, 0, 0, 0, -1000, 0, 0} // an empty occluder slot: far below the floor
 
 // Ambient occlusion
 OCCLUSION_DIRECT :: 0.5 // how much of it also darkens the lights' direct light
-OCCLUSION_REACH :: 6 // radii beyond which an occluder darkens nothing (as fx.capsule_occlusion)
 CORNER_REACH :: 0.35 // meters over which a corner darkens
 CORNER_STRENGTH :: 0.35
 FLOOR_CONTACT :: 0.3 // height over which an underside darkens towards the floor
-MAX_BINS :: 32768 // the room's occlusion lookup grid (see eng.bin_shapes)
-BIN_CELL :: 64 // pixels
 
 // Haze: how much light the air scatters per meter, how much it dims what lies behind it,
 // and the closest a light's glow is worked out (its core, in meters)
@@ -272,7 +272,6 @@ Object :: struct {
 	prop:         bool, // a fixed part of the scene (add_prop): it stays as it was placed
 	emission:     f32, // light of its own, times its color
 	presence:     Presence, // in which scenes it is (shown)
-	neighbors:    [NEIGHBORS]int, // occluders (index into Room.occluders) that shade it, -1 for none
 	// This frame
 	pos:          Vec3,
 	rows:         [3]Vec3, // rotation from room to object space
@@ -401,14 +400,10 @@ Room :: struct {
 	meter:         Meter, // the frame rate and frame time shown in `text`
 	shot_at:       f64,
 	// Filled every frame: every object's occluding capsule then the logo's proxies
-	// (fx.CAPSULE3_STRIDE values each), the lights (fx.LIGHT_STRIDE each), and the room's
-	// occlusion bins over each occluder's reach on screen, and the shadow buffer's bins over
-	// where each occluder's shadow can fall (a rectangle as a capsule of radius 0)
+	// (fx.CAPSULE3_STRIDE values each), and the lights (fx.LIGHT_STRIDE each)
 	occluders:     [MAX_OCCLUDERS * fx.CAPSULE3_STRIDE]f32,
 	occluder_n:    int,
 	light_values:  [MAX_LIGHTS * fx.LIGHT_STRIDE]f32,
-	reach:         [MAX_OCCLUDERS * fx.GLOW_STRIDE]f32,
-	bins:          [MAX_BINS]f32,
 }
 
 room: Room
@@ -1289,47 +1284,14 @@ build_room :: proc() {
 	add_deep_entities()
 }
 
-// Each object's NEIGHBORS nearest occluders (surface to surface): the other objects and the
-// logo's proxies; each letter's: the nearest objects. The objects don't move far, so once
-// per room is enough.
+// Each letter's NEIGHBORS nearest objects (surface to surface), which shadow and occlude it
+// as capsules. The objects don't move far, so once per room is enough.
 find_neighbors :: proc() {
 	Gap :: struct {
 		gap:      f32,
 		occluder: int,
 	}
 	by_gap :: proc(a, b: Gap) -> bool {return a.gap < b.gap}
-	n := len(room.objects)
-	for &o, i in room.objects {
-		gaps := make([dynamic]Gap, context.temp_allocator)
-		for other, k in room.objects {
-			apart :=
-				(o.presence == .Before && other.presence == .Deep) ||
-				(o.presence == .Deep && other.presence == .Before) // never in a scene together
-			if k != i && !apart {
-				append(
-					&gaps,
-					Gap{linalg.distance(o.center, other.center) - o.bound - other.bound, k},
-				)
-			}
-		}
-		for c, k in room.logo.proxies {
-			if o.presence != .Deep {
-				append(
-					&gaps,
-					Gap {
-						linalg.distance(o.center, nearest_on_segment(o.center, c.a, c.b)) -
-						o.bound -
-						LOGO_TUBE,
-						n + k,
-					},
-				)
-			}
-		}
-		slice.sort_by(gaps[:], by_gap)
-		for k in 0 ..< NEIGHBORS {
-			o.neighbors[k] = gaps[k].occluder if k < len(gaps) else -1
-		}
-	}
 	for &letter in room.logo.letters {
 		gaps := make([dynamic]Gap, context.temp_allocator)
 		for o, k in room.objects {
@@ -1550,8 +1512,7 @@ update_glows :: proc(view: ^View) {
 	}
 }
 
-// The occluder list after the objects: the logo's proxies; and for the room's occlusion,
-// each occluder's reach on screen (as a circle), binned
+// The occluder list after the objects: the logo's proxies
 update_occluders :: proc() {
 	n := len(room.objects)
 	for c, k in room.logo.proxies {
@@ -1559,31 +1520,6 @@ update_occluders :: proc() {
 		copy(room.occluders[(n + k) * fx.CAPSULE3_STRIDE:], capsule[:])
 	}
 	room.occluder_n = n + len(room.logo.proxies)
-	if !room.effects.occlusion {
-		return
-	}
-	eng.profile_scope("occlusion bins")
-	screen := eng.screen_size()
-	for k in 0 ..< room.occluder_n {
-		s := room.occluders[k * fx.CAPSULE3_STRIDE:]
-		a, b := Vec3{s[0], s[1], s[2]}, Vec3{s[4], s[5], s[6]}
-		reach := s[3] * OCCLUSION_REACH + linalg.distance(a, b) / 2
-		at, depth := eng.project(room.camera, (a + b) / 2)
-		radius := room.camera.focal * reach / max(depth - reach, 0.05)
-		if depth - reach < 0.05 {
-			at, radius = screen / 2, linalg.length(screen) // reaching around the camera: everywhere
-		}
-		circle := [fx.GLOW_STRIDE]f32{at.x, at.y, radius, 0}
-		copy(room.reach[k * fx.GLOW_STRIDE:], circle[:])
-	}
-	used := eng.bin_shapes(
-		room.bins[:],
-		room.reach[:room.occluder_n * fx.GLOW_STRIDE],
-		.Glow_Points,
-		2,
-		BIN_CELL,
-	)
-	eng.set_param_array(room.air_buffer, "occlusion_bins", room.bins[:used])
 }
 
 // The engine's 3D scene, for the shadows (room_scene): the occluders that are in the scene
@@ -1591,7 +1527,7 @@ update_occluders :: proc() {
 // shadows, nothing hidden), the objects as their solids and the logo's proxies as capsules
 update_scene :: proc() {
 	eng.profile_scope("scene")
-	if !room.effects.shadows {
+	if !room.effects.shadows && !room.effects.occlusion {
 		eng.clear_scene_3d()
 		return
 	}
@@ -1703,10 +1639,8 @@ update_buckets :: proc(view: ^View) {
 	}
 	slice.sort(dividers[:])
 	slice.reverse(dividers[:]) // far to near
-	shaded := !view.mirror && (room.effects.shadows || room.effects.occlusion)
 	records := make([]f32, len(order) * OBJECT_RECORD, context.temp_allocator)
 	spheres := make([]eng.Sphere, len(order), context.temp_allocator)
-	neighbors := make([]f32, len(order) * NEIGHBORS * fx.CAPSULE3_STRIDE, context.temp_allocator)
 	next, used := 0, 0
 	for stretch := 0; stretch <= len(dividers) && next < len(order); stretch += 1 {
 		// Between dividers[stretch - 1] and dividers[stretch]
@@ -1735,32 +1669,10 @@ update_buckets :: proc(view: ^View) {
 			rec[28], rec[29], rec[30], rec[31] = o.col_b.x, o.col_b.y, o.col_b.z, o.seed
 			rec[32], rec[33], rec[34], rec[35] =
 				o.specular, o.shininess, o.emission, f32(o.shadowed) + 16 * f32(o.skip + 1)
-			for nb, j in o.neighbors {
-				slot := neighbors[(k * NEIGHBORS + j) * fx.CAPSULE3_STRIDE:][:fx.CAPSULE3_STRIDE]
-				if nb >= 0 {
-					copy(slot, room.occluders[nb * fx.CAPSULE3_STRIDE:][:fx.CAPSULE3_STRIDE])
-				} else {
-					copy(slot, far_away[:])
-				}
-			}
 			next += 1
 		}
 		count := next - first
-		// Kept in order, for their neighbors
-		eng.set_instances_3d(
-			id,
-			"objects",
-			records[:count * OBJECT_RECORD],
-			spheres[:count],
-			.Kept,
-		)
-		if shaded {
-			eng.set_param_array(
-				id,
-				"neighbors",
-				neighbors[:count * NEIGHBORS * fx.CAPSULE3_STRIDE],
-			)
-		}
+		eng.set_instances_3d(id, "objects", records[:count * OBJECT_RECORD], spheres[:count])
 		eng.set_sort_key(id, (near_end + far_end) / 2)
 		eng.get_entity(id).visible = true
 		set_shared(id)
@@ -1852,14 +1764,6 @@ update_room :: proc() {
 		b.pos, b.size, b.visible = screen / 2, screen, true
 		if room.effects.haze {
 			eng.set_param(room.air_buffer, "light_count", f32(room.lit))
-		}
-		if room.effects.occlusion {
-			eng.set_param_array(
-				room.air_buffer,
-				"occluders",
-				room.occluders[:room.occluder_n * fx.CAPSULE3_STRIDE],
-			)
-			eng.set_param(room.air_buffer, "occluder_count", f32(room.occluder_n))
 		}
 	}
 	if room.shadow_buffer >= 0 {
