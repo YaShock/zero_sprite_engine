@@ -31,18 +31,66 @@ TOWERS := [TowerKind]TowerInfo {
 		name = "Fire",
 		description = "burns over time",
 		levels = {
-			{cost = 60, range = 110, cooldown = 1.0, damage = 8, effect = 6, duration = 3, speed = 320},
-			{cost = 55, range = 125, cooldown = 0.85, damage = 12, effect = 11, duration = 3.5, speed = 340},
-			{cost = 95, range = 140, cooldown = 0.7, damage = 18, effect = 18, duration = 4, speed = 360},
+			{
+				cost = 60,
+				range = 110,
+				cooldown = 1.0,
+				damage = 8,
+				effect = 6,
+				duration = 3,
+				speed = 320,
+			},
+			{
+				cost = 55,
+				range = 125,
+				cooldown = 0.85,
+				damage = 12,
+				effect = 11,
+				duration = 3.5,
+				speed = 340,
+			},
+			{
+				cost = 95,
+				range = 140,
+				cooldown = 0.7,
+				damage = 18,
+				effect = 18,
+				duration = 4,
+				speed = 360,
+			},
 		},
 	},
 	.Ice = {
 		name = "Ice",
 		description = "slows enemies",
 		levels = {
-			{cost = 50, range = 120, cooldown = 0.9, damage = 5, effect = 0.35, duration = 2, speed = 420},
-			{cost = 45, range = 135, cooldown = 0.8, damage = 8, effect = 0.45, duration = 2.5, speed = 440},
-			{cost = 80, range = 150, cooldown = 0.7, damage = 12, effect = 0.55, duration = 3, speed = 460},
+			{
+				cost = 50,
+				range = 120,
+				cooldown = 0.9,
+				damage = 5,
+				effect = 0.35,
+				duration = 2,
+				speed = 420,
+			},
+			{
+				cost = 45,
+				range = 135,
+				cooldown = 0.8,
+				damage = 8,
+				effect = 0.45,
+				duration = 2.5,
+				speed = 440,
+			},
+			{
+				cost = 80,
+				range = 150,
+				cooldown = 0.7,
+				damage = 12,
+				effect = 0.55,
+				duration = 3,
+				speed = 460,
+			},
 		},
 	},
 	.Lightning = {
@@ -76,21 +124,21 @@ EnemyInfo :: struct {
 }
 
 ENEMIES := [EnemyKind]EnemyInfo {
-	.Mud     = {size = {30, 38}, hp = 40, speed = 46, reward = 6},
-	.Stone   = {size = {34, 42}, hp = 95, speed = 38, reward = 10},
+	.Mud = {size = {30, 38}, hp = 40, speed = 46, reward = 6},
+	.Stone = {size = {34, 42}, hp = 95, speed = 38, reward = 10},
 	.Crystal = {size = {28, 36}, hp = 70, speed = 72, reward = 12},
-	.Iron    = {size = {38, 46}, hp = 200, speed = 32, reward = 16},
-	.Magma   = {size = {56, 66}, hp = 900, speed = 26, reward = 80},
+	.Iron = {size = {38, 46}, hp = 200, speed = 32, reward = 16},
+	.Magma = {size = {56, 66}, hp = 900, speed = 26, reward = 80},
 }
 
 WAVE_COUNT :: 15
 WAVE_BREAK :: 12 // seconds between waves, skippable
 
 Wave :: struct {
-	enemies:        [dynamic]EnemyKind, // in spawn order
-	interval:       f32,
-	health_scale:   f32,
-	clear_bonus:    int,
+	enemies:      [dynamic]EnemyKind, // in spawn order
+	interval:     f32,
+	health_scale: f32,
+	clear_bonus:  int,
 }
 
 // Waves get longer, mix in tougher golems and scale everyone's health; every fifth wave

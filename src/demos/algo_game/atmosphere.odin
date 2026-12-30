@@ -40,7 +40,12 @@ Spore :: struct {
 	warm:                bool,
 }
 
-spores_in_view :: proc(seed: i64, distance, time, width_units: f64, front: bool, out: ^[dynamic]Spore) {
+spores_in_view :: proc(
+	seed: i64,
+	distance, time, width_units: f64,
+	front: bool,
+	out: ^[dynamic]Spore,
+) {
 	span, t := VIEW_HEIGHT + 2, time / SPORE_PERIOD
 	for layer, li in SPORE_LAYERS {
 		if layer.front != front {
@@ -95,8 +100,8 @@ JELLY_TYPES := [4]JellyType {
 }
 
 JellyColors :: struct {
-	weight:          f64,
-	hue, rim_shift:  [2]f64,
+	weight:         f64,
+	hue, rim_shift: [2]f64,
 }
 JELLY_COLORS := [3]JellyColors {
 	{0.48, {215, 240}, {-12, 8}}, // dark blue
@@ -105,12 +110,12 @@ JELLY_COLORS := [3]JellyColors {
 }
 
 JellyFeatures :: struct {
-	hue, saturation, rim_hue, body, gain:     f64,
-	aspect, peak, lobe_depth:                 f64,
-	lobes, arms, filaments, canals:           int,
-	arm_length, arm_width, filament_length:   f64,
-	tilt, pulse_speed, phase:                 f64,
-	variation:                                i64,
+	hue, saturation, rim_hue, body, gain:   f64,
+	aspect, peak, lobe_depth:               f64,
+	lobes, arms, filaments, canals:         int,
+	arm_length, arm_width, filament_length: f64,
+	tilt, pulse_speed, phase:               f64,
+	variation:                              i64,
 }
 
 // A CSS hsl() color's channel n (0 red, 8 green, 4 blue), 0..1
@@ -121,14 +126,22 @@ hsl_channel :: proc(h, s, l: f64, n: f64) -> f64 {
 }
 
 hsl :: proc(h, s, l: f64) -> [3]f32 {
-	return {f32(hsl_channel(h, s, l, 0)), f32(hsl_channel(h, s, l, 8)), f32(hsl_channel(h, s, l, 4))}
+	return {
+		f32(hsl_channel(h, s, l, 0)),
+		f32(hsl_channel(h, s, l, 8)),
+		f32(hsl_channel(h, s, l, 4)),
+	}
 }
 
 // Each jellyfish's light is scaled by its colors' brightness (partly: the 0.6 power), so all
 // color families look about equally bright
 jelly_brightness_gain :: proc(hue, saturation, rim_hue: f64) -> f64 {
 	luma :: proc(h, s, l: f64) -> f64 {
-		return 0.2126 * hsl_channel(h, s, l, 0) + 0.7152 * hsl_channel(h, s, l, 8) + 0.0722 * hsl_channel(h, s, l, 4)
+		return(
+			0.2126 * hsl_channel(h, s, l, 0) +
+			0.7152 * hsl_channel(h, s, l, 8) +
+			0.0722 * hsl_channel(h, s, l, 4) \
+		)
 	}
 	brightness := 0.6 * luma(hue, saturation / 100, 0.5) + 0.4 * luma(rim_hue, 1, 0.73)
 	return math.min(1.6, math.max(0.6, math.pow(0.45 / brightness, 0.6)))
@@ -139,7 +152,10 @@ js_round :: proc(x: f64) -> int {
 }
 
 jelly_features :: proc(seed: i64, layer: int, slot: i64) -> JellyFeatures {
-	h :: proc(seed: i64, layer: int, slot: i64, k: int) -> f64 {return hash(seed + 7300 + i64(layer) * 131 + i64(k) * 17, slot)}
+	h :: proc(seed: i64, layer: int, slot: i64, k: int) -> f64 {return hash(
+			seed + 7300 + i64(layer) * 131 + i64(k) * 17,
+			slot,
+		)}
 	pick :: proc(r: [2]f64, v: f64) -> f64 {return r[0] + (r[1] - r[0]) * v}
 	type := JELLY_TYPES[int(h(seed, layer, slot, 0) * len(JELLY_TYPES))]
 	roll := h(seed, layer, slot, 30)
@@ -195,7 +211,10 @@ jelly_shape :: proc(f: ^JellyFeatures, w, time: f64) -> JellyShape {
 	for k in 0 ..< JELLY_RIM_POINTS {
 		u := f64(k) / 24
 		a := math.PI - u * math.PI
-		s.rim[k] = {(u * 2 - 1) * s.bw, math.abs(math.sin(u * f64(f.lobes) * math.PI)) * s.bw * f.lobe_depth}
+		s.rim[k] = {
+			(u * 2 - 1) * s.bw,
+			math.abs(math.sin(u * f64(f.lobes) * math.PI)) * s.bw * f.lobe_depth,
+		}
 		s.dome[k] = {math.cos(a) * s.bw, -math.pow(math.sin(a), f.peak) * s.bh}
 	}
 	for i in 0 ..< math.min(f.arms, MAX_JELLY_ARMS) {
@@ -216,7 +235,13 @@ jelly_arm_edge :: proc(f: ^JellyFeatures, arm: JellyArm, i: int, w, time, u, sid
 }
 
 // A filament's point k of 0..12
-jelly_filament_point :: proc(f: ^JellyFeatures, s: ^JellyShape, i: int, w, time: f64, k: int) -> [2]f64 {
+jelly_filament_point :: proc(
+	f: ^JellyFeatures,
+	s: ^JellyShape,
+	i: int,
+	w, time: f64,
+	k: int,
+) -> [2]f64 {
 	x0 := ((f64(i) + 0.5) / f64(f.filaments) * 2 - 1) * s.bw * 0.95
 	if k == 0 {
 		return {x0, s.rim[js_round((f64(i) + 0.5) / f64(f.filaments) * 24)].y}
@@ -231,19 +256,32 @@ Jelly :: struct {
 	size, x, y: f64, // bell half-width; position in screen-fixed world units
 }
 
-jellies_in_view :: proc(seed: i64, li: int, distance, time, width_units: f64, out: ^[dynamic]Jelly) {
+jellies_in_view :: proc(
+	seed: i64,
+	li: int,
+	distance, time, width_units: f64,
+	out: ^[dynamic]Jelly,
+) {
 	layer := JELLY_LAYERS[li]
 	camera := distance * layer.parallax + time * layer.drift // drift: swimming against the ship
 	reach := layer.size_max * 4 // tentacles hang far below the bell
-	k0, k1 := i64(math.floor((camera - reach) / layer.spacing)), i64(math.ceil((camera + width_units + reach) / layer.spacing))
+	k0, k1 :=
+		i64(math.floor((camera - reach) / layer.spacing)),
+		i64(math.ceil((camera + width_units + reach) / layer.spacing))
 	for k := k0; k <= k1; k += 1 {
 		if hash(seed + 7100 + i64(li), k) >= layer.chance {
 			continue
 		}
 		f := jelly_features(seed, li, k)
 		size := layer.size_min + hash(seed + 7200 + i64(li), k) * (layer.size_max - layer.size_min)
-		x := (f64(k) + 0.2 + 0.6 * hash(seed + 7250 + i64(li), k)) * layer.spacing - camera + math.sin(time * 0.05 + f.phase) * size
-		y := -size * 0.3 + hash(seed + 7270 + i64(li), k) * (VIEW_HEIGHT - size * 0.4) + math.sin(time * 0.12 + f.phase) * size * 0.25
+		x :=
+			(f64(k) + 0.2 + 0.6 * hash(seed + 7250 + i64(li), k)) * layer.spacing -
+			camera +
+			math.sin(time * 0.05 + f.phase) * size
+		y :=
+			-size * 0.3 +
+			hash(seed + 7270 + i64(li), k) * (VIEW_HEIGHT - size * 0.4) +
+			math.sin(time * 0.12 + f.phase) * size * 0.25
 		if x < -reach || x > width_units + reach {
 			continue
 		}
@@ -284,9 +322,26 @@ Light :: struct {
 
 // One light per coral and sea fan at the middle of its outermost tips, and three along
 // each tentacle (at a quarter, half and three quarters of its length)
-light_sources :: proc(corals: []Coral, fans: []SeaFan, tentacles: []Tentacle, out: ^[dynamic]Light) {
+light_sources :: proc(
+	corals: []Coral,
+	fans: []SeaFan,
+	tentacles: []Tentacle,
+	out: ^[dynamic]Light,
+) {
 	for fan in fans {
-		append(out, Light{.Fan, -1, fan.root_depth, fan.crown_x, fan.crown_y, WALL_LIGHT_CORAL, WALL_LIGHT_CORAL_REACH, WALL_LIGHT_CORAL_SPREAD})
+		append(
+			out,
+			Light {
+				.Fan,
+				-1,
+				fan.root_depth,
+				fan.crown_x,
+				fan.crown_y,
+				WALL_LIGHT_CORAL,
+				WALL_LIGHT_CORAL_REACH,
+				WALL_LIGHT_CORAL_SPREAD,
+			},
+		)
 	}
 	for coral in corals {
 		x, y, n := 0.0, 0.0, 0
@@ -298,13 +353,37 @@ light_sources :: proc(corals: []Coral, fans: []SeaFan, tentacles: []Tentacle, ou
 			}
 		}
 		if n > 0 {
-			append(out, Light{.Coral, -1, coral.depth, x / f64(n), y / f64(n), WALL_LIGHT_CORAL, WALL_LIGHT_CORAL_REACH, WALL_LIGHT_CORAL_SPREAD})
+			append(
+				out,
+				Light {
+					.Coral,
+					-1,
+					coral.depth,
+					x / f64(n),
+					y / f64(n),
+					WALL_LIGHT_CORAL,
+					WALL_LIGHT_CORAL_REACH,
+					WALL_LIGHT_CORAL_SPREAD,
+				},
+			)
 		}
 	}
 	for t in tentacles {
 		for share in ([3]f64{0.25, 0.5, 0.75}) {
 			p := t.points[js_round(share * TENTACLE_SEGMENTS)]
-			append(out, Light{.Tentacle, 1, t.depth, p.x, p.y, WALL_LIGHT_TENTACLE, WALL_LIGHT_TENTACLE_REACH, WALL_LIGHT_TENTACLE_SPREAD})
+			append(
+				out,
+				Light {
+					.Tentacle,
+					1,
+					t.depth,
+					p.x,
+					p.y,
+					WALL_LIGHT_TENTACLE,
+					WALL_LIGHT_TENTACLE_REACH,
+					WALL_LIGHT_TENTACLE_SPREAD,
+				},
+			)
 		}
 	}
 }
@@ -339,7 +418,10 @@ wall_glows :: proc(edges: [2][][2]f64, lights: []Light, distance: f64, out: ^[dy
 					continue
 				}
 				fade := 1 - (along / light.spread) * (along / light.spread)
-				alpha := math.min(1, light.strength * fade * fade * (1 - away / light.reach) * WALL_LIGHT_STRENGTH)
+				alpha := math.min(
+					1,
+					light.strength * fade * fade * (1 - away / light.reach) * WALL_LIGHT_STRENGTH,
+				)
 				if alpha >= 0.02 {
 					append(out, WallGlow{x, y, alpha, light.kind, e})
 				}
@@ -410,8 +492,19 @@ glint_spots :: proc(edges: [2][][2]f64, lights: []Light, distance: f64, out: ^[d
 			continue
 		}
 		into := -1.0 if best_wall == 0 else 1.0
-		ly := edges[best_wall][best_i].y + into * (light.depth if light.depth >= PLANT_EDGE_DEPTH else 0)
+		ly :=
+			edges[best_wall][best_i].y +
+			into * (light.depth if light.depth >= PLANT_EDGE_DEPTH else 0)
 		away := math.min(GLINT_REACH, math.abs(light.y - ly))
-		append(out, GlintSpot{light.x, ly, GLINT_STRENGTH * light.strength * (1 - away / GLINT_REACH), best_wall, light.kind})
+		append(
+			out,
+			GlintSpot {
+				light.x,
+				ly,
+				GLINT_STRENGTH * light.strength * (1 - away / GLINT_REACH),
+				best_wall,
+				light.kind,
+			},
+		)
 	}
 }

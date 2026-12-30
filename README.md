@@ -109,7 +109,7 @@ Engine enhancements proposed so far, roughly in order of value for effort. Each 
         - Changing the text only rewrites parameter values, so a score updated every frame never recompiles
         - Monospace first (the character under a pixel is `floor(x / advance)`, one glyph evaluated per pixel); proportional spacing later, from a width table on the CPU passing per-character offsets
         - ASCII only at first, no kerning
-    - `add_text` keeps its signature but becomes a material entity, so the `Text` drawable can go; raylib text stays for debug output such as `show_fps`
+    - `add_text` keeps its signature but becomes a material entity, so the `Text` drawable can go; the bitmap font (raylib's, reproduced in `vk_font.odin`) stays for debug output such as `show_fps`
     - Effects for free once text is a distance field
         - Outlines and drop shadows (`stroke`, `glow`) for readability over busy backgrounds, e.g. Galcon's planet labels and the tower defense panel
         - Gradient fills, owner-colored glow, embossing with `lit` to match each game's style
@@ -123,5 +123,5 @@ Engine enhancements proposed so far, roughly in order of value for effort. Each 
     - Hot-reload `.look` files into running demos
     - A tree view of a look in the editor, with the profiler's cost per node
 - Platform
-    - Move to a modern graphics API only once a feature needs compute shaders
-    - The engine also builds on Windows (`gpu_windows.odin`, `profiler_windows.odin`), and `benchmark.py` runs there too (in a window); only the headless runs are Linux-only
+    - Vulkan is the only renderer (raylib and OpenGL are gone), which opens the way to compute shaders and storage buffers (see `docs/3D_TRANSITION.md`)
+    - The engine type-checks for Windows (it needs the Vulkan SDK's shaderc there) but is untested on it; `benchmark.py` runs there too (in a window), only the headless runs are Linux-only

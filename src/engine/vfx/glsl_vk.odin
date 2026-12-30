@@ -2,11 +2,11 @@ package vfx
 
 import "core:strings"
 
-// The Vulkan forms of generated look shaders. Looks are generated once, as GLSL 330 for
-// OpenGL (codegen.odin); for Vulkan, vulkan_sources swaps the parts that differ: the header
-// (explicit locations and bindings, uniforms in blocks), the instanced looks' inputs, the
-// second layer's sampler and the vertex shaders. Everything after the header is the same, so
-// both backends run the same generated code.
+// The Vulkan forms of generated look shaders. Looks are generated as GLSL 330, as for the
+// engine's earlier OpenGL renderer (codegen.odin); vulkan_sources swaps the parts that differ:
+// the header (explicit locations and bindings, uniforms in blocks), the instanced looks'
+// inputs, the second layer's sampler and the vertex shaders. The shader manifest keeps the
+// GLSL 330 form.
 
 @(private)
 FRAGMENT_HEADER_VK :: #load("glsl/header_vk.glsl", string)

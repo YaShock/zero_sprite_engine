@@ -49,14 +49,15 @@ tentacles_in_range :: proc(seed: i64, side, x0, x1, t: f64, out: ^[dynamic]Tenta
 		// Start slightly inside the rock so the root is hidden by the wall
 		x, y := root.x - math.cos(angle) * 0.3, root_y - math.sin(angle) * 0.3
 		tentacle := Tentacle {
-			key  = own,
-			tier = tier,
+			key   = own,
+			tier  = tier,
 			depth = depth,
 		}
 		for i in 0 ..= n {
 			width := TENTACLE_ROOT_WIDTH * math.pow(1 - f64(i) / n, 0.8) + 0.03
 			tentacle.points[i] = {x, y, angle, width}
-			angle += (value_noise2(own, f64(i) * TENTACLE_WAVE_SCALE, time) * 2 - 1) * TENTACLE_CURL
+			angle +=
+				(value_noise2(own, f64(i) * TENTACLE_WAVE_SCALE, time) * 2 - 1) * TENTACLE_CURL
 			x += math.cos(angle) * seg
 			y += math.sin(angle) * seg
 		}

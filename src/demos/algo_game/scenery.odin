@@ -25,7 +25,12 @@ Scenery :: struct {
 scenery: Scenery
 
 new_jelly :: proc(li: int) -> int {
-	id := eng.add_entity(jelly_look(), {}, {1, 1}, {z_index = LAYER_JELLY + li, blend = .Premultiplied})
+	id := eng.add_entity(
+		jelly_look(),
+		{},
+		{1, 1},
+		{z_index = LAYER_JELLY + li, blend = .Premultiplied},
+	)
 	eng.get_entity(id).visible = false
 	return id
 }
@@ -43,17 +48,42 @@ init_scenery :: proc() {
 	}
 	// Spores and wall light are lights drawn one quad each, at 0, 0 so their positions are
 	// screen pixels
-	scenery.spores = eng.add_entity(light_splats_look("spores", MAX_SPORES, .Dot), {}, {1, 1}, {z_index = LAYER_SPORES, blend = .Premultiplied})
-	scenery.front_spores = eng.add_entity(front_spores_look(), {}, {1, 1}, {z_index = LAYER_FRONT_SPORES, blend = .Premultiplied})
+	scenery.spores = eng.add_entity(
+		light_splats_look("spores", MAX_SPORES, .Dot),
+		{},
+		{1, 1},
+		{z_index = LAYER_SPORES, blend = .Premultiplied},
+	)
+	scenery.front_spores = eng.add_entity(
+		front_spores_look(),
+		{},
+		{1, 1},
+		{z_index = LAYER_FRONT_SPORES, blend = .Premultiplied},
+	)
 	// The wall light is wide and soft: drawn at half resolution (float, so its many
 	// overlapping glows add up without rounding), it looks the same
 	eng.set_layer_resolution(LAYER_WALL_LIGHT, 2, precise = true)
 	for &id in scenery.wall_light {
-		id = eng.add_entity(light_splats_look("glows", MAX_WALL_GLOWS, .Soft), {}, {1, 1}, {z_index = LAYER_WALL_LIGHT, blend = .Premultiplied})
+		id = eng.add_entity(
+			light_splats_look("glows", MAX_WALL_GLOWS, .Soft),
+			{},
+			{1, 1},
+			{z_index = LAYER_WALL_LIGHT, blend = .Premultiplied},
+		)
 	}
 	scenery.glints = {
-		eng.add_entity(glint_look(1), {}, {1, 1}, {z_index = LAYER_GLINTS, blend = .Premultiplied}),
-		eng.add_entity(glint_look(-1), {}, {1, 1}, {z_index = LAYER_GLINTS, blend = .Premultiplied}),
+		eng.add_entity(
+			glint_look(1),
+			{},
+			{1, 1},
+			{z_index = LAYER_GLINTS, blend = .Premultiplied},
+		),
+		eng.add_entity(
+			glint_look(-1),
+			{},
+			{1, 1},
+			{z_index = LAYER_GLINTS, blend = .Premultiplied},
+		),
 	}
 }
 
@@ -71,7 +101,12 @@ full_screen :: proc(id: int) {
 }
 
 // edge_count: how many of game.edges' points are in use (the rest repeat the last)
-sync_scenery :: proc(state: ^State, distance, time, s, width_units: f64, lights: []Light, edge_count: int) {
+sync_scenery :: proc(
+	state: ^State,
+	distance, time, s, width_units: f64,
+	lights: []Light,
+	edge_count: int,
+) {
 	screen := eng.screen_size()
 	first_x := math.floor(distance / CAVE_SAMPLE_STEP) * CAVE_SAMPLE_STEP
 	edge_x0, edge_step := f32((first_x - distance) * s), f32(CAVE_SAMPLE_STEP * s)
@@ -160,7 +195,13 @@ sync_scenery :: proc(state: ^State, distance, time, s, width_units: f64, lights:
 				continue
 			}
 			color := light_color(LIGHT_COLORS[g.kind]) * f32(g.alpha)
-			splat(scenery.values[n * SPLAT_STRIDE:], f32(g.x * s), f32(g.y * s), f32(WALL_LIGHT_GLOW_RADIUS * s), color)
+			splat(
+				scenery.values[n * SPLAT_STRIDE:],
+				f32(g.x * s),
+				f32(g.y * s),
+				f32(WALL_LIGHT_GLOW_RADIUS * s),
+				color,
+			)
 			n += 1
 		}
 		e := eng.get_entity(id)
@@ -183,12 +224,14 @@ sync_scenery :: proc(state: ^State, distance, time, s, width_units: f64, lights:
 			}
 			x, y := f32((spot.x - distance) * s), f32(spot.y * s)
 			scenery.values[k], scenery.values[k + 1] = x, y
-			scenery.values[k + 2], scenery.values[k + 3] = f32(GLINT_RADIUS * s), f32(spot.strength)
+			scenery.values[k + 2], scenery.values[k + 3] =
+				f32(GLINT_RADIUS * s), f32(spot.strength)
 			k += fx.GLOW_STRIDE
 			counts[spot.kind] += 1
 			// Grains glint within GLINT_RADIUS of the spot, on its rock side, at most
 			// GLINT_DEPTH deep (plus a grain cell, as grains sit anywhere in theirs)
-			reach, deep, cell := f32(GLINT_RADIUS * s), f32((GLINT_DEPTH + GLINT_CELL) * s), f32(GLINT_CELL * s)
+			reach, deep, cell :=
+				f32(GLINT_RADIUS * s), f32((GLINT_DEPTH + GLINT_CELL) * s), f32(GLINT_CELL * s)
 			grow(&bounds, x - reach, y - (deep if wall == 0 else cell), 0)
 			grow(&bounds, x + reach, y + (cell if wall == 0 else deep), 0)
 		}
@@ -203,7 +246,13 @@ sync_scenery :: proc(state: ^State, distance, time, s, width_units: f64, lights:
 		for kind in LightKind {
 			eng.set_param(id, LEVEL_PARAMS[int(kind)], f32(counts[kind]))
 		}
-		bins := eng.bin_shapes(scenery.bins[:MAX_GLINT_BINS], scenery.values[:k], .Glow_Points, 1, BIN_CELL)
+		bins := eng.bin_shapes(
+			scenery.bins[:MAX_GLINT_BINS],
+			scenery.values[:k],
+			.Glow_Points,
+			1,
+			BIN_CELL,
+		)
 		eng.set_param_array(id, "bins", scenery.bins[:bins])
 		eng.set_param_array(id, "edges", game.edges[wall][:])
 		eng.set_param(id, "edge_x0", edge_x0)
@@ -251,7 +300,8 @@ sync_jelly :: proc(id: int, j: ^Jelly, time, s, blur: f64) {
 			}
 			a, b := points[i], points[i + 1]
 			c := k^
-			out[c], out[c + 1], out[c + 2], out[c + 3] = f32(a.x * s), f32(a.y * s), f32(b.x * s), f32(b.y * s)
+			out[c], out[c + 1], out[c + 2], out[c + 3] =
+				f32(a.x * s), f32(a.y * s), f32(b.x * s), f32(b.y * s)
 			out[c + 4], out[c + 5] = f32(radius), f32(radius)
 			k^ += fx.CAPSULE_STRIDE
 			for p in ([2][2]f64{a, b}) {
@@ -314,7 +364,13 @@ sync_jelly :: proc(id: int, j: ^Jelly, time, s, blur: f64) {
 	}
 	eng.set_param_array(id, "capsules", out[:k])
 	// Coarse cells: the small image has few pixels per cell anyway
-	bins := eng.bin_shapes(scenery.bins[:MAX_JELLY_BINS], out[:k], .Capsules, f32(blur + 1), f32(BIN_CELL * blur / 2))
+	bins := eng.bin_shapes(
+		scenery.bins[:MAX_JELLY_BINS],
+		out[:k],
+		.Capsules,
+		f32(blur + 1),
+		f32(BIN_CELL * blur / 2),
+	)
 	eng.set_param_array(id, "bins", scenery.bins[:bins])
 	eng.set_param(id, "n_strands", f32(strands))
 	eng.set_param(id, "n_outline", f32(outline))
@@ -323,7 +379,12 @@ sync_jelly :: proc(id: int, j: ^Jelly, time, s, blur: f64) {
 	a :: proc(f: ^JellyFeatures, alpha: f64) -> f32 {return f32(math.min(1, alpha * f.gain))}
 	edge_hue := (f.hue + f.rim_hue) / 2
 	sat := f.saturation / 100
-	color :: proc(rgb: [3]f32, alpha: f32 = 1) -> [4]f32 {return {rgb.r * alpha, rgb.g * alpha, rgb.b * alpha, 0}}
+	color :: proc(rgb: [3]f32, alpha: f32 = 1) -> [4]f32 {return {
+			rgb.r * alpha,
+			rgb.g * alpha,
+			rgb.b * alpha,
+			0,
+		}}
 	eng.set_param(id, "unit", f32(s))
 	eng.set_param(id, "origin", eng.Vector2{f32(-center.x), f32(-center.y)})
 	eng.set_param(id, "bw", f32(shape.bw))
@@ -336,13 +397,25 @@ sync_jelly :: proc(id: int, j: ^Jelly, time, s, blur: f64) {
 	eng.set_param(id, "lobe_depth", f32(f.lobe_depth))
 	for i in 0 ..< MAX_JELLY_ARMS {
 		arm := shape.arms[i]
-		eng.set_param(id, ARM_PARAMS[i], [4]f32{f32(arm.x0), f32(arm.length), f32(arm.width), 1 if i < arms else 0})
+		eng.set_param(
+			id,
+			ARM_PARAMS[i],
+			[4]f32{f32(arm.x0), f32(arm.length), f32(arm.width), 1 if i < arms else 0},
+		)
 	}
 	eng.set_param(id, "body_color", color(hsl(f.hue, sat, 0.5)))
 	eng.set_param(id, "body_at", [4]f32{f32(-shape.bh), 0, f32(w * 0.3), f32(w * 1.5)})
-	eng.set_param(id, "body_alpha", [4]f32{a(f, f.body * 0.45), a(f, f.body * 1.35), a(f, f.body * 0.9), a(f, f.body * 0.7)})
+	eng.set_param(
+		id,
+		"body_alpha",
+		[4]f32{a(f, f.body * 0.45), a(f, f.body * 1.35), a(f, f.body * 0.9), a(f, f.body * 0.7)},
+	)
 	eng.set_param(id, "strand_color", color(hsl(edge_hue, sat, 0.63)))
-	eng.set_param(id, "strand_at", [4]f32{f32(-shape.bh), f32(-shape.bh * 0.8), f32(-w * 0.04), f32(w * 0.15)})
+	eng.set_param(
+		id,
+		"strand_at",
+		[4]f32{f32(-shape.bh), f32(-shape.bh * 0.8), f32(-w * 0.04), f32(w * 0.15)},
+	)
 	eng.set_param(id, "strand_alpha", [4]f32{a(f, 0.5), a(f, 0.3), a(f, 0.3), a(f, 0.62)})
 	eng.set_param(id, "strand_thin", thin(strand_width, s, blur))
 	eng.set_param(id, "outline_color", color(hsl(edge_hue, sat, 0.63), a(f, 0.14)))
@@ -355,7 +428,10 @@ sync_jelly :: proc(id: int, j: ^Jelly, time, s, blur: f64) {
 	c, n := math.cos(f.tilt), math.sin(f.tilt)
 	e.visible = true
 	e.size = {f32((hi.x - lo.x) * s), f32((hi.y - lo.y) * s)}
-	e.pos = {f32(j.x * s + center.x * c - center.y * n), f32(j.y * s + center.x * n + center.y * c)}
+	e.pos = {
+		f32(j.x * s + center.x * c - center.y * n),
+		f32(j.y * s + center.x * n + center.y * c),
+	}
 	e.rotation = f32(f.tilt * math.DEG_PER_RAD)
 }
 

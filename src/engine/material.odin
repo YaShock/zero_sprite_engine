@@ -7,8 +7,6 @@ import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 import "core:time"
-import gl "vendor:OpenGL"
-import rl "vendor:raylib"
 import "vfx"
 
 // Per-entity instance of a compiled look: a shared shader plus this entity's parameter values.
@@ -16,7 +14,7 @@ Material :: struct {
 	shader:    int, // index into shader_cache.entries
 	params:    []f32, // owned
 	data:      []f32, // owned: the data_array values, mirrored in `texture`; nil if none
-	texture:   rl.Texture2D, // float texture, DATA_TEXTURE_WIDTH texels of 4 values per row
+	texture:   Texture, // float texture, DATA_TEXTURE_WIDTH texels of 4 values per row
 	dirty_lo:  int, // the values of `data` changed since the last upload: dirty_lo ..< dirty_hi
 	dirty_hi:  int,
 	instances: int, // instanced looks: how many records to draw (see set_instances)
@@ -36,25 +34,17 @@ ShaderEntry :: struct {
 	slot_of: map[string]int, // param name -> index into program.params
 }
 
-// One linked variant of a look shader (see vfx.batched_source) and its uniform locations.
+// A compiled look program: the backend's id (vk_load_program); 0 until compiled
+@(private)
+Shader :: struct {
+	id: u32,
+}
+
+// One variant of a look shader (see vfx.batched_source). Its uniforms are push constants and
+// the frame block (vk_draw_instances), so it needs nothing else.
 @(private)
 LookProgram :: struct {
-	shader:          rl.Shader,
-	loc_modelview:   i32,
-	loc_projection:  i32,
-	loc_time:        i32,
-	loc_px:          i32,
-	// Scene lights (only in shaders using vfx.lit_scene; -1 otherwise)
-	loc_light_count: i32,
-	loc_light_pos:   i32,
-	loc_light_color: i32,
-	loc_ambient:     i32,
-	lights_frame:    int, // last frame the lights were uploaded to this program
-	loc_screen:      i32, // looks that sample a buffer layer (vfx.layer_sample)
-	// 3D cameras (only in shaders using vfx.camera_origin and the like; -1 otherwise)
-	loc_cameras:     i32,
-	loc_camera:      i32,
-	cameras_frame:   int, // last frame the cameras were uploaded to this program
+	shader: Shader,
 }
 
 @(private)
@@ -126,7 +116,7 @@ try_make_material :: proc(look: vfx.Expr, label := "") -> (m: Material, err: str
 	return m, "", true
 
 	load_shader :: proc(temp: vfx.Program, label: string) -> (idx: int, err: string, ok: bool) {
-		shader: rl.Shader
+		shader: Shader
 		if shader, err, ok = load_look_shader(temp.source, label); !ok {
 			return -1, err, false
 		}
@@ -134,16 +124,15 @@ try_make_material :: proc(look: vfx.Expr, label := "") -> (m: Material, err: str
 	}
 }
 
-// The program of a look's fragment shader: compiled at startup from the manifest, saved by
-// an earlier run (see init_program_cache), or compiled now, which the profiler times.
+// The program of a look's fragment shader: compiled at startup from the manifest, or now,
+// which the profiler times (the SPIR-V may come from the disk cache, see compile_spirv).
 @(private)
-load_look_shader :: proc(source, label: string) -> (shader: rl.Shader, err: string, ok: bool) {
+load_look_shader :: proc(source, label: string) -> (shader: Shader, err: string, ok: bool) {
 	if warm, found := take_warm_shader(source); found {
 		return warm, "", true
 	}
 	profile_scope("shader compile")
 	start := time.tick_now()
-	vertex := vfx.vertex_shader_of(source)
 	defer {
 		ms := time.duration_milliseconds(time.tick_diff(start, time.tick_now()))
 		profiler.compile_ms += ms
@@ -154,60 +143,19 @@ load_look_shader :: proc(source, label: string) -> (shader: rl.Shader, err: stri
 			append(&profiler.late_compiles, LateCompile{strings.clone(label), ms})
 		}
 	}
-	when VULKAN_BUILD {if engine.backend == .Vulkan {
-			id, vk_err, vk_ok := vk_load_program(source)
-			return rl.Shader{id = id}, vk_err, vk_ok
-		}}
-	if id := load_cached_program(vertex, source); id != 0 {
-		return rl.Shader{id = id}, "", true
-	}
-	if valid, log := check_fragment_shader(source); !valid {
-		sb := strings.builder_make(context.temp_allocator)
-		for line, i in strings.split_lines(source, context.temp_allocator) {
-			fmt.sbprintf(&sb, "%4d  %s\n", i + 1, line)
-		}
-		fmt.sbprintf(&sb, "\n%s", log)
-		return {}, strings.to_string(sb), false
-	}
-	loaded: bool
-	if shader, loaded = compile_glsl(vertex, source); !loaded {
-		return {}, "raylib failed to load a shader the driver compiled", false
-	}
-	return shader, "", true
+	id, vk_err, vk_ok := vk_load_program(source)
+	return Shader{id = id}, vk_err, vk_ok
 }
 
-// The program of a generated fragment shader: from the program cache if it has it, else
-// compiled (and saved there).
+// The program of a generated fragment shader, for the shader manifest
 @(private)
-load_glsl :: proc(source: string) -> (rl.Shader, bool) {
-	when VULKAN_BUILD {if engine.backend == .Vulkan {
-			id, _, ok := vk_load_program(source)
-			return rl.Shader{id = id}, ok
-		}}
-	vertex := vfx.vertex_shader_of(source)
-	// A cached program needs no raylib locations: looks set their uniforms by name and are
-	// drawn without raylib.
-	if id := load_cached_program(vertex, source); id != 0 {
-		return rl.Shader{id = id}, true
-	}
-	return compile_glsl(vertex, source)
+load_glsl :: proc(source: string) -> (Shader, bool) {
+	id, _, ok := vk_load_program(source)
+	return Shader{id = id}, ok
 }
 
 @(private)
-compile_glsl :: proc(vertex, fragment: string) -> (rl.Shader, bool) {
-	shader := rl.LoadShaderFromMemory(
-		strings.clone_to_cstring(vertex, context.temp_allocator),
-		strings.clone_to_cstring(fragment, context.temp_allocator),
-	)
-	if !rl.IsShaderValid(shader) || shader.id == rlGetShaderIdDefault() {
-		return shader, false
-	}
-	save_program(shader.id, vertex, fragment)
-	return shader, true
-}
-
-@(private)
-add_shader_entry :: proc(shader: rl.Shader, temp: vfx.Program, label: string) -> int {
+add_shader_entry :: proc(shader: Shader, temp: vfx.Program, label: string) -> int {
 	append(
 		&shader_cache.entries,
 		ShaderEntry {
@@ -229,44 +177,8 @@ add_shader_entry :: proc(shader: rl.Shader, temp: vfx.Program, label: string) ->
 }
 
 @(private)
-make_look_program :: proc(shader: rl.Shader, entry: ShaderEntry) -> LookProgram {
-	// Vulkan: the program's uniforms are push constants and blocks (vk_draw_instances)
-	when VULKAN_BUILD {if engine.backend ==
-		   .Vulkan {return {shader = shader, lights_frame = -1, cameras_frame = -1}}}
-	// Uniforms are looked up by name: a program from the program cache has no raylib locations.
-	uniform :: proc(id: u32, name: cstring) -> i32 {return gl.GetUniformLocation(id, name)}
-	id := shader.id
-	p := LookProgram {
-		shader          = shader,
-		loc_modelview   = uniform(id, "u_modelview"),
-		loc_projection  = uniform(id, "u_projection"),
-		loc_time        = uniform(id, "u_time"),
-		loc_px          = uniform(id, "u_px"),
-		loc_light_count = uniform(id, "u_light_count"),
-		loc_light_pos   = uniform(id, "u_light_pos"),
-		loc_light_color = uniform(id, "u_light_color"),
-		loc_ambient     = uniform(id, "u_ambient"),
-		lights_frame    = -1,
-		loc_screen      = uniform(id, "u_screen"),
-		loc_cameras     = uniform(id, "u_cameras"),
-		loc_camera      = uniform(id, "u_camera"),
-		cameras_frame   = -1,
-	}
-	// Constant per shader: where the instance records are and how long each one is, and the
-	// texture units of its samplers.
-	gl.UseProgram(id)
-	gl.Uniform1i(uniform(id, "u_stride"), i32(entry.stride))
-	gl.Uniform1i(uniform(id, "u_data"), DATA_UNIT)
-	gl.Uniform1i(uniform(id, "u_layer"), LAYER_UNIT)
-	gl.Uniform1i(uniform(id, "u_layer2"), LAYER2_UNIT)
-	gl.Uniform2i(
-		uniform(id, "u_instances"),
-		i32(entry.program.instances[0]),
-		i32(entry.program.instances[1]),
-	)
-	gl.UseProgram(0)
-	gl.UniformBlockBinding(id, gl.GetUniformBlockIndex(id, "Instances"), INSTANCE_BINDING)
-	return p
+make_look_program :: proc(shader: Shader, entry: ShaderEntry) -> LookProgram {
+	return {shader = shader}
 }
 
 // The variant of the shader that draws `call`. Calls of several instances need the batched
@@ -686,14 +598,14 @@ draw_cached :: proc(e: ^Entity, m: ^Material) {
 	extent := e.size + 2 * e.pad
 	gpu_stamp_pending()
 	gfx_begin_blend(e.blend)
-	source := rl.Rectangle{0, 0, f32(texture.width), -f32(texture.height)} // targets are upside down
+	source := Rectangle{0, 0, f32(texture.width), -f32(texture.height)} // targets are upside down
 	gfx_draw_texture_pro(
 		texture,
 		source,
 		{e.pos.x, e.pos.y, extent.x, extent.y},
 		extent / 2,
 		e.rotation,
-		rl.WHITE,
+		WHITE,
 	)
 	gfx_end_blend(e.blend)
 	gpu_stamp(m.shader, f32(texture.width * texture.height))

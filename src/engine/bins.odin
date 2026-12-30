@@ -24,7 +24,14 @@ BinShape :: enum {
 // size; it is made coarser when the lists would not fit in `out`. Only shapes
 // first ..< last are listed (last < 0: all the rest), by their index in `shapes`, so groups
 // that need different margins can get bins of their own.
-bin_shapes :: proc(out: []f32, shapes: []f32, kind: BinShape, margin, cell: f32, first := 0, last := -1) -> int {
+bin_shapes :: proc(
+	out: []f32,
+	shapes: []f32,
+	kind: BinShape,
+	margin, cell: f32,
+	first := 0,
+	last := -1,
+) -> int {
 	stride := vfx.CAPSULE_STRIDE if kind == .Capsules else vfx.GLOW_STRIDE
 	n := len(shapes) / stride
 	if last >= 0 {
@@ -33,7 +40,10 @@ bin_shapes :: proc(out: []f32, shapes: []f32, kind: BinShape, margin, cell: f32,
 	extent :: proc(s: []f32, kind: BinShape, margin: f32) -> (lo, hi: [2]f32) {
 		if kind == .Capsules {
 			r := math.max(s[4], s[5]) + margin
-			return {math.min(s[0], s[2]) - r, math.min(s[1], s[3]) - r}, {math.max(s[0], s[2]) + r, math.max(s[1], s[3]) + r}
+			return {
+				math.min(s[0], s[2]) - r,
+				math.min(s[1], s[3]) - r,
+			}, {math.max(s[0], s[2]) + r, math.max(s[1], s[3]) + r}
 		}
 		r := s[2] + margin
 		return {s[0] - r, s[1] - r}, {s[0] + r, s[1] + r}

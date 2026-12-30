@@ -411,9 +411,8 @@ update_flood :: proc() {
 						reach if k & 4 != 0 else -reach,
 					}
 		}
-		center, size, ok := eng.screen_quad(cam, box[:])
-		jet.visible = ok
-		jet.pos, jet.size = center, size
+		jet.visible = true
+		eng.set_bounds(room.jet, box[:])
 		axis := Vec3{ROOM_CENTER.x, math.clamp(cam.pos.y, 0, head), ROOM_CENTER.z}
 		room.jet_key = linalg.distance(cam.pos, axis)
 		eng.set_sort_key(room.jet, room.jet_key)

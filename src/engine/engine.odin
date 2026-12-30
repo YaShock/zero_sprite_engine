@@ -8,11 +8,6 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import rl "vendor:raylib"
-
-Vector2 :: rl.Vector2
-Color :: rl.Color
-Rectangle :: rl.Rectangle
 
 VSync :: enum {
 	// On, unless it holds the game below its target FPS (e.g. fps = 144 on a 60 Hz monitor);
@@ -30,10 +25,6 @@ InitOptions :: struct {
 	num_layers:         int,
 	bg_color:           Color, // letterbox bars
 	show_fps:           bool,
-	// OpenGL by default; ZSE_BACKEND=vulkan or =opengl overrides it (see Backend)
-	backend:            Backend,
-	// Stay on OpenGL whatever ZSE_BACKEND says: for tools that draw with raylib themselves
-	opengl_only:        bool,
 	resizable:          bool,
 	match_window:       bool, // virtual resolution follows the window at 1:1 (for tools)
 	// Don't remember compiled shaders across runs (see shader_manifest.odin); for tools that
@@ -53,7 +44,6 @@ Viewport :: struct {
 
 @(private)
 Engine :: struct {
-	backend:        Backend,
 	width, height:  f32,
 	bg_color:       Color,
 	show_fps:       bool,
@@ -106,16 +96,6 @@ init_context :: proc(init: InitOptions) {
 	engine.frame_budget = 1 / f64(init.fps) if init.fps > 0 else 0
 	engine.vsync = init.vsync
 	engine.vsync_on = init.vsync == .On || (init.vsync == .Auto && init.fps > 0)
-	engine.backend = init.backend
-	switch os.get_env("ZSE_BACKEND", context.temp_allocator) {
-	case "vulkan":
-		engine.backend = .Vulkan
-	case "opengl", "gl":
-		engine.backend = .OpenGL
-	}
-	if engine.backend == .Vulkan && (!VULKAN_BUILD || init.opengl_only) {
-		engine.backend = .OpenGL // not in this build (see VULKAN_BUILD)
-	}
 	gfx_open_window(init)
 	init_profiler(init.title)
 	if !init.no_shader_manifest {
@@ -172,13 +152,7 @@ fill_monitor :: proc(monitor := -1) {
 		toggle_borderless()
 		return
 	}
-	when VULKAN_BUILD {if engine.backend == .Vulkan {vk_fill_monitor(monitor); return}}
-	if fill_monitor_wayland(monitor) {
-		return
-	}
-	// Elsewhere raylib finds the monitor from the window's position
-	rl.SetWindowMonitor(i32(monitor))
-	rl.ToggleBorderlessWindowed()
+	vk_fill_monitor(monitor)
 }
 
 // The index of a monitor for fill_monitor, from its number in the list or its name
@@ -228,6 +202,18 @@ update_viewport :: proc() {
 	}
 }
 
+// Limits drawing to the letterboxed virtual screen
+@(private)
+viewport_scissor :: proc() {
+	vp := engine.viewport
+	gfx_begin_scissor(
+		i32(vp.offset.x),
+		i32(vp.offset.y),
+		i32(engine.width * vp.scale),
+		i32(engine.height * vp.scale),
+	)
+}
+
 // Switches vsync on or off at runtime. Auto starts with vsync on and turns it off if it keeps
 // the game below its target FPS.
 set_vsync :: proc(mode: VSync) {
@@ -239,8 +225,7 @@ set_vsync :: proc(mode: VSync) {
 @(private)
 apply_vsync :: proc(on: bool) {
 	engine.vsync_on = on
-	when VULKAN_BUILD {if engine.backend == .Vulkan {vk_set_vsync(on); return}}
-	set_swap_interval(on)
+	vk_set_vsync(on)
 }
 
 // For VSync.Auto: after the frame rate settles, turns vsync off if frames run slower than the
@@ -338,12 +323,13 @@ run :: proc(on_update: proc(delta_time: f32)) {
 			jitter = {rand.float32_range(-1, 1), rand.float32_range(-1, 1)} * engine.shake
 			engine.shake *= math.pow(0.002, dt) // falls to 0.2% after one second
 		}
-		camera := rl.Camera2D {
+		camera := Camera2D {
 			offset = vp.offset + jitter * vp.scale,
 			zoom   = vp.scale,
 		}
 
 		profile_begin("render")
+		place_3d_entities()
 		// The frame's first GPU work: where some drivers wait for the display (see FLUSH_ZONE)
 		profile_begin(OFFSCREEN_ZONE)
 		refresh_caches()
@@ -351,12 +337,7 @@ run :: proc(on_update: proc(delta_time: f32)) {
 		profile_end()
 		gfx_begin_drawing()
 		gfx_clear(engine.bg_color)
-		gfx_begin_scissor(
-			i32(vp.offset.x),
-			i32(vp.offset.y),
-			i32(engine.width * vp.scale),
-			i32(engine.height * vp.scale),
-		)
+		viewport_scissor()
 		gfx_begin_mode2d(camera)
 		render_entities(camera)
 		if engine.overlay != nil {

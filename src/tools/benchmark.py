@@ -512,6 +512,9 @@ def comparison(found, old):
 def summary(labels, against=()):
     found = collect(labels)
     old = collect(against) if against else {}
+    if len(found) == 1 and len(old) == 1 and found.keys() != old.keys():
+        # One backend against another (e.g. a commit that still had OpenGL): compare them
+        old = {next(iter(found)): next(iter(old.values()))}
     out = []
     backends = sorted(found, key=lambda b: (b != "opengl", b))
     found = {b: found[b] for b in backends}

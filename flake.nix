@@ -1,5 +1,5 @@
 {
-  description = "2D Game Engine in Odin with Raylib";
+  description = "Procedural game engine in Odin with Vulkan";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -16,11 +16,9 @@
           buildInputs = with pkgs; [
             odin
             ols
-            raylib
 
-            # Additional dependencies that might be needed
+            # The window and input (GLFW, which loads the X11 or Wayland libraries at runtime)
             glfw
-            libGL
             libX11
             libXrandr
             libXinerama
@@ -30,7 +28,7 @@
             # Audio backend for vendor:miniaudio (dlopen'd at runtime)
             alsa-lib
 
-            # The Vulkan backend (ZSE_BACKEND=vulkan): the loader (dlopen'd by GLFW), shaderc
+            # Vulkan: the loader (dlopen'd by GLFW), shaderc
             # (GLSL to SPIR-V at runtime), and the validation layers (ZSE_VALIDATE=on)
             vulkan-loader
             shaderc
@@ -40,7 +38,7 @@
           VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
 
           shellHook = ''
-            echo "Odin + Raylib development environment loaded!"
+            echo "Odin + Vulkan development environment loaded!"
             echo "Odin version: $(odin version)"
             echo ""
             echo "To run a demo:"
@@ -48,11 +46,9 @@
           '';
 
           LIBRARY_PATH = "${pkgs.lib.makeLibraryPath [
-            pkgs.raylib
             pkgs.vulkan-loader
             pkgs.shaderc.lib
             pkgs.glfw
-            pkgs.libGL
             pkgs.libX11
             pkgs.libXrandr
             pkgs.libXinerama
@@ -62,11 +58,9 @@
           ]}";
 
           LD_LIBRARY_PATH = "${pkgs.lib.makeLibraryPath [
-            pkgs.raylib
             pkgs.vulkan-loader
             pkgs.shaderc.lib
             pkgs.glfw
-            pkgs.libGL
             pkgs.libX11
             pkgs.libXrandr
             pkgs.libXinerama

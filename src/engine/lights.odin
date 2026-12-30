@@ -44,7 +44,15 @@ init_lighting :: proc() {
 	// Same light as vfx.lit's default: from the top left, bright enough that a flat surface
 	// keeps its color (0.25 ambient + 0.75 diffuse).
 	key := linalg.normalize([3]f32{-0.6, -0.8, 0.9})
-	add_light({kind = .Directional, pos = {-0.6, -0.8}, height = 0.9, color = {255, 255, 255, 255}, intensity = 0.75 / key.z})
+	add_light(
+		{
+			kind = .Directional,
+			pos = {-0.6, -0.8},
+			height = 0.9,
+			color = {255, 255, 255, 255},
+			intensity = 0.75 / key.z,
+		},
+	)
 }
 
 // Adds a light and returns its id; at most MAX_LIGHTS can exist at once.
@@ -87,7 +95,10 @@ light_uniforms :: proc() -> ^Lighting {
 	for slot in lighting.slots {
 		light := slot.? or_continue
 		i := lighting.count
-		color := [3]f32{f32(light.color.r), f32(light.color.g), f32(light.color.b)} / 255 * light.intensity
+		color :=
+			[3]f32{f32(light.color.r), f32(light.color.g), f32(light.color.b)} /
+			255 *
+			light.intensity
 		switch light.kind {
 		case .Point:
 			lighting.pos[i] = {light.pos.x, light.pos.y, light.height, 1}

@@ -2,8 +2,8 @@ package main
 
 // Looks: every visual in the demo is a composition of vfx functions and parameters.
 
+import eng "../../engine"
 import fx "../../engine/vfx"
-import rl "vendor:raylib"
 
 BrickKind :: enum {
 	Crystal,
@@ -16,7 +16,7 @@ BrickKind :: enum {
 
 // Color of the debris, sparks and dust a brick produces when it breaks.
 // A variable rather than a constant: Odin can't index a constant array with a runtime value.
-BRICK_DEBRIS_COLOR := [BrickKind]rl.Color {
+BRICK_DEBRIS_COLOR := [BrickKind]eng.Color {
 	.Crystal   = ICE_BLUE,
 	.Metal     = AMBER,
 	.Lava      = LAVA_ORANGE,
@@ -48,7 +48,13 @@ brick_surface :: proc(kind: BrickKind, seed: f32) -> Surface {
 		facets := fx.mul(fx.saturate(fx.mul(fx.voronoi_edge(cells), 3)), 4)
 		hue := fx.sum(fx.mul(fx.voronoi(cells), 0.5), fx.mul(fx.time(), 0.05), seed * 0.1)
 		return {
-			color = fx.palette(hue, [4]f32{0.45, 0.55, 0.85, 1}, [4]f32{0.25, 0.3, 0.2, 1}, [4]f32{1, 1, 1, 1}, [4]f32{0, 0.1, 0.2, 1}),
+			color = fx.palette(
+				hue,
+				[4]f32{0.45, 0.55, 0.85, 1},
+				[4]f32{0.25, 0.3, 0.2, 1},
+				[4]f32{1, 1, 1, 1},
+				[4]f32{0, 0.1, 0.2, 1},
+			),
 			height = facets,
 			light = {strength = 1.2, specular = 1.2, shininess = 48},
 		}
@@ -70,14 +76,23 @@ brick_surface :: proc(kind: BrickKind, seed: f32) -> Surface {
 
 	case .Lava:
 		drift := fx.mul(fx.time(), 0.15)
-		warp := fx.mul(fx.vec2(fx.fbm(fx.add(fx.mul(p, 0.03), drift), 3), fx.fbm(fx.add(fx.mul(p, 0.03), 7.3), 3)), 2)
+		warp := fx.mul(
+			fx.vec2(
+				fx.fbm(fx.add(fx.mul(p, 0.03), drift), 3),
+				fx.fbm(fx.add(fx.mul(p, 0.03), 7.3), 3),
+			),
+			2,
+		)
 		cracks := fx.voronoi_edge(fx.add(fx.mul(p, 0.05), warp))
 		heat := fx.exp(fx.mul(cracks, -14))
 		pulse := fx.add(0.8, fx.mul(fx.sin(fx.add(fx.mul(fx.time(), 3), seed)), 0.2))
 		rock := fx.shade(BASALT, fx.add(0.6, fx.fbm(fx.mul(p, 0.15), 4)))
 		return {
 			color = rock,
-			height = fx.add(fx.mul(fx.saturate(fx.mul(cracks, 6)), 2.5), fx.fbm(fx.mul(p, 0.2), 3)),
+			height = fx.add(
+				fx.mul(fx.saturate(fx.mul(cracks, 6)), 2.5),
+				fx.fbm(fx.mul(p, 0.2), 3),
+			),
 			light = {specular = 0.2},
 			emissive = fx.mask(fx.gradient(heat, MAGMA_RED, MAGMA_YELLOW), fx.mul(heat, pulse)),
 		}
@@ -149,20 +164,40 @@ explosion_look :: proc(kind: BrickKind, seed: f32, impact: [2]f32) -> ^fx.Node {
 	fade := fx.sub(1, fx.smoothstep(0.5, 1.1, t))
 
 	brick := brick_look(kind, seed, f32(0.6), f32(-100))
-	shards := fx.shatter(brick, {impact = impact, seed = seed, speed = 230, gravity = 900, spin = 6, cols = 4, rows = 2})
+	shards := fx.shatter(
+		brick,
+		{impact = impact, seed = seed, speed = 230, gravity = 900, spin = 6, cols = 4, rows = 2},
+	)
 	flash := fx.add(1, fx.mul(fx.exp(fx.mul(t, -14)), 1.5))
 	shards = fx.mask(fx.shade(shards, flash), fade)
 
 	dist := fx.length(fx.sub(fx.coord(), impact))
 	puff_radius := fx.add(14, fx.mul(t, 90))
 	puff := fx.sub(1, fx.smoothstep(0, puff_radius, dist))
-	density := fx.mul(fx.mul(puff, fx.fbm(fx.add(fx.mul(fx.coord(), 0.05), fx.add(seed, fx.mul(t, 0.8))), 4)), fx.exp(fx.mul(t, -3)))
+	density := fx.mul(
+		fx.mul(puff, fx.fbm(fx.add(fx.mul(fx.coord(), 0.05), fx.add(seed, fx.mul(t, 0.8))), 4)),
+		fx.exp(fx.mul(t, -3)),
+	)
 	dust := fx.mask(fx.shade(debris, 0.6), fx.mul(density, 0.9))
 
-	sparks := fx.sparks({origin = impact, seed = seed, speed = 380, gravity = 700, life = 0.7, radius = 1.6, color = debris, count = 28})
+	sparks := fx.sparks(
+		{
+			origin = impact,
+			seed = seed,
+			speed = 380,
+			gravity = 700,
+			life = 0.7,
+			radius = 1.6,
+			color = debris,
+			count = 28,
+		},
+	)
 
 	ring_radius := fx.mul(t, 320)
-	ring := fx.mul(fx.stroke(fx.sd_circle(fx.sub(fx.coord(), impact), ring_radius), 5), fx.exp(fx.mul(t, -7)))
+	ring := fx.mul(
+		fx.stroke(fx.sd_circle(fx.sub(fx.coord(), impact), ring_radius), 5),
+		fx.exp(fx.mul(t, -7)),
+	)
 
 	return fx.stack(dust, shards, sparks, fx.mask(WARM_WHITE, ring))
 }
@@ -202,9 +237,16 @@ pipe_look :: proc(vertical: bool) -> ^fx.Node {
 	along := fx.swizzle(p, along_axis)
 
 	tube := fx.pow(fx.saturate(fx.sub(1, fx.mul(across, across))), 0.5)
-	joint := fx.sub(1, fx.smoothstep(2, 4, fx.abs(fx.swizzle(fx.tile(fx.vec2(along, 0), [2]f32{90, 1}), "x"))))
+	joint := fx.sub(
+		1,
+		fx.smoothstep(2, 4, fx.abs(fx.swizzle(fx.tile(fx.vec2(along, 0), [2]f32{90, 1}), "x"))),
+	)
 	color := fx.shade(PIPE_STEEL, fx.add(0.7, fx.mul(fx.fbm(fx.mul(p, 0.08), 4), 0.5)))
-	return fx.lit_scene(color, fx.add(fx.mul(tube, 6), fx.mul(joint, 2)), {specular = 0.7, shininess = 28})
+	return fx.lit_scene(
+		color,
+		fx.add(fx.mul(tube, 6), fx.mul(joint, 2)),
+		{specular = 0.7, shininess = 28},
+	)
 }
 
 // Steel capsule with a flowing energy core that surges at `hit_time`.
@@ -219,7 +261,12 @@ paddle_look :: proc() -> ^fx.Node {
 
 	hit := fx.exp(fx.mul(fx.sub(fx.time(), fx.param("hit_time", f32(-100))), -6))
 	slot := fx.sd_box(p, fx.sub(half, [2]f32{16, 6}), 2)
-	flow := fx.noise(fx.vec2(fx.sub(fx.mul(fx.swizzle(p, "x"), 0.12), fx.mul(fx.time(), 6)), fx.mul(fx.swizzle(p, "y"), 0.5)))
+	flow := fx.noise(
+		fx.vec2(
+			fx.sub(fx.mul(fx.swizzle(p, "x"), 0.12), fx.mul(fx.time(), 6)),
+			fx.mul(fx.swizzle(p, "y"), 0.5),
+		),
+	)
 	energy := fx.gradient(fx.saturate(fx.add(flow, hit)), ENERGY_BLUE, ENERGY_WHITE)
 	core := fx.mask(energy, fx.fill(slot))
 
@@ -247,14 +294,26 @@ ball_look :: proc(radius: f32) -> ^fx.Node {
 }
 
 // Expanding ring, e.g. when the ball is lost.
-shockwave_look :: proc(color: rl.Color, speed: f32) -> ^fx.Node {
+shockwave_look :: proc(color: eng.Color, speed: f32) -> ^fx.Node {
 	fade := fx.exp(fx.mul(fx.age(), -3))
 	ring := fx.stroke(fx.sd_circle(fx.coord(), fx.mul(fx.age(), speed)), fx.mul(fade, 14))
 	return fx.mask(color, fx.mul(ring, fade))
 }
 
-spark_burst_look :: proc(color: rl.Color, direction, spread, seed: f32, count: int) -> ^fx.Node {
-	return fx.sparks({direction = direction, spread = spread, seed = seed, speed = 260, gravity = 700, life = 0.5, radius = 1.4, color = color, count = count})
+spark_burst_look :: proc(color: eng.Color, direction, spread, seed: f32, count: int) -> ^fx.Node {
+	return fx.sparks(
+		{
+			direction = direction,
+			spread = spread,
+			seed = seed,
+			speed = 260,
+			gravity = 700,
+			life = 0.5,
+			radius = 1.4,
+			color = color,
+			count = count,
+		},
+	)
 }
 
 hud_band_look :: proc() -> ^fx.Node {

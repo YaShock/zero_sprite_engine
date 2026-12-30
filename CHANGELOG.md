@@ -10,7 +10,108 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Write profiler reports as JSON and benchmark with Python
+## Make Vulkan the only renderer and place 3D entities from their bounds
+
+The OpenGL renderer and raylib are gone; Vulkan, until now behind `ZSE_BACKEND=vulkan`, draws everything. Then the second step of phase 1 of `docs/3D_TRANSITION.md`: the engine places, culls and sorts entities that have 3D bounds, which Light Room did itself for each one every frame.
+
+**Vulkan only:**
+
+- Engine: the OpenGL half of every `gfx_*` procedure and of the input procedures, `gpu_posix.odin`, `gpu_windows.odin` and the GL code of `gpu.odin` (program binaries, float targets, timer queries, GL shader checks) are removed, as are `Backend`, `ZSE_BACKEND`, `InitOptions.backend` and `opengl_only`. `check_glsl_library` compiles the library with shaderc.
+- No raylib: the engine has its own `Color` (`vfx.Color`, the same 8-bit RGBA), `Vector2`, `Rectangle`, `Camera2D`, `Texture` and `RenderTarget`, `WHITE`/`BLACK`/`BLANK`, raylib's color helpers (`color_from_hsv`, `color_from_normalized`, `color_brightness`, `point_in_rect`) and the 2D camera matrix (`types.odin`), and `Key`/`MouseButton` enums with GLFW's values under raylib's names. The demos use `eng.Color` and friends instead of `rl.*`; the flake no longer provides raylib or libGL.
+- Tools draw with `draw2d.odin` (`draw_rect`, `draw_rect_lines`, `draw_label`, `label_width`, `begin_clip`/`end_clip`). The editor's interface uses it, so the editor runs on Vulkan; its `--check` passes and its screen looks as before.
+- Windows: with raylib gone, nothing excludes the Vulkan code there, and every demo and the editor type-check for Windows (`-target:windows_amd64`; shaderc is `shaderc_shared.lib` there). `profiler_windows.odin` declares `K32GetProcessMemoryInfo` itself, which `core:sys/windows` lacks; it didn't type-check before. Not run on Windows.
+- `benchmark.py summary` compares two single-backend sets across backends (an older commit's OpenGL runs against Vulkan).
+- Reformatting: the files this commit touches that weren't in odinfmt's style yet (most demos' looks, `bins.odin`, `lights.odin`, the editor's `ui.odin` and `text_editor.odin`) are formatted too, which changes no code.
+
+**3D entities:**
+
+- `set_bounds(id, points, sort_from)` (`camera3d.odin`) gives an entity points in the world: a box's or a sphere's corners, or up to `MAX_BOUND_POINTS` (24) around a curved shape. Optionally it also takes a point to sort from. `clear_bounds` makes the entity 2D again. Bounds live in a map beside the entities, so a 2D entity carries nothing more than a `culled` flag.
+- At the start of `render`, before layer images and batching, `place_3d_entities` projects each entity's points through the camera its layer draws with (`screen_quad`). The screen rectangle becomes the entity's quad, the entity is culled when nothing of it is in view, and with a sort point its sort key becomes that point's distance from the camera. `Entity.culled` is separate from `visible`, which stays the game's: culled entities are neither drawn nor counted when deciding whether a layer image is empty.
+- Light Room: the letters (both views), the pipe letters, the cables, the jet and the fans set bounds instead of calling `screen_quad` and `set_sort_key`. The letters also set a sort point. The cables and the jet keep their own sort keys, since the drops are split by the jet's key during `update`. Instanced records (object buckets, corals, drops) are still placed by the game.
+
+**Frames:** identical to 09d5c4a's Vulkan backend in every demo (`ZSE_SHOT` at a fixed step) and in Light Room's scene 1, flood and deep, apart from the frame-rate text and the stress test's label at the top. Validation is clean in every demo, the editor and Light Room's three scenes.
+
+Measured in two stages, each alternately in one session on the virtual display: the renderer change against 09d5c4a on both of its backends (OpenGL, its default, and Vulkan), two rounds each after a short warm-up run of every demo; then the 3D entities against the renderer change alone, two rounds of every demo and two more of the stress test. The table is this commit's code, from the second stage.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 80.4 | 12.21 / 18.27 / 25.92 | 1 | 0.60 | 95% | 32 | 0 (36 from manifest in 5 ms) |
+| Tower defense | 56.7 | 16.71 / 30.42 / 47.20 | 14 | 0.24 | 88% | 52 | 0 (42 from manifest in 6–7 ms) |
+| Galcon | 58.4 | 16.74 / 22.26 / 34.58 | 1 | 0.63 | 91% | 39 | 0 (29 from manifest in 3–4 ms) |
+| AlgoGame | 53.5 | 17.93 / 28.72 / 80.07 | 11 | 1.43 | 96% | 76 | 0 (24 from manifest in 3–9 ms) |
+| Light Room | 38.3 | 25.61 / 38.27 / 70.30 | 3 | 1.99 | 98% | 220 | 0 (34 from manifest in 12–37 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.32 ms, `brick_look` 0.22 ms; Tower defense: `enemy_look` 0.10 ms, `terrain_look` 0.03 ms; Galcon: `space_look` 0.45 ms, `planet_look` 0.15 ms; AlgoGame: `light_splats_look` 0.33 ms, `unless_hidden` 0.30 ms, `jelly_look` 0.25 ms; Light Room: `object_look` 0.94 ms, `room_look` 0.31 ms, `logo_look` 0.23 ms.
+
+**The renderer change** (first stage). Compared with 09d5c4a on Vulkan, the same renderer: within noise. `render` 0.17–0.30 ms in the games and 2.15 ms in the stress test, against 0.18–0.30 and 2.11 ms; GPU time moved both ways by up to 0.15 ms (Galcon 0.53 → 0.68 ms, the stress test 1.69 → 1.41 ms); FPS within 2, apart from AlgoGame 50.9 → 52.8; startup within 5 ms.
+
+Compared with 09d5c4a on OpenGL, what games ran by default until now:
+
+- CPU time in `render` is 28–38% lower (Breakout 0.25 → 0.17 ms, tower defense 0.39 → 0.24, Galcon 0.42 → 0.30, AlgoGame 1.07 → 0.69, Light Room 0.76 → 0.54, stress test 3.32 → 2.15), and startup is shorter (Breakout 66 → 36 ms, tower defense 110 → 49, Light Room 253 → 228), mostly from compiling the manifest's shaders (Breakout 35–42 → 4–6 ms).
+- GPU time: tower defense 0.97 → 0.17 ms, the stress test 3.47 → 1.41, Breakout 0.69 → 0.50, AlgoGame 1.39 → 1.30; Galcon 0.66 → 0.68 and Light Room 1.78 → 2.00 ms (its OpenGL runs 2.00 and 1.57 ms).
+- FPS on the virtual display (Xvfb) is lower where presenting is the limit: Breakout 86.5 → 79.1, AlgoGame 55.2 → 52.8, Light Room 39.4 → 36.1, Galcon 59.7 → 58.6 (the stress test 35.3 → 37.2). `present` takes longer (Light Room 22.1 → 23.9 ms): presenting a Vulkan swapchain through Xvfb copies the frame in a slower way than OpenGL's swap there. 09d5c4a's own Vulkan runs measured the same (Breakout 78.6 and 81.4, Light Room 36.7 and 35.5), so it comes with the renderer. On a real display it goes the other way (below).
+
+Stress test, the average of two runs (09d5c4a on Vulkan in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 17.5 | 24.4 (23.5) | 33.6 (28.6) |
+| 2. animated | 800 | 16.1 | 25.5 (25.0) | 28.4 (35.0) |
+| 3. movers and lights | 1,160 | 8.1 | 26.6 (26.0) | 31.0 (33.1) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 27.3 (26.6) | 32.9 (34.4) |
+| 5. double load | 1,860 | 25.6 | 29.7 (29.5) | 37.6 (35.5) |
+
+Over the whole run: draw calls per frame 606 → 608; GPU 1.69 → 1.41 ms (09d5c4a on OpenGL: 605 calls, 3.47 ms).
+
+**The 3D entities** (second stage), against the renderer change alone:
+
+- Light Room: `update` 2.080 → 2.032 ms, now that it doesn't project these entities. `render` 0.515 → 0.502 ms, so the engine's placement costs less than the time it saves the game. GPU 2.23 → 1.99 ms and FPS 37.2 → 38.3, within the spread between runs.
+- The 2D demos don't use bounds. They pay one more flag check per drawn entity and a loop over an empty map. `render` is within 0.01 ms in tower defense, Galcon and AlgoGame, and 2.036 → 2.065 ms in the stress test (four rounds). Breakout's 0.260 → 0.171 ms comes from a slow run of the renderer change alone. GPU time moved by up to 0.05 ms in the games (tower defense 0.19 → 0.24 ms). Its 14 hitches came from one of the new runs, in a demo this change doesn't touch.
+- Stress test: in the first two rounds, one run of the new code was slow from stage 4 on (stage 5 at 32.2 ms against 27.6–28.6 ms in the other three runs). Two more alternating rounds of the stress test alone showed no difference (stage 5: 27.1 and 29.0 ms before, 25.9 and 28.9 ms after). The table below averages all four rounds.
+
+Stress test, the average of four runs (the renderer change alone in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 15.4 | 22.8 (21.9) | 30.8 (28.8) |
+| 2. animated | 800 | 13.5 | 25.1 (24.8) | 31.9 (34.1) |
+| 3. movers and lights | 1,160 | 8.9 | 26.1 (26.9) | 32.7 (35.9) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 27.2 (26.6) | 36.8 (35.2) |
+| 5. double load | 1,860 | 24.4 | 28.8 (28.1) | 38.7 (34.7) |
+
+Over the whole run: draw calls per frame 606 on both; GPU 1.36 → 1.47 ms.
+
+
+**On a real display.** Every number above is from the virtual display. These are from the laptop's own screen (Wayland, both renderers native on it), with 09d5c4a on OpenGL against this commit on Vulkan, alternately, two rounds each, on both GPUs: the Intel Iris Xe that drives the screen, which both renderers pick by default, and the NVIDIA RTX 3070 through PRIME offload (`ZSE_GPU=nvidia` for Vulkan; for OpenGL `__NV_PRIME_RENDER_OFFLOAD=1` and NVIDIA's EGL vendor file). Tower defense, Galcon and AlgoGame run at the 60 FPS vsync cap on both, so FPS only tells in Breakout, Light Room and the stress test.
+
+Intel Iris Xe, OpenGL → Vulkan:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 116.7 → 116.1 (-1%) | 5.57 → 3.83 (-31%) | 0.374 → 0.355 (-5%) | 0.418 → 0.471 (+13%) | 0.87 → 0.49 (-43%) | 401 → 21 (-95%) |
+| Tower defense | 59.7 → 52.5 (-12%) | 1.60 → 1.29 (-20%) | 0.158 → 0.163 (+3%) | 0.821 → 3.474 (+323%) | 1.86 → 0.34 (-81%) | 162 → 597 (+269%) |
+| Galcon | 59.6 → 59.6 | 3.00 → 2.67 (-11%) | 0.543 → 0.506 (-7%) | 0.929 → 0.900 (-3%) | 0.69 → 0.31 (-55%) | 73 → 323 (+341%) |
+| Stress test | 124.1 → 256.6 (+107%) | 7.92 → 3.29 (-58%) | 0.238 → 0.159 (-33%) | 2.395 → 1.876 (-22%) | 4.94 → 1.50 (-70%) | 183 → 441 (+142%) |
+| AlgoGame | 60.0 → 60.2 | 2.95 → 3.24 (+10%) | 2.792 → 3.126 (+12%) | 1.290 → 1.032 (-20%) | 11.88 → 11.64 (-2%) | 395 → 299 (-24%) |
+| Light Room | 34.1 → 76.8 (+125%) | 29.20 → 11.16 (-62%) | 5.824 → 2.849 (-51%) | 1.148 → 0.595 (-48%) | 21.62 → 9.03 (-58%) | 6897 → 157 (-98%) |
+
+NVIDIA RTX 3070, OpenGL → Vulkan:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 117.1 → 115.6 (-1%) | 1.16 → 0.67 (-42%) | 0.312 → 0.293 (-6%) | 0.450 → 0.274 (-39%) | 1.29 → 0.79 (-39%) | 48 → 19 (-61%) |
+| Tower defense | 59.6 → 59.6 | 1.61 → 0.31 (-81%) | 0.155 → 0.155 | 0.929 → 0.649 (-30%) | 2.18 → 0.39 (-82%) | 84 → 27 (-68%) |
+| Galcon | 59.7 → 59.7 | 0.75 → 0.54 (-27%) | 0.508 → 0.486 (-4%) | 1.073 → 0.744 (-31%) | 2.08 → 0.36 (-83%) | 563 → 15 (-97%) |
+| Stress test | 362.5 → 530.1 (+46%) | 1.49 → 0.32 (-79%) | 0.152 → 0.139 (-9%) | 2.125 → 1.262 (-41%) | 0.07 → 0.12 (+64%) | 1318 → 40 (-97%) |
+| AlgoGame | 60.0 → 60.1 | 1.49 → 1.76 (+18%) | 2.955 → 3.280 (+11%) | 1.277 → 0.840 (-34%) | 11.69 → 11.68 | 434 → 51 (-88%) |
+| Light Room | 161.9 → 162.8 | 2.49 → 1.15 (-54%) | 1.731 → 1.642 (-5%) | 0.599 → 0.342 (-43%) | 3.45 → 3.77 (+9%) | 3061 → 150 (-95%) |
+
+- `present` is up to 5× shorter on Vulkan: the slower present on the virtual display comes from Xvfb's copy back to system memory, not from Vulkan. On Intel, Light Room runs at more than twice the frame rate (34.1 → 76.8 FPS) and the stress test too (124 → 257 FPS).
+- The first Vulkan run on Intel built every pipeline from scratch (nothing had run Vulkan on that GPU before), which explains tower defense's slower start (1,164 ms) and its 1.9 s frame, and the longer startups of Galcon and the stress test. In the second run tower defense started in 30 ms and ran at 59.7 FPS with a worst frame of 17 ms. OpenGL pays the same cost on a first run: Light Room's first OpenGL run on Intel compiled its shaders for 13 s.
+- AlgoGame's `update` was slower on Vulkan in three of the four pairs, but its `simulate` zone, which is game logic only, moved by a similar share, and the virtual display showed no difference (2.18 → 2.12 ms). At the 60 FPS cap the CPU's clock varies between runs.
+- One Vulkan run of Breakout on Intel had a single 395 ms frame, the stall seen twice before on the virtual display (298 and 385 ms), still unexplained.
+
+## 09d5c4a — Write profiler reports as JSON and benchmark with Python
 
 The profiler's report is JSON, the benchmark tool is Python, and both the overlay and the tool show the CPU zones as a tree.
 

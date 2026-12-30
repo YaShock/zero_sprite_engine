@@ -2,9 +2,9 @@ package main
 
 // Looks: every visual in the demo is a composition of vfx functions and parameters.
 
+import eng "../../engine"
 import fx "../../engine/vfx"
 import "core:math"
-import rl "vendor:raylib"
 
 CELL :: 40
 ROAD_HALF :: 22
@@ -48,11 +48,21 @@ ground_shadow :: proc(center, radii: [2]f32, strength: f32) -> ^fx.Node {
 
 // A lit solid with a dark outline.
 solid :: proc(d: fx.Expr, color, height: fx.Expr, light := fx.Light{}) -> ^fx.Node {
-	return fx.stack(fx.mask(OUTLINE, fx.fill(fx.sub(d, 1.2))), fx.mask(fx.lit(color, height, light), fx.fill(d)))
+	return fx.stack(
+		fx.mask(OUTLINE, fx.fill(fx.sub(d, 1.2))),
+		fx.mask(fx.lit(color, height, light), fx.fill(d)),
+	)
 }
 
 // Stone blocks in running bond: albedo and relief.
-masonry :: proc(p: fx.Expr, block: [2]f32, stone, mortar: fx.Expr, seed: f32) -> (color, height: ^fx.Node) {
+masonry :: proc(
+	p: fx.Expr,
+	block: [2]f32,
+	stone, mortar: fx.Expr,
+	seed: f32,
+) -> (
+	color, height: ^fx.Node,
+) {
 	d := fx.sd_box(fx.brick_local(p, block), [2]f32{block.x / 2 - 1.1, block.y / 2 - 1.1}, 1.2)
 	tone := fx.add(0.8, fx.mul(fx.hash(fx.add(fx.brick_id(p, block), seed)), 0.35))
 	grain := fx.noise(fx.mul(p, 0.4))
@@ -66,8 +76,8 @@ masonry :: proc(p: fx.Expr, block: [2]f32, stone, mortar: fx.Expr, seed: f32) ->
 // Level
 
 Tones :: struct {
-	grass, grass_dry, dirt, stone, flower, foliage: rl.Color,
-	seed:                                         f32,
+	grass, grass_dry, dirt, stone, flower, foliage: eng.Color,
+	seed:                                           f32,
 }
 
 // Meadow with flowers and pebbles, crossed by a cobbled road with dirt shoulders.
@@ -117,7 +127,7 @@ grid_look :: proc(path: [][2]f32) -> ^fx.Node {
 }
 
 // Swirling elliptic portal; `heat` brightens it.
-rift_look :: proc(radii: [2]f32, dark, mid, bright: rl.Color, heat: fx.Expr) -> ^fx.Node {
+rift_look :: proc(radii: [2]f32, dark, mid, bright: eng.Color, heat: fx.Expr) -> ^fx.Node {
 	n := fx.div(fx.coord(), radii)
 	r := fx.length(n)
 	twisted := fx.rotate(n, fx.sub(fx.mul(r, 5), fx.mul(fx.time(), 1.6)))
@@ -131,30 +141,51 @@ rift_look :: proc(radii: [2]f32, dark, mid, bright: rl.Color, heat: fx.Expr) -> 
 // Stone archway around a portal; flashes when a golem gets through (`hit_time`).
 gate_look :: proc() -> ^fx.Node {
 	p := fx.coord()
-	outer := fx.min(fx.sd_box(fx.sub(p, [2]f32{0, 12}), [2]f32{30, 30}, 2), fx.sd_circle(fx.sub(p, [2]f32{0, -14}), 30))
-	opening := fx.min(fx.sd_box(fx.sub(p, [2]f32{0, 18}), [2]f32{17, 24}), fx.sd_circle(fx.sub(p, [2]f32{0, -6}), 17))
+	outer := fx.min(
+		fx.sd_box(fx.sub(p, [2]f32{0, 12}), [2]f32{30, 30}, 2),
+		fx.sd_circle(fx.sub(p, [2]f32{0, -14}), 30),
+	)
+	opening := fx.min(
+		fx.sd_box(fx.sub(p, [2]f32{0, 18}), [2]f32{17, 24}),
+		fx.sd_circle(fx.sub(p, [2]f32{0, -6}), 17),
+	)
 	frame := fx.max(outer, fx.neg(opening))
 
 	stone, relief := masonry(p, {13, 8}, TOWER_STONE, MORTAR, 3.1)
 	arch := solid(frame, stone, fx.add(fx.mul(bevel(frame, 4), 3), relief), {specular = 0.15})
 
 	flash := fx.exp(fx.mul(fx.sub(fx.time(), fx.param("hit_time", f32(-100))), -4))
-	portal := fx.at(rift_look({17, 30}, GATE_DARK, GATE_TEAL, GATE_GLOW, flash), fx.sub(fx.coord(), [2]f32{0, 6}))
+	portal := fx.at(
+		rift_look({17, 30}, GATE_DARK, GATE_TEAL, GATE_GLOW, flash),
+		fx.sub(fx.coord(), [2]f32{0, 6}),
+	)
 	aura := fx.mask(GATE_TEAL, fx.mul(fx.glow(opening, 8), fx.add(0.35, flash)))
 	gem_d := fx.sd_circle(fx.sub(p, [2]f32{0, -38}), 4)
 	gem := fx.mask(GATE_GLOW, fx.max(fx.fill(gem_d), fx.mul(fx.glow(gem_d, 4), 0.7)))
 
-	return fx.stack(ground_shadow({0, 40}, {34, 6}, 0.45), aura, fx.mask(portal, fx.fill(opening)), arch, gem)
+	return fx.stack(
+		ground_shadow({0, 40}, {34, 6}, 0.45),
+		aura,
+		fx.mask(portal, fx.fill(opening)),
+		arch,
+		gem,
+	)
 }
 
-tree_look :: proc(foliage: rl.Color, seed: f32) -> ^fx.Node {
+tree_look :: proc(foliage: eng.Color, seed: f32) -> ^fx.Node {
 	p := fx.coord()
 	trunk := fx.sd_box(fx.sub(p, [2]f32{0, 8}), [2]f32{3.5, 9}, 1.5)
 	bark := fx.shade(BARK, fx.add(0.7, fx.mul(fx.noise(fx.mul(p, [2]f32{0.8, 0.12})), 0.5)))
 
 	canopy := fx.min(
-		fx.min(fx.sd_circle(fx.sub(p, [2]f32{0, -14}), 15), fx.sd_circle(fx.sub(p, [2]f32{-10, -6}), 11)),
-		fx.min(fx.sd_circle(fx.sub(p, [2]f32{10, -5}), 12), fx.sd_circle(fx.sub(p, [2]f32{2, -24}), 9)),
+		fx.min(
+			fx.sd_circle(fx.sub(p, [2]f32{0, -14}), 15),
+			fx.sd_circle(fx.sub(p, [2]f32{-10, -6}), 11),
+		),
+		fx.min(
+			fx.sd_circle(fx.sub(p, [2]f32{10, -5}), 12),
+			fx.sd_circle(fx.sub(p, [2]f32{2, -24}), 9),
+		),
 	)
 	q := fx.add(p, seed)
 	clumps := fx.sub(1, fx.voronoi(fx.mul(q, 0.13)))
@@ -168,21 +199,30 @@ tree_look :: proc(foliage: rl.Color, seed: f32) -> ^fx.Node {
 	)
 }
 
-boulder_look :: proc(stone: rl.Color, seed: f32) -> ^fx.Node {
+boulder_look :: proc(stone: eng.Color, seed: f32) -> ^fx.Node {
 	p := fx.coord()
 	q := fx.add(p, seed)
 	d := fx.add(sd_ellipse(p, {0, 4}, {15, 11}), fx.mul(fx.sub(fx.noise(fx.mul(q, 0.15)), 0.5), 6))
 	cracks := fx.sub(1, fx.smoothstep(0.02, 0.06, fx.voronoi_edge(fx.mul(q, 0.09))))
-	color := fx.shade(stone, fx.mul(fx.add(0.7, fx.mul(fx.fbm(fx.mul(q, 0.1), 4), 0.5)), fx.sub(1, fx.mul(cracks, 0.4))))
+	color := fx.shade(
+		stone,
+		fx.mul(
+			fx.add(0.7, fx.mul(fx.fbm(fx.mul(q, 0.1), 4), 0.5)),
+			fx.sub(1, fx.mul(cracks, 0.4)),
+		),
+	)
 	height := fx.add(fx.mul(bevel(d, 9), 6), fx.mul(fx.noise(fx.mul(q, 0.3)), 1.2))
-	return fx.stack(ground_shadow({3, 14}, {18, 5}, 0.4), solid(d, color, height, {specular = 0.1}))
+	return fx.stack(
+		ground_shadow({3, 14}, {18, 5}, 0.4),
+		solid(d, color, height, {specular = 0.1}),
+	)
 }
 
 // ---------------------------------------------------------------------------------------
 // Golems
 
 GolemStyle :: struct {
-	light, dark, glow: rl.Color,
+	light, dark, glow: eng.Color,
 	crack_glow:        f32, // how much the cracks emit `glow`
 	seed:              f32,
 }
@@ -197,7 +237,13 @@ GOLEM_STYLES := [EnemyKind]GolemStyle {
 
 // A walking golem facing right. `walk` is the stride phase in radians. Returns the colored
 // figure and the distance field of its silhouette.
-golem_body :: proc(size: [2]f32, style: GolemStyle, walk: fx.Expr) -> (figure, silhouette: ^fx.Node) {
+golem_body :: proc(
+	size: [2]f32,
+	style: GolemStyle,
+	walk: fx.Expr,
+) -> (
+	figure, silhouette: ^fx.Node,
+) {
 	w, h := size.x, size.y
 	p := fx.coord()
 	swing := fx.sin(walk)
@@ -208,11 +254,25 @@ golem_body :: proc(size: [2]f32, style: GolemStyle, walk: fx.Expr) -> (figure, s
 
 	hip_y, foot_y, stride := h * 0.1, h * 0.4, w * 0.14
 	back_leg := fx.sub(
-		fx.sd_segment(p, body(bob, {-w * 0.14, hip_y}), fx.vec2(fx.add(-w * 0.14, fx.mul(swing, stride)), fx.sub(foot_y, fx.mul(lift_back, h * 0.07)))),
+		fx.sd_segment(
+			p,
+			body(bob, {-w * 0.14, hip_y}),
+			fx.vec2(
+				fx.add(-w * 0.14, fx.mul(swing, stride)),
+				fx.sub(foot_y, fx.mul(lift_back, h * 0.07)),
+			),
+		),
 		w * 0.12,
 	)
 	front_leg := fx.sub(
-		fx.sd_segment(p, body(bob, {w * 0.12, hip_y}), fx.vec2(fx.sub(w * 0.12, fx.mul(swing, stride)), fx.sub(foot_y, fx.mul(lift_front, h * 0.07)))),
+		fx.sd_segment(
+			p,
+			body(bob, {w * 0.12, hip_y}),
+			fx.vec2(
+				fx.sub(w * 0.12, fx.mul(swing, stride)),
+				fx.sub(foot_y, fx.mul(lift_front, h * 0.07)),
+			),
+		),
 		w * 0.12,
 	)
 	torso := fx.sd_box(fx.sub(p, body(bob, {0, -h * 0.05})), [2]f32{w * 0.3, h * 0.2}, w * 0.14)
@@ -220,11 +280,24 @@ golem_body :: proc(size: [2]f32, style: GolemStyle, walk: fx.Expr) -> (figure, s
 	head := fx.sd_circle(fx.sub(p, head_center), w * 0.15)
 
 	arm :: proc(p, shoulder, hand: fx.Expr, w: f32) -> ^fx.Node {
-		return fx.min(fx.sub(fx.sd_segment(p, shoulder, hand), w * 0.09), fx.sd_circle(fx.sub(p, hand), w * 0.13))
+		return fx.min(
+			fx.sub(fx.sd_segment(p, shoulder, hand), w * 0.09),
+			fx.sd_circle(fx.sub(p, hand), w * 0.13),
+		)
 	}
 	arm_swing := fx.mul(swing, w * 0.1)
-	back_arm := arm(p, body(bob, {-w * 0.26, -h * 0.15}), fx.add(bob, fx.vec2(fx.sub(-w * 0.34, arm_swing), h * 0.08)), w)
-	front_arm := arm(p, body(bob, {w * 0.26, -h * 0.15}), fx.add(bob, fx.vec2(fx.add(w * 0.36, arm_swing), h * 0.08)), w)
+	back_arm := arm(
+		p,
+		body(bob, {-w * 0.26, -h * 0.15}),
+		fx.add(bob, fx.vec2(fx.sub(-w * 0.34, arm_swing), h * 0.08)),
+		w,
+	)
+	front_arm := arm(
+		p,
+		body(bob, {w * 0.26, -h * 0.15}),
+		fx.add(bob, fx.vec2(fx.add(w * 0.36, arm_swing), h * 0.08)),
+		w,
+	)
 
 	back := fx.min(back_leg, back_arm)
 	front := fx.min(front_leg, fx.min(torso, head))
@@ -236,7 +309,10 @@ golem_body :: proc(size: [2]f32, style: GolemStyle, walk: fx.Expr) -> (figure, s
 		return fx.mul(fx.add(fx.mul(bevel(d, 4), 3), raise), fx.fill(d))
 	}
 	height := fx.max(
-		fx.max(fx.max(part(back_leg, 0), part(back_arm, 0)), fx.max(part(front_leg, 0.5), part(torso, 1))),
+		fx.max(
+			fx.max(part(back_leg, 0), part(back_arm, 0)),
+			fx.max(part(front_leg, 0.5), part(torso, 1)),
+		),
 		fx.max(part(head, 1.5), part(front_arm, 2.5)),
 	)
 
@@ -245,12 +321,25 @@ golem_body :: proc(size: [2]f32, style: GolemStyle, walk: fx.Expr) -> (figure, s
 	cracks := fx.sub(1, fx.smoothstep(0.02, 0.06, fx.voronoi_edge(fx.mul(q, 0.065))))
 	color := fx.mix(style.dark, style.light, fx.saturate(fx.mul(fx.fbm(fx.mul(q, 0.09), 3), 1.3)))
 	color = fx.shade(color, fx.sub(1, fx.mul(cracks, 0.55)))
-	color = fx.shade(color, fx.sub(1, fx.mul(fx.mul(inside(back), fx.sub(1, inside(front_all))), 0.3)))
-	color = fx.lit(color, fx.add(height, fx.mul(fx.noise(fx.mul(q, 0.22)), 1.2)), {strength = 1.1, specular = 0.15})
-	edges := fx.max(fx.stroke(fx.add(silhouette, 0.6), 1.4), fx.mul(fx.stroke(front_arm, 1.2), inside(front)))
+	color = fx.shade(
+		color,
+		fx.sub(1, fx.mul(fx.mul(inside(back), fx.sub(1, inside(front_all))), 0.3)),
+	)
+	color = fx.lit(
+		color,
+		fx.add(height, fx.mul(fx.noise(fx.mul(q, 0.22)), 1.2)),
+		{strength = 1.1, specular = 0.15},
+	)
+	edges := fx.max(
+		fx.stroke(fx.add(silhouette, 0.6), 1.4),
+		fx.mul(fx.stroke(front_arm, 1.2), inside(front)),
+	)
 	color = fx.shade(color, fx.sub(1, fx.mul(edges, 0.6)))
 
-	glowing_cracks := fx.mask(style.glow, fx.mul(fx.mul(cracks, style.crack_glow), inside(silhouette)))
+	glowing_cracks := fx.mask(
+		style.glow,
+		fx.mul(fx.mul(cracks, style.crack_glow), inside(silhouette)),
+	)
 	eye_r := max(w * 0.035, 1.2)
 	eyes := fx.min(
 		fx.sd_circle(fx.sub(p, fx.add(head_center, [2]f32{w * 0.08, -h * 0.01})), eye_r),
@@ -258,9 +347,17 @@ golem_body :: proc(size: [2]f32, style: GolemStyle, walk: fx.Expr) -> (figure, s
 	)
 	core := fx.sd_circle(fx.sub(p, body(bob, {w * 0.05, -h * 0.06})), w * 0.07)
 	pulse := fx.add(0.7, fx.mul(fx.sin(fx.add(fx.mul(fx.time(), 4), style.seed)), 0.3))
-	lights := fx.mask(style.glow, fx.saturate(fx.max(fx.glow(eyes, 2), fx.mul(fx.glow(core, 3), pulse))))
+	lights := fx.mask(
+		style.glow,
+		fx.saturate(fx.max(fx.glow(eyes, 2), fx.mul(fx.glow(core, 3), pulse))),
+	)
 
-	figure = fx.stack(ground_shadow({0, h * 0.43}, {w * 0.42, h * 0.07}, 0.4), fx.mask(color, fx.fill(silhouette)), glowing_cracks, lights)
+	figure = fx.stack(
+		ground_shadow({0, h * 0.43}, {w * 0.42, h * 0.07}, 0.4),
+		fx.mask(color, fx.fill(silhouette)),
+		glowing_cracks,
+		lights,
+	)
 	return
 }
 
@@ -271,7 +368,10 @@ burning_overlay :: proc(silhouette: fx.Expr, amount: fx.Expr) -> ^fx.Node {
 	turbulence := fx.fbm(fx.vec2(fx.mul(fx.swizzle(p, "x"), 0.16), fx.mul(rise, 0.09)), 4)
 	reach := fx.sub(1, fx.smoothstep(-1, 5, silhouette))
 	heat := fx.mul(fx.mul(fx.saturate(fx.sub(fx.mul(turbulence, 2), 0.95)), reach), amount)
-	return fx.mask(fx.ramp(heat, FLAME_RED, FLAME_ORANGE, FLAME_YELLOW), fx.saturate(fx.mul(heat, 3)))
+	return fx.mask(
+		fx.ramp(heat, FLAME_RED, FLAME_ORANGE, FLAME_YELLOW),
+		fx.saturate(fx.mul(heat, 3)),
+	)
 }
 
 // Hidden while `health` is full.
@@ -294,7 +394,10 @@ enemy_look :: proc(kind: EnemyKind) -> ^fx.Node {
 	frost := fx.param("frost", f32(0))
 	hit := fx.exp(fx.mul(fx.sub(fx.time(), fx.param("hit_time", f32(-100))), -12))
 	icing := fx.mask(FROST_TINT, fx.mul(fx.mul(frost, 0.5), fx.swizzle(figure, "a")))
-	rime := fx.mask(ICE_BLUE, fx.mul(fx.mul(fx.glow(silhouette, 3), fx.sub(1, inside(silhouette))), fx.mul(frost, 0.8)))
+	rime := fx.mask(
+		ICE_BLUE,
+		fx.mul(fx.mul(fx.glow(silhouette, 3), fx.sub(1, inside(silhouette))), fx.mul(frost, 0.8)),
+	)
 	figure = fx.stack(rime, figure, icing)
 	figure = fx.shade(figure, fx.add(1, fx.mul(hit, 1.2)))
 	figure = fx.stack(figure, burning_overlay(silhouette, fx.param("burn", f32(0))))
@@ -310,7 +413,18 @@ golem_death_look :: proc(kind: EnemyKind, walk, facing, seed: f32) -> ^fx.Node {
 	figure, _ := golem_body(size, style, walk)
 	mirrored := fx.at(figure, fx.mul(fx.coord(), [2]f32{facing, 1}))
 	fade := fx.sub(1, fx.smoothstep(0.5, 1, fx.age()))
-	shards := fx.shatter(mirrored, {impact = [2]f32{0, size.y * 0.4}, seed = seed, speed = 90, gravity = 500, spin = 4, cols = 3, rows = 4})
+	shards := fx.shatter(
+		mirrored,
+		{
+			impact = [2]f32{0, size.y * 0.4},
+			seed = seed,
+			speed = 90,
+			gravity = 500,
+			spin = 4,
+			cols = 3,
+			rows = 4,
+		},
+	)
 	return fx.stack(fx.mask(shards, fade), dust_puff({0, size.y * 0.3}, style.dark, seed))
 }
 
@@ -321,17 +435,23 @@ tower_base :: proc(seed: f32) -> ^fx.Node {
 	p := fx.coord()
 	slab := fx.sd_box(fx.sub(p, [2]f32{0, 9}), [2]f32{17, 9}, 3)
 	stone, relief := masonry(fx.add(p, seed), {10, 6}, TOWER_STONE, MORTAR, seed)
-	return fx.stack(ground_shadow({0, 15}, {21, 5}, 0.45), solid(slab, stone, fx.add(fx.mul(bevel(slab, 3), 3), relief), {specular = 0.1}))
+	return fx.stack(
+		ground_shadow({0, 15}, {21, 5}, 0.45),
+		solid(slab, stone, fx.add(fx.mul(bevel(slab, 3), 3), relief), {specular = 0.1}),
+	)
 }
 
 // One gem per level on the base's front face; unlit gems are dark.
-level_pips :: proc(level: fx.Expr, color: rl.Color) -> ^fx.Node {
+level_pips :: proc(level: fx.Expr, color: eng.Color) -> ^fx.Node {
 	p := fx.coord()
 	acc: ^fx.Node
 	for i in 0 ..< TOWER_LEVELS {
 		d := fx.sd_circle(fx.sub(p, [2]f32{f32(i - 1) * 8, 13}), 2.4)
 		lit := fx.step(f32(i) + 0.5, level)
-		gem := fx.stack(fx.mask(color, fx.mul(fx.glow(d, 2.5), fx.mul(lit, 0.6))), fx.mask(fx.mix(OUTLINE, color, lit), fx.fill(d)))
+		gem := fx.stack(
+			fx.mask(color, fx.mul(fx.glow(d, 2.5), fx.mul(lit, 0.6))),
+			fx.mask(fx.mix(OUTLINE, color, lit), fx.fill(d)),
+		)
 		acc = gem if acc == nil else fx.over(gem, acc)
 	}
 	return acc
@@ -343,13 +463,21 @@ flame :: proc(base: [2]f32, width: f32, height, boost: fx.Expr) -> ^fx.Node {
 	x := fx.swizzle(p, "x")
 	up := fx.neg(fx.swizzle(p, "y"))
 	k := fx.saturate(fx.div(up, height))
-	turbulence := fx.fbm(fx.vec2(fx.mul(x, 0.18), fx.mul(fx.add(up, fx.mul(fx.time(), -45)), 0.11)), 4)
+	turbulence := fx.fbm(
+		fx.vec2(fx.mul(x, 0.18), fx.mul(fx.add(up, fx.mul(fx.time(), -45)), 0.11)),
+		4,
+	)
 	sway := fx.mul(fx.sub(turbulence, 0.5), fx.mul(k, 10))
 	half_width := fx.mul(fx.sub(1, fx.pow(k, 1.6)), width)
 	across := fx.div(fx.abs(fx.add(x, sway)), fx.max(half_width, 0.5))
 	body := fx.mul(fx.saturate(fx.sub(1, across)), fx.step(0, up))
-	heat := fx.saturate(fx.mul(fx.mul(body, fx.add(fx.mul(turbulence, 1.4), 0.2)), fx.add(fx.sub(1.2, k), boost)))
-	return fx.mask(fx.ramp(heat, FLAME_RED, FLAME_ORANGE, FLAME_YELLOW, FLAME_WHITE), fx.smoothstep(0.08, 0.3, heat))
+	heat := fx.saturate(
+		fx.mul(fx.mul(body, fx.add(fx.mul(turbulence, 1.4), 0.2)), fx.add(fx.sub(1.2, k), boost)),
+	)
+	return fx.mask(
+		fx.ramp(heat, FLAME_RED, FLAME_ORANGE, FLAME_YELLOW, FLAME_WHITE),
+		fx.smoothstep(0.08, 0.3, heat),
+	)
 }
 
 // Brazier on a stone pillar; the flame grows with each level.
@@ -363,7 +491,10 @@ fire_tower_look :: proc(level, fire_time: fx.Expr) -> ^fx.Node {
 	iron := fx.gradient(fx.swizzle(fx.uv(), "y"), IRON_LIGHT, IRON)
 	coals_d := sd_ellipse(p, {0, -15}, {11, 3.2})
 	coal_heat := fx.fbm(fx.add(fx.mul(p, 0.3), fx.mul(fx.time(), 0.5)), 3)
-	coals := fx.mask(fx.ramp(fx.add(coal_heat, fx.mul(flare, 0.3)), EMBER, FLAME_RED, FLAME_ORANGE), fx.fill(coals_d))
+	coals := fx.mask(
+		fx.ramp(fx.add(coal_heat, fx.mul(flare, 0.3)), EMBER, FLAME_RED, FLAME_ORANGE),
+		fx.fill(coals_d),
+	)
 	glow := fx.mask(FLAME_ORANGE, fx.mul(fx.glow(coals_d, 10), fx.add(0.25, fx.mul(flare, 0.5))))
 	flame_height := fx.sum(12, fx.mul(level, 6), fx.mul(flare, 8))
 
@@ -390,15 +521,26 @@ ice_tower_look :: proc(level, fire_time: fx.Expr) -> ^fx.Node {
 		return fx.add(d, fx.mul(fx.sub(1, fx.step(min_level - 0.5, level)), 1000))
 	}
 	crystals := fx.min(
-		fx.min(crystal(p, {0, -12}, {9, 24}, 0), grown(crystal(p, {-11, -2}, {5, 14}, -0.45), level, 2)),
+		fx.min(
+			crystal(p, {0, -12}, {9, 24}, 0),
+			grown(crystal(p, {-11, -2}, {5, 14}, -0.45), level, 2),
+		),
 		fx.min(
 			grown(crystal(p, {11, -2}, {5, 14}, 0.45), level, 2),
-			fx.min(grown(crystal(p, {-6, 5}, {3.5, 9}, -0.9), level, 3), grown(crystal(p, {7, 5}, {3.5, 9}, 0.8), level, 3)),
+			fx.min(
+				grown(crystal(p, {-6, 5}, {3.5, 9}, -0.9), level, 3),
+				grown(crystal(p, {7, 5}, {3.5, 9}, 0.8), level, 3),
+			),
 		),
 	)
 	depth := fx.saturate(fx.div(fx.neg(crystals), 10))
 	frost := fx.fbm(fx.mul(p, 0.12), 3)
-	color := fx.ramp(fx.saturate(fx.add(fx.mul(frost, 0.7), fx.mul(depth, 0.6))), ICE_DEEP, ICE_BLUE, ICE_WHITE)
+	color := fx.ramp(
+		fx.saturate(fx.add(fx.mul(frost, 0.7), fx.mul(depth, 0.6))),
+		ICE_DEEP,
+		ICE_BLUE,
+		ICE_WHITE,
+	)
 	facets := fx.mul(fx.saturate(fx.div(fx.neg(crystals), 6)), 6)
 	aura := fx.mask(ICE_BLUE, fx.mul(fx.glow(crystals, 6), fx.add(0.25, fx.mul(flare, 0.6))))
 
@@ -413,7 +555,13 @@ ice_tower_look :: proc(level, fire_time: fx.Expr) -> ^fx.Node {
 // Crackling field around an orb center: thin filaments where animated noise crosses 0.5.
 crackle :: proc(center: fx.Expr, orb_d: fx.Expr, reach, intensity: fx.Expr) -> ^fx.Node {
 	flicker := fx.floor(fx.mul(fx.time(), 14))
-	field := fx.fbm(fx.add(fx.mul(fx.sub(fx.coord(), center), 0.09), fx.mul(fx.vec2(flicker, fx.mul(flicker, 1.7)), 0.37)), 3)
+	field := fx.fbm(
+		fx.add(
+			fx.mul(fx.sub(fx.coord(), center), 0.09),
+			fx.mul(fx.vec2(flicker, fx.mul(flicker, 1.7)), 0.37),
+		),
+		3,
+	)
 	filament := fx.exp(fx.mul(fx.abs(fx.sub(field, 0.5)), -45))
 	falloff := fx.exp(fx.div(fx.neg(fx.max(orb_d, 0)), reach))
 	k := fx.saturate(fx.mul(fx.mul(filament, falloff), intensity))
@@ -427,7 +575,10 @@ lightning_tower_look :: proc(level, fire_time: fx.Expr) -> ^fx.Node {
 
 	pole := fx.sd_box(fx.sub(p, [2]f32{0, -6}), [2]f32{3.5, 14}, 1.5)
 	iron := fx.gradient(fx.swizzle(fx.uv(), "x"), IRON_LIGHT, IRON)
-	rings := fx.min(sd_ellipse(p, {0, 6}, {9, 2.6}), fx.min(sd_ellipse(p, {0, -2}, {8, 2.4}), sd_ellipse(p, {0, -10}, {7, 2.2})))
+	rings := fx.min(
+		sd_ellipse(p, {0, 6}, {9, 2.6}),
+		fx.min(sd_ellipse(p, {0, -2}, {8, 2.4}), sd_ellipse(p, {0, -10}, {7, 2.2})),
+	)
 	copper := fx.gradient(fx.swizzle(fx.uv(), "x"), COPPER_LIGHT, COPPER)
 
 	orb_center := [2]f32{0, -24}
@@ -435,7 +586,12 @@ lightning_tower_look :: proc(level, fire_time: fx.Expr) -> ^fx.Node {
 	orb_r := fx.add(4, level)
 	orb_d := fx.sub(fx.length(orb_offset), orb_r)
 	swirl := fx.fbm(fx.add(fx.mul(orb_offset, 0.4), fx.mul(fx.time(), [2]f32{2, -3})), 3)
-	core := fx.ramp(fx.saturate(fx.add(swirl, fx.sub(0.6, fx.div(fx.length(orb_offset), orb_r)))), VOLT_VIOLET, VOLT_BLUE, VOLT_WHITE)
+	core := fx.ramp(
+		fx.saturate(fx.add(swirl, fx.sub(0.6, fx.div(fx.length(orb_offset), orb_r)))),
+		VOLT_VIOLET,
+		VOLT_BLUE,
+		VOLT_WHITE,
+	)
 	halo := fx.mask(VOLT_VIOLET, fx.mul(fx.glow(orb_d, 6), fx.add(0.5, flare)))
 
 	return fx.stack(
@@ -475,14 +631,20 @@ ghost_tower_look :: proc(kind: TowerKind) -> ^fx.Node {
 cell_highlight_look :: proc() -> ^fx.Node {
 	d := fx.sd_box(fx.coord(), CELL / 2 - 2, 5)
 	color := fx.mix(INVALID_RED, VALID_GREEN, fx.param("valid", f32(1)))
-	return fx.stack(fx.mask(color, fx.mul(fx.fill(d), 0.18)), fx.mask(color, fx.mul(fx.stroke(d, 2), 0.9)))
+	return fx.stack(
+		fx.mask(color, fx.mul(fx.fill(d), 0.18)),
+		fx.mask(color, fx.mul(fx.stroke(d, 2), 0.9)),
+	)
 }
 
 // Translucent disc with a slowly turning dashed rim; the radius follows the entity size.
 range_look :: proc() -> ^fx.Node {
 	p := fx.coord()
 	d := fx.sub(fx.length(p), fx.mul(fx.swizzle(fx.size(), "x"), 0.5))
-	dash := fx.step(0.5, fx.fract(fx.add(fx.mul(fx.angle(p), 48 / (2 * math.PI)), fx.mul(fx.time(), 0.6))))
+	dash := fx.step(
+		0.5,
+		fx.fract(fx.add(fx.mul(fx.angle(p), 48 / (2 * math.PI)), fx.mul(fx.time(), 0.6))),
+	)
 	ring := fx.mul(fx.stroke(d, 2), fx.add(0.35, fx.mul(dash, 0.65)))
 	return fx.mask(RANGE_WHITE, fx.max(ring, fx.mul(fx.fill(d), 0.08)))
 }
@@ -491,7 +653,7 @@ range_look :: proc() -> ^fx.Node {
 // Projectiles and effects
 
 // Glowing streak behind a projectile, opposite to its `velocity` param.
-trail :: proc(color: rl.Color, length, width: f32) -> ^fx.Node {
+trail :: proc(color: eng.Color, length, width: f32) -> ^fx.Node {
 	velocity := fx.param("velocity", [2]f32{0, 0})
 	d := fx.sub(fx.sd_segment(fx.coord(), [2]f32{0, 0}, fx.mul(velocity, -length)), width)
 	return fx.mask(color, fx.mul(fx.glow(d, 4), 0.7))
@@ -501,8 +663,18 @@ fireball_look :: proc() -> ^fx.Node {
 	p := fx.coord()
 	d := fx.sd_circle(p, 5)
 	swirl := fx.fbm(fx.add(fx.mul(p, 0.4), fx.mul(fx.time(), [2]f32{3, -2})), 3)
-	core := fx.ramp(fx.saturate(fx.add(swirl, fx.sub(0.8, fx.div(fx.length(p), 5)))), FLAME_RED, FLAME_ORANGE, FLAME_YELLOW, FLAME_WHITE)
-	return fx.stack(trail(FLAME_ORANGE, 0.06, 2.5), fx.mask(FLAME_ORANGE, fx.mul(fx.glow(d, 5), 0.8)), fx.mask(core, fx.fill(d)))
+	core := fx.ramp(
+		fx.saturate(fx.add(swirl, fx.sub(0.8, fx.div(fx.length(p), 5)))),
+		FLAME_RED,
+		FLAME_ORANGE,
+		FLAME_YELLOW,
+		FLAME_WHITE,
+	)
+	return fx.stack(
+		trail(FLAME_ORANGE, 0.06, 2.5),
+		fx.mask(FLAME_ORANGE, fx.mul(fx.glow(d, 5), 0.8)),
+		fx.mask(core, fx.fill(d)),
+	)
 }
 
 // Points along +x; the entity is rotated to its flight direction.
@@ -514,7 +686,12 @@ ice_shard_look :: proc() -> ^fx.Node {
 	return fx.stack(
 		fx.mask(ICE_BLUE, fx.mul(fx.glow(streak, 3), 0.5)),
 		fx.mask(ICE_BLUE, fx.mul(fx.glow(d, 4), 0.6)),
-		solid(d, color, fx.mul(fx.saturate(fx.div(fx.neg(d), 3)), 3), {specular = 1.2, shininess = 40}),
+		solid(
+			d,
+			color,
+			fx.mul(fx.saturate(fx.div(fx.neg(d), 3)), 3),
+			{specular = 1.2, shininess = 40},
+		),
 	)
 }
 
@@ -537,33 +714,64 @@ bolt_look :: proc(seed: f32) -> ^fx.Node {
 	half := fx.mul(fx.swizzle(fx.size(), "x"), 0.5)
 	taper := fx.saturate(fx.sub(1, fx.pow(fx.div(fx.abs(x), half), 4)))
 	jitter := fx.floor(fx.mul(fx.time(), 30))
-	offset := fx.mul(fx.sub(fx.fbm(fx.vec2(fx.mul(x, 0.05), fx.add(fx.mul(jitter, 1.3), seed)), 4), 0.5), fx.mul(taper, 26))
+	offset := fx.mul(
+		fx.sub(fx.fbm(fx.vec2(fx.mul(x, 0.05), fx.add(fx.mul(jitter, 1.3), seed)), 4), 0.5),
+		fx.mul(taper, 26),
+	)
 	d := fx.abs(fx.sub(fx.swizzle(p, "y"), offset))
 	core := fx.exp(fx.mul(fx.mul(d, d), -0.8))
 	glow := fx.exp(fx.div(d, -5))
 	fade := fx.sub(1, fx.smoothstep(0.05, 0.2, fx.age()))
-	return fx.mask(fx.mix(VOLT_VIOLET, VOLT_WHITE, fx.saturate(core)), fx.saturate(fx.mul(fx.add(core, fx.mul(glow, 0.6)), fade)))
+	return fx.mask(
+		fx.mix(VOLT_VIOLET, VOLT_WHITE, fx.saturate(core)),
+		fx.saturate(fx.mul(fx.add(core, fx.mul(glow, 0.6)), fade)),
+	)
 }
 
 // Burst of sparks with an expanding ring.
-impact_look :: proc(color: rl.Color, seed: f32) -> ^fx.Node {
+impact_look :: proc(color: eng.Color, seed: f32) -> ^fx.Node {
 	t := fx.age()
-	sparks := fx.sparks({seed = seed, speed = 160, gravity = 260, life = 0.45, radius = 1.3, color = color, count = 12})
+	sparks := fx.sparks(
+		{
+			seed = seed,
+			speed = 160,
+			gravity = 260,
+			life = 0.45,
+			radius = 1.3,
+			color = color,
+			count = 12,
+		},
+	)
 	ring := fx.mul(fx.stroke(fx.sd_circle(fx.coord(), fx.mul(t, 110)), 2.5), fx.exp(fx.mul(t, -9)))
 	return fx.stack(sparks, fx.mask(color, ring))
 }
 
-dust_puff :: proc(center: [2]f32, color: rl.Color, seed: f32) -> ^fx.Node {
+dust_puff :: proc(center: [2]f32, color: eng.Color, seed: f32) -> ^fx.Node {
 	t := fx.age()
 	dist := fx.length(fx.sub(fx.coord(), center))
 	puff := fx.sub(1, fx.smoothstep(0, fx.add(8, fx.mul(t, 70)), dist))
 	billow := fx.fbm(fx.add(fx.mul(fx.coord(), 0.06), fx.add(seed, fx.mul(t, 0.7))), 4)
-	return fx.mask(color, fx.saturate(fx.mul(fx.mul(fx.mul(puff, billow), fx.exp(fx.mul(t, -3))), 1.3)))
+	return fx.mask(
+		color,
+		fx.saturate(fx.mul(fx.mul(fx.mul(puff, billow), fx.exp(fx.mul(t, -3))), 1.3)),
+	)
 }
 
 // Dust and rising sparkles when a tower is built or upgraded.
-build_look :: proc(color: rl.Color, seed: f32) -> ^fx.Node {
-	sparkles := fx.sparks({origin = [2]f32{0, 10}, spread = 0.9, seed = seed, speed = 200, gravity = 150, life = 0.7, radius = 1.4, color = color, count = 18})
+build_look :: proc(color: eng.Color, seed: f32) -> ^fx.Node {
+	sparkles := fx.sparks(
+		{
+			origin = [2]f32{0, 10},
+			spread = 0.9,
+			seed = seed,
+			speed = 200,
+			gravity = 150,
+			life = 0.7,
+			radius = 1.4,
+			color = color,
+			count = 18,
+		},
+	)
 	return fx.stack(dust_puff({0, 14}, TOWER_STONE, seed), sparkles)
 }
 
@@ -573,9 +781,16 @@ build_look :: proc(color: rl.Color, seed: f32) -> ^fx.Node {
 panel_look :: proc() -> ^fx.Node {
 	p := fx.coord()
 	texture := fx.fbm(fx.mul(p, 0.03), 4)
-	base := fx.shade(fx.gradient(fx.swizzle(fx.uv(), "y"), PANEL_LIGHT, PANEL_DARK), fx.add(0.8, fx.mul(texture, 0.4)))
+	base := fx.shade(
+		fx.gradient(fx.swizzle(fx.uv(), "y"), PANEL_LIGHT, PANEL_DARK),
+		fx.add(0.8, fx.mul(texture, 0.4)),
+	)
 	frame := fx.sd_box(p, fx.mul(fx.size(), 0.5))
-	return fx.lit(base, fx.add(fx.mul(bevel(frame, 6), 4), fx.mul(texture, 1.5)), {specular = 0.05})
+	return fx.lit(
+		base,
+		fx.add(fx.mul(bevel(frame, 6), 4), fx.mul(texture, 1.5)),
+		{specular = 0.05},
+	)
 }
 
 // Bevelled button driven by params: hover, enabled, selected.
@@ -584,10 +799,16 @@ button_look :: proc() -> ^fx.Node {
 	d := fx.sd_box(p, fx.sub(fx.mul(fx.size(), 0.5), 1), 6)
 	hover := fx.param("hover", f32(0))
 	selected := fx.param("selected", f32(0))
-	brightness := fx.mul(fx.mix(0.45, 1, fx.param("enabled", f32(1))), fx.add(1, fx.mul(hover, 0.25)))
+	brightness := fx.mul(
+		fx.mix(0.45, 1, fx.param("enabled", f32(1))),
+		fx.add(1, fx.mul(hover, 0.25)),
+	)
 	base := fx.shade(fx.gradient(fx.swizzle(fx.uv(), "y"), BUTTON_TOP, BUTTON_BOTTOM), brightness)
 	body := fx.mask(fx.lit(base, fx.mul(bevel(d, 4), 3), {specular = 0.25}), fx.fill(d))
-	border := fx.mask(fx.mix(OUTLINE, SELECTED_GOLD, selected), fx.stroke(d, fx.mix(1.5, 2.5, selected)))
+	border := fx.mask(
+		fx.mix(OUTLINE, SELECTED_GOLD, selected),
+		fx.stroke(d, fx.mix(1.5, 2.5, selected)),
+	)
 	halo := fx.mask(SELECTED_GOLD, fx.mul(fx.mul(fx.glow(d, 6), selected), 0.5))
 	return fx.stack(halo, body, border)
 }
@@ -602,7 +823,10 @@ coin_look :: proc() -> ^fx.Node {
 
 heart_look :: proc() -> ^fx.Node {
 	p := fx.coord()
-	lobes := fx.min(fx.sd_circle(fx.sub(p, [2]f32{-3.6, -2.2}), 4.4), fx.sd_circle(fx.sub(p, [2]f32{3.6, -2.2}), 4.4))
+	lobes := fx.min(
+		fx.sd_circle(fx.sub(p, [2]f32{-3.6, -2.2}), 4.4),
+		fx.sd_circle(fx.sub(p, [2]f32{3.6, -2.2}), 4.4),
+	)
 	d := fx.min(lobes, sd_diamond(fx.sub(p, [2]f32{0, 0.8}), {7.8, 7.6}))
 	return solid(d, HEART_RED, fx.mul(bevel(d, 4), 3), {specular = 0.8, shininess = 30})
 }

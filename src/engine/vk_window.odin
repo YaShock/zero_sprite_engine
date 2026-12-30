@@ -1,10 +1,8 @@
-#+build !windows
 package engine
 
-// The Vulkan backend's window and input, through GLFW (the same library raylib uses on the
-// OpenGL backend, so key codes and mouse buttons are the same numbers). Input is gathered by
-// callbacks between frames: vk_poll_input runs after the frame is presented, as raylib polls
-// in EndDrawing.
+// The window and input, through GLFW (whose key codes and mouse buttons Key and MouseButton
+// use). Input is gathered by callbacks between frames: vk_poll_input runs after the frame is
+// presented, as raylib polled in EndDrawing.
 
 import "base:runtime"
 import "core:strings"

@@ -4,7 +4,6 @@ import "core:fmt"
 import "core:math"
 import "core:slice"
 import "core:strings"
-import rl "vendor:raylib"
 import "vfx"
 
 BlendMode :: enum {
@@ -47,6 +46,7 @@ Entity :: struct {
 	z_index:    int,
 	layer_idx:  int,
 	visible:    bool,
+	culled:     bool, // out of its layer's camera's view this frame (set_bounds), not drawn
 	blend:      BlendMode,
 	drawable:   Drawable,
 	collider:   Collider,
@@ -59,7 +59,7 @@ Entity :: struct {
 // A still look rendered once into a texture and redrawn from it (SpawnOptions.cache).
 LookCache :: struct {
 	enabled: bool,
-	texture: rl.RenderTexture2D,
+	texture: RenderTarget,
 	scale:   f32, // viewport scale it was rendered at
 	dirty:   bool, // a param changed since
 }
@@ -71,22 +71,23 @@ Layer :: struct {
 	sorted:     bool, // by Entity.sort_key, highest first (set_layer_sorted)
 	divisor:    int, // > 1: drawn into an image this many times smaller, then stretched (see set_layer_resolution)
 	opacity:    f32,
-	image:      rl.RenderTexture2D,
+	image:      RenderTarget,
 	soften:     f32, // Gaussian blur of the small image before stretching, its sigma in small-image pixels
-	scratch:    rl.RenderTexture2D, // the blur's first pass
+	scratch:    RenderTarget, // the blur's first pass
 	empty:      bool, // nothing visible this frame: the image is neither drawn nor laid over the screen
 	buffer:     bool, // drawn into `image` for looks to read (set_layer_buffer), never shown
 	cleared:    bool, // a buffer's image holds nothing (it was empty and has been cleared)
 	precise:    bool, // half-float image (set_layer_resolution)
 	bloom:      bool, // the screen so far, its bright parts blurred and added back (set_layer_bloom)
 	threshold:  f32, // the bloom's: how bright a part must be
-	capture:    rl.RenderTexture2D, // the bloom's copy of the screen
+	capture:    RenderTarget, // the bloom's copy of the screen
 	camera:     int, // the 3D camera its looks see through (set_layer_camera)
 }
 
 @(private)
 Scene :: struct {
 	entities: map[int]Entity,
+	bounds:   map[int]Bounds, // entities placed from 3D bounds (set_bounds), by id
 	layers:   [dynamic]Layer,
 	next_id:  int,
 }
@@ -138,7 +139,7 @@ set_layer_resolution :: proc(
 
 // A layer's image (or the blur's scratch image) of w × h pixels
 @(private)
-load_layer_target :: proc(layer: ^Layer, w, h: i32) -> rl.RenderTexture2D {
+load_layer_target :: proc(layer: ^Layer, w, h: i32) -> RenderTarget {
 	return gfx_load_target(w, h, layer.buffer || layer.precise)
 }
 
@@ -171,14 +172,14 @@ set_layer_bloom :: proc(
 
 // The image a buffer layer was drawn into this frame (see vfx.layer_sample)
 @(private)
-layer_texture :: proc(z_index: int) -> rl.Texture2D {
+layer_texture :: proc(z_index: int) -> Texture {
 	return scene.layers[z_index].image.texture
 }
 
 // Renders the out-of-focus and buffer layers into their images. Runs before the frame is
 // drawn, as render textures can't be used inside the scene's camera mode.
 @(private)
-render_layer_images :: proc(camera: rl.Camera2D) {
+render_layer_images :: proc(camera: Camera2D) {
 	for &layer, z in scene.layers {
 		if (layer.divisor <= 1 && !layer.buffer) || layer.bloom {
 			continue
@@ -186,7 +187,7 @@ render_layer_images :: proc(camera: rl.Camera2D) {
 		// A layer with nothing visible would only add a cleared image
 		layer.empty = true
 		for id in layer.entity_ids {
-			if scene.entities[id].visible {
+			if e := &scene.entities[id]; e.visible && !e.culled {
 				layer.empty = false
 				break
 			}
@@ -213,7 +214,7 @@ render_layer_images :: proc(camera: rl.Camera2D) {
 			continue
 		}
 		// The scene's camera, shrunk to the image (the image covers the virtual screen)
-		small := rl.Camera2D {
+		small := Camera2D {
 			offset = (camera.offset - engine.viewport.offset) / div,
 			zoom   = camera.zoom / div,
 		}
@@ -254,7 +255,7 @@ soften_image :: proc(layer: ^Layer) {
 	for &w in weights {
 		w /= total
 	}
-	pass :: proc(from, to: rl.RenderTexture2D, step: [2]f32, weights: [5]f32) {
+	pass :: proc(from, to: RenderTarget, step: [2]f32, weights: [5]f32) {
 		gfx_begin_target(to)
 		gfx_clear({0, 0, 0, 0})
 		gfx_color_blend(false) // replace, not blend over the cleared image
@@ -262,7 +263,7 @@ soften_image :: proc(layer: ^Layer) {
 		texture := from.texture
 		// Targets are upside down: the flipped source keeps the image the right way up
 		w, h := f32(texture.width), f32(texture.height)
-		gfx_draw_texture_pro(texture, {0, 0, w, -h}, {0, 0, w, h}, {}, 0, rl.WHITE)
+		gfx_draw_texture_pro(texture, {0, 0, w, -h}, {0, 0, w, h}, {}, 0, WHITE)
 		gfx_end_image_shader()
 		gfx_color_blend(true)
 		gfx_end_target()
@@ -275,7 +276,7 @@ soften_image :: proc(layer: ^Layer) {
 // screen and make the small blurred image of its bright parts (see BLOOM_SHADER), then adds
 // that over the screen
 @(private)
-draw_bloom :: proc(layer: ^Layer, camera: rl.Camera2D) {
+draw_bloom :: proc(layer: ^Layer, camera: Camera2D) {
 	vp := engine.viewport
 	w, h := i32(engine.width * vp.scale), i32(engine.height * vp.scale)
 	if layer.capture.id == 0 ||
@@ -308,8 +309,8 @@ draw_bloom :: proc(layer: ^Layer, camera: rl.Camera2D) {
 		.Bloom,
 		{step = {div / 4 / f32(w), div / 4 / f32(h)}, threshold = layer.threshold},
 	)
-	source := rl.Rectangle{0, 0, f32(w), -f32(h)} // targets are upside down
-	gfx_draw_texture_pro(layer.capture.texture, source, {0, 0, f32(sw), f32(sh)}, {}, 0, rl.WHITE)
+	source := Rectangle{0, 0, f32(w), -f32(h)} // targets are upside down
+	gfx_draw_texture_pro(layer.capture.texture, source, {0, 0, f32(sw), f32(sh)}, {}, 0, WHITE)
 	gfx_end_image_shader()
 	gfx_color_blend(true)
 	gfx_end_target()
@@ -338,7 +339,7 @@ draw_bloom :: proc(layer: ^Layer, camera: rl.Camera2D) {
 @(private)
 draw_layer_image :: proc(layer: ^Layer) {
 	texture := layer.image.texture
-	source := rl.Rectangle{0, 0, f32(texture.width), -f32(texture.height)} // targets are upside down
+	source := Rectangle{0, 0, f32(texture.width), -f32(texture.height)} // targets are upside down
 	k := u8(clamp(layer.opacity, 0, 1) * 255)
 	gfx_begin_blend(.Premultiplied)
 	gfx_draw_texture_pro(texture, source, {0, 0, engine.width, engine.height}, {}, 0, {k, k, k, k})
@@ -464,6 +465,7 @@ remove_entity :: proc(id: int) {
 		gfx_unload_target(e.cache.texture)
 	}
 	delete_key(&scene.entities, id)
+	delete_key(&scene.bounds, id)
 }
 
 clear_scene :: proc() {
@@ -488,7 +490,7 @@ remove_expired_entities :: proc() {
 }
 
 @(private)
-render_entities :: proc(camera: rl.Camera2D) {
+render_entities :: proc(camera: Camera2D) {
 	begin_batching(&scene_batcher)
 	for &layer, z in scene.layers {
 		switch {
@@ -549,7 +551,7 @@ batch_layer :: proc(b: ^Batcher, z: int) {
 	}
 	for id in ids {
 		e := &scene.entities[id]
-		if !e.visible {
+		if !e.visible || e.culled {
 			continue
 		}
 		assert(e.drawable != nil, "Entity drawable cannot be nil!")

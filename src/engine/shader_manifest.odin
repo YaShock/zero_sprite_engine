@@ -14,7 +14,6 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import rl "vendor:raylib"
 import "vfx"
 
 SHADER_MANIFEST_DIR :: ".shader-cache"
@@ -27,7 +26,7 @@ MANIFEST_HEADER :: "zse-shader-manifest 1"
 WarmShader :: struct {
 	source:      string, // owned
 	label:       string, // owned
-	shader:      rl.Shader,
+	shader:      Shader,
 	unused_runs: int, // consecutive earlier runs that didn't use it
 	taken:       bool, // handed over to the shader cache this run
 }
@@ -98,7 +97,7 @@ load_shader_manifest :: proc(title: string) {
 
 // The precompiled shader for exactly this source, if the manifest had it.
 @(private)
-take_warm_shader :: proc(source: string) -> (rl.Shader, bool) {
+take_warm_shader :: proc(source: string) -> (Shader, bool) {
 	for &w in manifest.warm {
 		if !w.taken && w.source == source {
 			w.taken = true

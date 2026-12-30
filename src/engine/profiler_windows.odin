@@ -2,11 +2,35 @@ package engine
 
 import win "core:sys/windows"
 
+// psapi's, which core:sys/windows doesn't declare (kernel32 exports it as K32...)
+@(private)
+PROCESS_MEMORY_COUNTERS :: struct {
+	cb:                         win.DWORD,
+	PageFaultCount:             win.DWORD,
+	PeakWorkingSetSize:         win.SIZE_T,
+	WorkingSetSize:             win.SIZE_T,
+	QuotaPeakPagedPoolUsage:    win.SIZE_T,
+	QuotaPagedPoolUsage:        win.SIZE_T,
+	QuotaPeakNonPagedPoolUsage: win.SIZE_T,
+	QuotaNonPagedPoolUsage:     win.SIZE_T,
+	PagefileUsage:              win.SIZE_T,
+	PeakPagefileUsage:          win.SIZE_T,
+}
+
+foreign import kernel32 "system:Kernel32.lib"
+
+@(default_calling_convention = "system", private)
+foreign kernel32 {
+	K32GetProcessMemoryInfo :: proc(process: win.HANDLE, counters: ^PROCESS_MEMORY_COUNTERS, cb: win.DWORD) -> win.BOOL ---
+}
+
 // Resident memory (working set) in bytes.
 @(private)
 read_rss :: proc() -> int {
-	counters: win.PROCESS_MEMORY_COUNTERS
-	if !win.GetProcessMemoryInfo(win.GetCurrentProcess(), &counters, size_of(counters)) {
+	counters := PROCESS_MEMORY_COUNTERS {
+		cb = size_of(PROCESS_MEMORY_COUNTERS),
+	}
+	if !K32GetProcessMemoryInfo(win.GetCurrentProcess(), &counters, counters.cb) {
 		return 0
 	}
 	return int(counters.WorkingSetSize)

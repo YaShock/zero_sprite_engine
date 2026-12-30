@@ -9,7 +9,6 @@ import "core:math/rand"
 import "core:os"
 import "core:strconv"
 import "core:time"
-import rl "vendor:raylib"
 
 SCREEN_WIDTH :: 960
 SCREEN_HEIGHT :: 720
@@ -512,7 +511,7 @@ main :: proc() {
 			fps = 120,
 			title = "Breakout",
 			num_layers = 6,
-			bg_color = rl.BLACK,
+			bg_color = eng.BLACK,
 			resizable = true,
 		},
 	)

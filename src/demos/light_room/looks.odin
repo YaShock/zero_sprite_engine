@@ -1,8 +1,8 @@
 package main
 
+import eng "../../engine"
 import fx "../../engine/vfx"
 import "core:fmt"
-import rl "vendor:raylib"
 
 // 3D in a 2D engine: every look casts the camera ray through its pixel and finds what it
 // hits (a closed-form intersection, or sphere tracing for the objects). 3D vectors are vec4s
@@ -21,12 +21,12 @@ normalize3 :: proc(v: fx.Expr) -> ^fx.Node {return fx.div(v, fx.length(v))}
 component :: proc(v: fx.Expr, c: string) -> ^fx.Node {return fx.swizzle(v, c)}
 
 // sRGB color as linear light (squared: close enough, and cheap), as a vec4 (w 0) or a Vec3
-linear :: proc(c: rl.Color) -> [4]f32 {
+linear :: proc(c: eng.Color) -> [4]f32 {
 	v := [4]f32{f32(c.r), f32(c.g), f32(c.b), 0} / 255
 	return v * v
 }
 
-linear3 :: proc(c: rl.Color) -> Vec3 {
+linear3 :: proc(c: eng.Color) -> Vec3 {
 	v := linear(c)
 	return v.xyz
 }

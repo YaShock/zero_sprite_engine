@@ -44,9 +44,9 @@ DROPLET_ARC :: 2.5
 DROPLET_COLOR_TIME :: 0.4
 
 Blob :: struct {
-	key:       i64, // its own seed; 0 for a particle of a cluster
-	x, y:      f64,
-	radius:    f64,
+	key:    i64, // its own seed; 0 for a particle of a cluster
+	x, y:   f64,
+	radius: f64,
 }
 
 Particle :: struct {
@@ -68,12 +68,12 @@ Cluster :: struct {
 }
 
 Droplet :: struct {
-	t, radius:   f64,
-	points:      int,
-	start_x:     f64, // screen-fixed world units: the flight is a fixed path on screen
-	start_y:     f64,
-	offsets:     [DROPLET_MAX_PARTICLES][2]f64,
-	n:           int,
+	t, radius: f64,
+	points:    int,
+	start_x:   f64, // screen-fixed world units: the flight is a fixed path on screen
+	start_y:   f64,
+	offsets:   [DROPLET_MAX_PARTICLES][2]f64,
+	n:         int,
 }
 
 // Noise value above which a wall is inside a goo patch, found by sampling the patch noise so
@@ -88,7 +88,8 @@ init_goo :: proc() {
 		s = fractal_noise(12345, f64(i) * 0.137, 2)
 	}
 	slice.sort(samples)
-	goo_patch_threshold = samples[math.min(len(samples) - 1, int(math.floor((1 - GOO_PATCH_COVERAGE) * f64(len(samples)))))]
+	goo_patch_threshold =
+		samples[math.min(len(samples) - 1, int(math.floor((1 - GOO_PATCH_COVERAGE) * f64(len(samples)))))]
 	goo_particle_scale = compute_goo_particle_scale()
 }
 
@@ -127,7 +128,8 @@ compute_goo_particle_scale :: proc() -> f64 {
 	lo, hi := 0.2, 1.5
 	for _ in 0 ..< 40 {
 		k := (lo + hi) / 2
-		average := (outline(points[:], k, 0, T) + outline(points[:], k, math.PI / f64(n - 1), T)) / 2
+		average :=
+			(outline(points[:], k, 0, T) + outline(points[:], k, math.PI / f64(n - 1), T)) / 2
 		if average < visible {
 			lo = k
 		} else {
@@ -167,7 +169,8 @@ metaballs_in_range :: proc(seed: i64, side, x0, x1, t: f64, out: ^[dynamic]Blob)
 			height := value_noise2(own + 1, 0, time * speed) * METABALL_RISE
 			cave := cave_at(seed, x)
 			edge := cave.top if side > 0 else cave.bottom
-			radius := METABALL_RADIUS_MIN + hash(own, 2) * (METABALL_RADIUS_MAX - METABALL_RADIUS_MIN)
+			radius :=
+				METABALL_RADIUS_MIN + hash(own, 2) * (METABALL_RADIUS_MAX - METABALL_RADIUS_MIN)
 			append(out, Blob{own, x, edge + side * height, radius})
 		}
 	}
@@ -183,12 +186,23 @@ make_cluster :: proc(blob: Blob, side: f64) -> ^Cluster {
 	append(&c.particles, Particle{blob.x, blob.y, 0, 0})
 	for i in 0 ..< n - 1 {
 		a := turn + (2 * math.PI * f64(i)) / f64(n - 1)
-		append(&c.particles, Particle{blob.x + math.cos(a) * R * GOO_RING_FRACTION, blob.y + math.sin(a) * R * GOO_RING_FRACTION, 0, 0})
+		append(
+			&c.particles,
+			Particle {
+				blob.x + math.cos(a) * R * GOO_RING_FRACTION,
+				blob.y + math.sin(a) * R * GOO_RING_FRACTION,
+				0,
+				0,
+			},
+		)
 	}
 	resize(&c.bonded, n * n)
 	for i in 0 ..< n {
 		for j in i + 1 ..< n {
-			rest := math.hypot(c.particles[i].x - c.particles[j].x, c.particles[i].y - c.particles[j].y)
+			rest := math.hypot(
+				c.particles[i].x - c.particles[j].x,
+				c.particles[i].y - c.particles[j].y,
+			)
 			if rest < c.radius * 1.6 {
 				append(&c.springs, Spring{i, j, rest})
 				c.bonded[i * n + j] = true
@@ -349,7 +363,14 @@ detach_droplets :: proc(state: ^State, c: ^Cluster) -> [][dynamic]int {
 // The droplet's flight: a quadratic Bézier in screen space from where it was cut, swinging
 // forward and toward the cave's middle, then to the middle of the left screen edge,
 // speeding up as it goes. Its center in screen-fixed world units, or false once it has left.
-droplet_position :: proc(state: ^State, drop: ^Droplet, time, distance: f64) -> (x, y: f64, ok: bool) {
+droplet_position :: proc(
+	state: ^State,
+	drop: ^Droplet,
+	time, distance: f64,
+) -> (
+	x, y: f64,
+	ok: bool,
+) {
 	k := (time - drop.t) / DROPLET_FLIGHT_TIME
 	if k >= 1 {
 		return
@@ -362,7 +383,9 @@ droplet_position :: proc(state: ^State, drop: ^Droplet, time, distance: f64) -> 
 	end_x, end_y := -drop.radius, middle_at(state, distance, 0) // just past the left edge
 	mid_x, mid_y := drop.start_x + DROPLET_ARC, middle_at(state, distance, drop.start_x)
 	u := 1 - s
-	return u * u * drop.start_x + 2 * u * s * mid_x + s * s * end_x, u * u * drop.start_y + 2 * u * s * mid_y + s * s * end_y, true
+	return u * u * drop.start_x + 2 * u * s * mid_x + s * s * end_x,
+		u * u * drop.start_y + 2 * u * s * mid_y + s * s * end_y,
+		true
 }
 
 step_droplets :: proc(state: ^State) {
@@ -535,14 +558,21 @@ step_goo :: proc(state: ^State, dt: f64) {
 
 		// The direction to push a particle out of the hull: away from the closest point, and
 		// at the nose tip also sideways, so goo splits instead of piling up in front
-		push_normal :: proc(hit: HullContact, q: Particle, ship_x, ship_y, axis_x, axis_y: f64) -> (nx, ny: f64) {
+		push_normal :: proc(
+			hit: HullContact,
+			q: Particle,
+			ship_x, ship_y, axis_x, axis_y: f64,
+		) -> (
+			nx, ny: f64,
+		) {
 			if hit.inside || hit.d < 1e-6 {
 				nx, ny = hit.nx, hit.ny
 			} else {
 				nx, ny = (q.x - hit.qx) / hit.d, (q.y - hit.qy) / hit.d
 			}
 			if hit.at_nose {
-				side_sign := 1.0 if (q.x - ship_x) * -axis_y + (q.y - ship_y) * axis_x >= 0 else -1.0
+				side_sign :=
+					1.0 if (q.x - ship_x) * -axis_y + (q.y - ship_y) * axis_x >= 0 else -1.0
 				nx += -axis_y * side_sign
 				ny += axis_x * side_sign
 				l := math.hypot(nx, ny)

@@ -7,7 +7,6 @@ import "core:math/linalg"
 import "core:math/rand"
 import "core:os"
 import "core:strconv"
-import rl "vendor:raylib"
 
 SCREEN_WIDTH :: 1280
 SCREEN_HEIGHT :: 720
@@ -52,7 +51,7 @@ MUZZLE := [TowerKind]eng.Vector2 {
 	.Lightning = {0, -24},
 }
 
-IMPACT_COLOR := [TowerKind]rl.Color {
+IMPACT_COLOR := [TowerKind]eng.Color {
 	.Fire      = FLAME_ORANGE,
 	.Ice       = ICE_BLUE,
 	.Lightning = VOLT_BLUE,
@@ -122,7 +121,7 @@ FloatingText :: struct {
 Button :: struct {
 	id:    int,
 	label: int,
-	rect:  rl.Rectangle,
+	rect:  eng.Rectangle,
 }
 
 Phase :: enum {
@@ -183,12 +182,12 @@ random_tones :: proc() -> Tones {
 	saturation := r(GRASS_SATURATION)
 	value := r(GRASS_VALUE)
 	return Tones {
-		grass = rl.ColorFromHSV(hue, saturation, value),
-		grass_dry = rl.ColorFromHSV(hue - r(DRY_HUE_SHIFT), saturation * 0.75, value * 1.1),
-		dirt = rl.ColorFromHSV(r(DIRT_HUE), r(DIRT_SATURATION), r(DIRT_VALUE)),
-		stone = rl.ColorFromHSV(r(STONE_HUE), r(STONE_SATURATION), r(STONE_VALUE)),
-		flower = rl.ColorFromHSV(rand.float32_range(0, 360), 0.55, 0.95),
-		foliage = rl.ColorFromHSV(
+		grass = eng.color_from_hsv(hue, saturation, value),
+		grass_dry = eng.color_from_hsv(hue - r(DRY_HUE_SHIFT), saturation * 0.75, value * 1.1),
+		dirt = eng.color_from_hsv(r(DIRT_HUE), r(DIRT_SATURATION), r(DIRT_VALUE)),
+		stone = eng.color_from_hsv(r(STONE_HUE), r(STONE_SATURATION), r(STONE_VALUE)),
+		flower = eng.color_from_hsv(rand.float32_range(0, 360), 0.55, 0.95),
+		foliage = eng.color_from_hsv(
 			hue + rand.float32_range(-12, 12),
 			min(saturation * 1.2, 1),
 			value * 0.8,
@@ -348,7 +347,7 @@ precompile_effects :: proc() {
 // ---------------------------------------------------------------------------------------
 // Interface
 
-make_button :: proc(rect: rl.Rectangle, label: string, font_size: f32) -> Button {
+make_button :: proc(rect: eng.Rectangle, label: string, font_size: f32) -> Button {
 	center := eng.Vector2{rect.x + rect.width / 2, rect.y + rect.height / 2}
 	return Button {
 		id = eng.add_entity(
@@ -380,7 +379,7 @@ create_ui :: proc() {
 
 	eng.add_text("BUILD", {PANEL_X + 16, 140}, 16, TEXT_DIM, Z_TEXT)
 	for kind, i in TowerKind {
-		rect := rl.Rectangle{PANEL_X + 12, 156 + f32(i) * 76, 216, 68}
+		rect := eng.Rectangle{PANEL_X + 12, 156 + f32(i) * 76, 216, 68}
 		b := Button {
 			id   = eng.add_entity(
 				button_look(),
@@ -440,7 +439,7 @@ show_message :: proc(text: string, seconds: f32) {
 	game.message_timer = seconds
 }
 
-floating_text :: proc(text: string, pos: eng.Vector2, color: rl.Color) {
+floating_text :: proc(text: string, pos: eng.Vector2, color: eng.Color) {
 	id := eng.add_text(text, pos, 18, color, Z_TEXT, .Center)
 	eng.get_entity(id).lifetime = 0.9
 	append(&game.floaters, FloatingText{id})
@@ -452,7 +451,7 @@ pointer :: proc() -> eng.Vector2 {
 }
 
 button_hovered :: proc(b: Button) -> bool {
-	return rl.CheckCollisionPointRec(pointer(), b.rect)
+	return eng.point_in_rect(pointer(), b.rect)
 }
 
 set_button :: proc(b: Button, enabled: bool, selected := false) {
@@ -1183,7 +1182,7 @@ main :: proc() {
 			fps = 60,
 			title = "Tower Defense",
 			num_layers = LAYER_COUNT,
-			bg_color = rl.BLACK,
+			bg_color = eng.BLACK,
 			resizable = true,
 		},
 	)

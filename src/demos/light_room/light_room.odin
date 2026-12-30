@@ -58,7 +58,6 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import rl "vendor:raylib"
 
 Vec3 :: [3]f32
 
@@ -254,7 +253,7 @@ Presence :: enum {
 
 Light :: struct {
 	color:       [4]f32, // linear rgb, intensity in w
-	glow:        rl.Color,
+	glow:        eng.Color,
 	range:       f32,
 	mid, amp:    Vec3, // flight: mid + amp·sin(freq·t + phase) per axis
 	freq, phase: Vec3,
@@ -1128,7 +1127,7 @@ make_lights :: proc() {
 		rgb := hue_color(hue, rand.float32_range(0.88, 1))
 		l = Light {
 			color = {rgb.x, rgb.y, rgb.z, rand.float32_range(5.5, 9)},
-			glow  = rl.ColorFromNormalized({rgb.x, rgb.y, rgb.z, 1}),
+			glow  = eng.color_from_normalized({rgb.x, rgb.y, rgb.z, 1}),
 			range = rand.float32_range(5.5, 7.5),
 			mid   = {0, ROOM_HEIGHT / 2, (2 + ROOM_DEPTH) / 2},
 			amp   = {
@@ -1795,11 +1794,9 @@ update_buckets :: proc(view: ^View) {
 update_letters :: proc(view: ^View) {
 	for &letter, i in room.logo.letters {
 		id := view.letters[i]
-		center, size, ok := eng.screen_quad(view.camera, letter.box[:])
-		e := eng.get_entity(id)
-		e.visible = ok
-		e.pos, e.size = center, size
-		eng.set_sort_key(id, linalg.distance(letter.center, view.camera.pos))
+		// hide_drowned may hide it after; the engine places and sorts it from its bounds
+		eng.get_entity(id).visible = true
+		eng.set_bounds(id, letter.box[:], letter.center)
 		set_shared(id)
 		capsules := room.logo.capsules[letter.capsules[0]:][:letter.capsules[1]]
 		for c, k in capsules {
@@ -1850,18 +1847,9 @@ update_cables :: proc(view: ^View) {
 				n += 1
 			}
 		}
-		box: [8]Vec3
-		for k in 0 ..< 8 {
-			box[k] = {
-				lo.x if k & 1 == 0 else hi.x,
-				lo.y if k & 2 == 0 else hi.y,
-				lo.z if k & 4 == 0 else hi.z,
-			}
-		}
-		center, size, ok := eng.screen_quad(view.camera, box[:])
-		e := eng.get_entity(id)
-		e.visible = ok
-		e.pos, e.size = center, size
+		box := eng.box_corners(lo, hi)
+		eng.get_entity(id).visible = true
+		eng.set_bounds(id, box[:])
 		eng.set_sort_key(id, near if side == 0 else far)
 		set_shared(id)
 	}

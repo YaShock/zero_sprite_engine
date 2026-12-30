@@ -1,9 +1,9 @@
 package main
 
+import eng "../../engine"
 import fx "../../engine/vfx"
 import "core:math"
 import "core:math/linalg"
-import rl "vendor:raylib"
 
 // Scene 2's looks (deep.odin): the room as a cave under the sea, its plants AlgoGame's. The
 // water is clear: across the room it hardly shows; it fades everything by SEA_FOG per meter
@@ -76,7 +76,7 @@ sea_backdrop_look :: proc() -> ^fx.Node {
 
 // The light that `finish` turns back into the sRGB color c: AlgoGame's plants are drawn in
 // their colors as they are, so here they glow with that light, unlit
-glowing :: proc(c: rl.Color) -> [4]f32 {
+glowing :: proc(c: eng.Color) -> [4]f32 {
 	out: [4]f32
 	for k in 0 ..< 3 {
 		v := math.pow(f32(c[k]) / 255, 2.2)
@@ -86,7 +86,12 @@ glowing :: proc(c: rl.Color) -> [4]f32 {
 }
 
 // An sRGB color as display light, to add after `finish`
-display :: proc(c: rl.Color) -> [4]f32 {return {f32(c.r) / 255, f32(c.g) / 255, f32(c.b) / 255, 0}}
+display :: proc(c: eng.Color) -> [4]f32 {return {
+		f32(c.r) / 255,
+		f32(c.g) / 255,
+		f32(c.b) / 255,
+		0,
+	}}
 
 // ---------------------------------------------------------------------------------------
 // The cave. The ray leaves the room's box through a face (room_hit), but where the room broke
@@ -281,7 +286,7 @@ plant_glow :: proc(pos, aa: ^fx.Node) -> ^fx.Node {
 	fan_lit := fx.glow_points(uv, pools, split, fx.sub(count, split))
 	pool := fx.add(fx.mul(display(CORAL_GLOW), coral_lit), fx.mul(display(SEA_FAN_GLOW), fan_lit))
 	brightest := fx.mul(fx.max(coral_lit, fan_lit), GLINT_FROM_POOL)
-	glint :: proc(c: rl.Color) -> [4]f32 {
+	glint :: proc(c: eng.Color) -> [4]f32 {
 		v := display(c)
 		return {v.r + (1 - v.r) * 0.55, v.g + (1 - v.g) * 0.55, v.b + (1 - v.b) * 0.55, 0}
 	}

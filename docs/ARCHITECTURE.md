@@ -9,7 +9,7 @@ This document follows that path from game code to the GPU. The diagrams are SVG 
 | Package | Role |
 |---|---|
 | `src/engine/vfx` | The look language: node constructors (`node.odin`), the look-script parser (`script.odin`), code generation (`codegen.odin`) and the GLSL library (`glsl/`). It knows nothing about entities or windows. |
-| `src/engine` | The runtime: frame loop (`engine.odin`), entities and layers (`entity.odin`), materials and the shader cache (`material.odin`), batching (`batching.odin`), scene lights, the shader manifest and the profiler; the renderer boundary (`gfx.odin`) and input (`window.odin`) with two backends behind them: OpenGL through raylib (`gpu.odin`, `gpu_posix.odin`, `gpu_windows.odin`) and Vulkan (`vk_*.odin`), see section 5. |
+| `src/engine` | The runtime: frame loop (`engine.odin`), entities and layers (`entity.odin`), materials and the shader cache (`material.odin`), batching (`batching.odin`), scene lights, the shader manifest and the profiler; the renderer boundary (`gfx.odin`, `gpu.odin`), plain 2D drawing for tools (`draw2d.odin`) and input (`window.odin`), carried out with Vulkan (`vk_*.odin`), see section 5; its basic types and color helpers (`types.odin`). |
 | `src/demos/*` | Games. Each is a `package main` with its colors, its looks (compositions of `fx.*` calls) and its game logic. |
 | `src/tools/editor` | Entity editor: look scripts with a live preview and parameter sliders. |
 
@@ -27,8 +27,10 @@ A look is an expression tree of `^vfx.Node`, built by constructors such as `coor
 2. The shader cache is looked up by that key. Entities with the same tree shape, such as all bricks of one kind, share one shader and differ only in their parameter values.
 3. A key seen for the first time is compiled: `vfx.compile` generates the GLSL, and the program is taken from the first of
    - the **shader manifest** (`.shader-cache/<game>.shaders`): every shader the game used in its last runs, compiled at startup before the first frame;
-   - the **program cache** (`~/.cache/zero_sprite_engine/shaders`): linked programs saved with `glGetProgramBinary`, keyed by the sources, the GPU and the driver, shared by all games (on Vulkan, SPIR-V modules in `~/.cache/zero_sprite_engine/spirv`, plus the driver's pipeline cache);
-   - the **driver** (on Vulkan, shaderc and then the driver), which compiles it; the result is then saved to the cache.
+   - the **SPIR-V cache** (`~/.cache/zero_sprite_engine/spirv`): modules compiled by shaderc, keyed by their source, shared by all games;
+   - **shaderc**, which compiles the GLSL to SPIR-V at runtime and saves it to that cache.
+
+   The driver then makes a pipeline the first time the shader is drawn, through a pipeline cache it keeps on disk.
 
 `precompile(look)` does the same at load time, for looks that first appear mid-game. Games change a material's numbers with `set_param(id, name, value)`; that never recompiles anything.
 
@@ -65,7 +67,7 @@ Some looks need more than a few numbers:
 - `data_array` keeps larger lists in a float texture owned by the material, read with `dget`; only the rows the game changed are uploaded.
 - `instances` makes an instanced look: one entity drawing one quad per record of an array, in a single draw call, through `vertex_instanced.glsl`. AlgoGame's rock slices, corals and light splats work this way.
 - `bins` (from `bin_shapes`) sort long shape lists into a grid, so each pixel only visits the shapes in its cell.
-- 3D looks (Light Room) cast a ray through each pixel: sphere-traced solids, point lights, capsule shadows and occlusion, haze. The ray comes from the 3D camera of the entity's layer (`camera3d.odin`: `set_camera` puts a `Camera3D` in one of four slots, `set_layer_camera` picks a layer's slot), which `vfx.camera_origin`, `camera_dir` and `camera_pixel` read from uniforms, so moving the camera changes no entity.
+- 3D looks (Light Room) cast a ray through each pixel: sphere-traced solids, point lights, capsule shadows and occlusion, haze. The ray comes from the 3D camera of the entity's layer (`camera3d.odin`: `set_camera` puts a `Camera3D` in one of four slots, `set_layer_camera` picks a layer's slot), which `vfx.camera_origin`, `camera_dir` and `camera_pixel` read from uniforms, so moving the camera changes no entity. An entity given 3D bounds (`set_bounds`: box corners, a sphere's cube or the points around a curved shape) is placed, culled and sorted by the engine through that camera when the frame is drawn, so the game never computes its quad.
 
 ## 3. One frame
 
@@ -74,10 +76,10 @@ Some looks need more than a few numbers:
 `run(on_update)` repeats until the window closes or the game calls `quit()`:
 
 1. **Update.** Scene time advances (scaled by `set_time_scale`; `ZSE_FIXED_DT` makes it a fixed step; it stands still in the first two frames, since the first one is timed from window creation, startup included), and the game's `on_update` moves entities and sets parameters.
-2. **Offscreen.** Cached looks whose texture is stale are re-rendered, and layer images are drawn: buffer layers that other looks read with `layer_sample`, and reduced-resolution layers (drawn small, optionally blurred, and stretched over the screen).
+2. **Placing and offscreen.** Entities with 3D bounds (`set_bounds`) are placed through their layer's camera: each one's quad becomes the screen rectangle of its bounds, it is culled if they are out of view, and its sort key becomes the distance from the camera to a point the game chose. Then cached looks whose texture is stale are re-rendered, and layer images are drawn: buffer layers that other looks read with `layer_sample`, and reduced-resolution layers (drawn small, optionally blurred, and stretched over the screen).
 3. **Batching** (`batching.odin`). Walking the layers in z order, each entity joins the newest group of its shader, blend mode and camera (its layer's 3D camera slot), unless an entity in a later group overlaps its quad. A 32 × 32 grid over the screen finds the overlaps. Only the order of overlapping quads is kept, so even mixed layers share draw calls. Sorted layers (by y, or by a sort key such as distance from a 3D camera) are ordered first.
-4. **The draw list.** The groups become a `DrawList`: instance records, and steps that are either draw calls or 2D draws (text and cached looks, `RaylibDraw` steps, drawn by the backend's 2D batch). Consecutive instances with the same shader, blend mode, pixel size, camera and data texture share one call.
-5. **Submit.** All records are uploaded into a uniform buffer at once. Then each call binds a 64 KB window of it starting at its first record, picks its program (section 4), sets the few values that aren't in records (matrices, time, pixel size, the camera slot; the scene lights and the cameras once per frame) and textures, and issues one instanced draw (`glDrawArraysInstanced`, or `vkCmdDraw` on Vulkan).
+4. **The draw list.** The groups become a `DrawList`: instance records, and steps that are either draw calls or 2D draws (text and cached looks, `RaylibDraw` steps, drawn by the 2D batch). Consecutive instances with the same shader, blend mode, pixel size, camera and data texture share one call.
+5. **Submit.** All records are uploaded into a uniform buffer at once. Then each call binds a 64 KB window of it starting at its first record, picks its program (section 4), sets the few values that aren't in records (matrices, time, pixel size, the camera slot; the scene lights and the cameras once per frame) and textures, and issues one instanced draw (`vkCmdDraw`).
 
 A bloom layer or a reduced-resolution layer interrupts the list: what was batched so far is drawn first, then its image. After the list, the frame is presented. Vsync starts on and, in `Auto` mode, turns off if it keeps the game below its target frame rate.
 
@@ -96,7 +98,7 @@ Each instance is a record of `vec4`s:
 | 2 | drawn extent (size plus padding), world origin |
 | 3 … | the look's parameter slots |
 
-A call's records start where the driver allows a uniform buffer window to start (`GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT`, Vulkan's `minUniformBufferOffsetAlignment`), hence the padding between calls.
+A call's records start where the driver allows a uniform buffer window to start (`minUniformBufferOffsetAlignment`), hence the padding between calls.
 
 How a shader finds its parameters depends on how many instances the call draws, so each look shader has two variants:
 
@@ -105,31 +107,28 @@ How a shader finds its parameters depends on how many instances the call draws, 
 
 `call_program` in `material.odin` picks the variant for each call; `vfx.batched_source` makes the batched source from the single one.
 
-## 5. Two backends
+## 5. The renderer
 
-Everything the engine draws goes through `gfx.odin`, a boundary shaped like raylib's immediate-mode calls: windows and frames, targets and textures, rectangles, lines and text, blend modes, the blur and bloom shaders, screenshots. Input, time and monitors go through `window.odin` (`key_pressed`, `mouse_position`, `get_time`, ...), which games use instead of raylib's. Look draws stay where they were (`submit_draws`, `draw_instances`), with a branch per backend. `ZSE_BACKEND=vulkan` picks the Vulkan backend at startup; OpenGL is the default, and the only one on Windows for now. The editor stays on OpenGL (`InitOptions.opengl_only`), since it draws its UI with raylib.
+Everything the engine draws goes through `gfx.odin`, a boundary shaped like raylib's immediate-mode calls (the engine was built on raylib and OpenGL, which Vulkan replaced): windows and frames, targets and textures, rectangles, lines and text, blend modes, the blur and bloom shaders, screenshots. Look draws go through `gpu.odin` (`upload_instances`, `draw_instances`) and GPU timestamps for the profiler. Input, time, monitors and the clipboard go through `window.odin` (`key_pressed`, `mouse_position`, `get_time`, ...), with GLFW's key codes under raylib's names. Tools draw their interfaces with `draw2d.odin` (`draw_rect`, `draw_label`, `begin_clip`) from an overlay. Games use the engine's own types (`types.odin`: `Color`, `Rectangle`, `Vector2`) and color helpers (`color_from_hsv`, `color_brightness`); nothing links raylib.
 
-- **OpenGL** forwards to raylib, plus the direct GL in `gpu.odin` (instanced draws, float targets, program binaries, timer queries).
-- **Vulkan** (`vk_window.odin`, `vk_device.odin`, `vk_draw.odin`, `vk_shaderc.odin`, `vk_font.odin`) opens its window with GLFW and draws with Vulkan 1.3: dynamic rendering, synchronization2 and pushed descriptors (`VK_KHR_push_descriptor`), one pipeline layout for every shader.
+The renderer (`vk_window.odin`, `vk_device.odin`, `vk_draw.odin`, `vk_shaderc.odin`, `vk_font.odin`) opens its window with GLFW and draws with Vulkan 1.3: dynamic rendering, synchronization2 and pushed descriptors (`VK_KHR_push_descriptor`), one pipeline layout for every shader. It was written to draw exactly as the OpenGL renderer it replaced, and frames stayed the same pixel for pixel; some of its conventions come from that:
 
-The Vulkan backend draws the way the OpenGL one does, so the two can be compared pixel by pixel (`ZSE_SHOT` with `ZSE_FIXED_DT`): on the same GPU they differ by rounding, mostly 1/255 inside noise textures.
-
-- **Rows count up.** Everything is drawn with raylib's matrices (y down), so every image holds its rows bottom-up, as GL's do. The screen is an image of its own, blitted upside down onto the swapchain when the frame is presented. Sampling, `gl_FragCoord`, copies and screenshots then mean the same on both backends. Vulkan clips z to 0..1, so the projection sends z to 0.
-- **The same generated code.** Looks are generated once, as GLSL 330; `vfx.vulkan_sources` swaps the header for `header_vk.glsl` (explicit locations and bindings), the vertex shaders for `vertex_vk.glsl` and `vertex_instanced_vk.glsl`, and a few declarations, and leaves everything after the header alone. shaderc compiles that to SPIR-V at runtime. The loose uniforms become push constants (matrices, screen, pixel size, time, stride, camera slot, instance layout) and a `Frame` block (the scene lights and the cameras).
+- **Rows count up.** Everything is drawn with raylib's matrices (y down), so every image holds its rows bottom-up, as GL's did. The screen is an image of its own, blitted upside down onto the swapchain when the frame is presented. Sampling, `gl_FragCoord`, copies and screenshots keep the meaning they had. Vulkan clips z to 0..1, so the projection sends z to 0.
+- **GLSL 330, converted.** Looks are generated as GLSL 330, the form the shader manifest keeps; `vfx.vulkan_sources` swaps the header for `header_vk.glsl` (explicit locations and bindings), the vertex shaders for `vertex_vk.glsl` and `vertex_instanced_vk.glsl`, and a few declarations, and leaves everything after the header alone. shaderc compiles that to SPIR-V at runtime. The loose uniforms become push constants (matrices, screen, pixel size, time, stride, camera slot, instance layout) and a `Frame` block (the scene lights and the cameras).
 - **One open command buffer.** The current frame's command buffer is begun when the previous frame is submitted, so uploads and draws can be recorded at any time. Drawing into an image starts dynamic rendering lazily; whatever must happen outside it (layout transitions, copies, uploads) ends it, and the next draw resumes it. Each image's layout is tracked and changed where needed.
 - **Per-frame memory.** Instance records, the frame block, 2D vertices and uploads go into a ring of host-visible buffers owned by the frame. Two frames are in flight; anything unloaded is destroyed once its frame has finished on the GPU.
-- **raylib's 2D drawing, reproduced.** Text, cached looks, layer images and the profiler's overlay go through a 2D batch with raylib's default shader, corners, triangle split and default font (`vk_font.odin`), so they come out as raylib draws them.
+- **raylib's 2D drawing, reproduced.** Text, cached looks, layer images, the profiler's overlay and tool interfaces go through a 2D batch with raylib's default shader, corners, triangle split and default font (`vk_font.odin`).
 - **Pipelines** are made the first time a shader is drawn with a blend mode into an 8-bit or half-float target, through a pipeline cache saved on disk.
 
 ## Around the draw path
 
 - **Scene lights** (`lights.odin`): up to 8 point or directional lights and an ambient color, read by looks built with `lit_scene`.
-- **3D cameras** (`camera3d.odin`): four slots of `Camera3D` (position, frame, focal length), one per layer, with the projection helpers games use to place quads (`project`, `screen_quad`, `camera_looking`).
+- **3D cameras** (`camera3d.odin`): four slots of `Camera3D` (position, frame, focal length), one per layer, with the projection helpers games use to place quads (`project`, `screen_quad`, `camera_looking`), and 3D entities: `set_bounds` gives an entity points in the world that the engine projects at the start of `render` (`place_3d_entities`) into its quad, its culling (`Entity.culled`, kept apart from the game's `visible`) and, optionally, its sort key.
 - **Blending:** `Alpha`, `Additive`, `Premultiplied` (one look can draw a solid shape and the light around it) and `Max`.
 - **Collisions** (`collision.odin`): rectangle and circle colliders, centered on their entity.
 - **Profiler** (`profiler.odin`): CPU zones as a call tree, GPU time per look from timestamp queries, shader compile times, memory. F3 toggles its overlay, which shows the zones as a tree (its own drawing timed apart, as `profiler overlay`, not in `render`); `ZSE_PROFILE_SECONDS` runs a benchmark and writes a JSON report, which `src/tools/benchmark.py` collects and summarizes.
-- **Monitors:** `fill_monitor` makes the window borderless over a chosen monitor, which raylib can't do on Wayland.
-- **Platforms:** Linux binds a few rlgl symbols and loads OpenGL through the system GLFW that raylib uses (`gpu_posix.odin`); on Windows raylib bundles GLFW, so OpenGL is loaded through WGL (`gpu_windows.odin`) and there is no Vulkan backend yet (a second GLFW would clash with raylib's).
+- **Monitors:** `fill_monitor` makes the window borderless over a chosen monitor, also on Wayland, where the window's position is unknown.
+- **Platforms:** Linux, where everything is tested; the code also type-checks for Windows (it needs the Vulkan SDK's `shaderc_shared`), untested there. Memory and CPU readings for the profiler are per platform (`profiler_posix.odin`, `profiler_windows.odin`).
 
 ## Where each step lives
 
@@ -138,11 +137,11 @@ The Vulkan backend draws the way the OpenGL one does, so the two can be compared
 | Building looks | `vfx/node.odin`, `vfx/script.odin` | One constructor per node; look scripts map onto them through `BUILTINS` |
 | Key and slots | `vfx/codegen.odin` | `walk` hashes the tree and assigns slots; `emit_local` writes the straight-line `main` |
 | Shader cache | `material.odin` | `try_make_material`, `load_look_shader`, `call_program` |
-| Reusing programs | `shader_manifest.odin`, `gpu.odin`, `vk_shaderc.odin` | Startup compiles from the manifest; the `glGetProgramBinary` cache, or SPIR-V and the pipeline cache, on disk |
+| Reusing programs | `shader_manifest.odin`, `vk_shaderc.odin`, `vk_draw.odin` | Startup compiles from the manifest; SPIR-V and the pipeline cache on disk |
 | Batching | `batching.odin`, `entity.odin` | Groups by shader, blend and camera with a 32 × 32 overlap grid; special layers in `render_entities` |
-| 3D cameras | `camera3d.odin`, `vfx/node.odin` | `set_camera`, `set_layer_camera`, `camera_uniforms`; the `vfx.camera_*` nodes |
+| 3D cameras | `camera3d.odin`, `vfx/node.odin` | `set_camera`, `set_layer_camera`, `camera_uniforms`, `set_bounds`, `place_3d_entities`; the `vfx.camera_*` nodes |
 | Drawing | `material.odin`, `gpu.odin`, `vk_draw.odin` | `add_instance` builds records and calls; `submit_draws`, `draw_instances` (`vk_draw_instances`) |
-| Backends | `gfx.odin`, `window.odin`, `vk_device.odin` | The `gfx_*` procedures, each with its Vulkan branch; frames, images and presenting on Vulkan |
+| Renderer | `gfx.odin`, `window.odin`, `draw2d.odin`, `vk_device.odin` | The `gfx_*` procedures and what they call; frames, images and presenting |
 | GLSL library | `vfx/glsl/`, `vfx/glsl_vk.odin` | `header.glsl` (`u_p`), `vertex.glsl`, `vertex_instanced.glsl`, `prelude.glsl`; their Vulkan forms (`*_vk.glsl`, `vulkan_sources`) |
 
 ## Keeping this document current

@@ -7,7 +7,6 @@ import "core:math/linalg"
 import "core:math/rand"
 import "core:os"
 import "core:strconv"
-import rl "vendor:raylib"
 
 SCREEN_WIDTH :: 1280
 SCREEN_HEIGHT :: 720
@@ -17,7 +16,7 @@ HUD_BOTTOM :: 40
 MAX_BOTS :: 3
 NEUTRAL :: 0
 HUMAN :: 1
-OWNER_COLORS := [MAX_BOTS + 2]rl.Color{NEUTRAL_GRAY, PLAYER_BLUE, BOT_RED, BOT_GREEN, BOT_PURPLE}
+OWNER_COLORS := [MAX_BOTS + 2]eng.Color{NEUTRAL_GRAY, PLAYER_BLUE, BOT_RED, BOT_GREEN, BOT_PURPLE}
 
 PLANET_RADIUS :: [2]f32{16, 46}
 PLANET_GAP :: 46 // minimum empty space between two planets
@@ -117,8 +116,8 @@ game: Game
 // ---------------------------------------------------------------------------------------
 // Galaxy generation
 
-hsv :: proc(hue: [2]f32, saturation, value: f32) -> rl.Color {
-	return rl.ColorFromHSV(rand.float32_range(hue[0], hue[1]), saturation, value)
+hsv :: proc(hue: [2]f32, saturation, value: f32) -> eng.Color {
+	return eng.color_from_hsv(rand.float32_range(hue[0], hue[1]), saturation, value)
 }
 
 random_style :: proc(radius: f32) -> PlanetStyle {
@@ -218,8 +217,8 @@ create_space :: proc() {
 		},
 	)
 	nebula_hue := rand.float32_range(NEBULA_HUE[0], NEBULA_HUE[1])
-	nebula_a := rl.ColorFromHSV(nebula_hue, 0.7, 0.55)
-	nebula_b := rl.ColorFromHSV(nebula_hue + rand.float32_range(40, 120), 0.6, 0.45)
+	nebula_a := eng.color_from_hsv(nebula_hue, 0.7, 0.55)
+	nebula_b := eng.color_from_hsv(nebula_hue + rand.float32_range(40, 120), 0.6, 0.45)
 	eng.add_entity(
 		space_look(nebula_a, nebula_b, game.sun, rand.float32_range(0, 100)),
 		{SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2},
@@ -554,7 +553,7 @@ update_planets :: proc(dt: f32) {
 		eng.set_text(p.label, fmt.tprintf("%d", int(p.ships)))
 		eng.set_text_color(
 			p.label,
-			TEXT_LIGHT if p.owner == NEUTRAL else rl.ColorBrightness(OWNER_COLORS[p.owner], 0.5),
+			TEXT_LIGHT if p.owner == NEUTRAL else eng.color_brightness(OWNER_COLORS[p.owner], 0.5),
 		)
 	}
 }
@@ -908,7 +907,7 @@ main :: proc() {
 			fps = 60,
 			title = "Galcon",
 			num_layers = LAYER_COUNT,
-			bg_color = rl.BLACK,
+			bg_color = eng.BLACK,
 			resizable = true,
 		},
 	)

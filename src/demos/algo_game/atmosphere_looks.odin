@@ -3,10 +3,10 @@ package main
 // Looks of the atmosphere: fog, spores, jellyfish and the light growths cast on the rock.
 // Light-only looks are premultiplied with zero alpha: they add and cover nothing.
 
+import eng "../../engine"
 import fx "../../engine/vfx"
 import "core:fmt"
 import "core:math"
-import rl "vendor:raylib"
 
 MAX_SPORES :: 320
 MAX_FRONT_SPORES :: 16
@@ -17,7 +17,7 @@ MAX_JELLY_CAPSULES :: 600 // strands, outline and rim
 MAX_JELLY_BINS :: 16384
 
 // A light color (alpha 0) for adding up light-only looks
-light_color :: proc(c: rl.Color) -> [4]f32 {
+light_color :: proc(c: eng.Color) -> [4]f32 {
 	return {f32(c.r) / 255, f32(c.g) / 255, f32(c.b) / 255, 0}
 }
 
@@ -33,7 +33,16 @@ fog_look :: proc() -> ^fx.Node {
 	x, y := fx.swizzle(w, "x"), fx.swizzle(w, "y")
 	wx := fx.sub(fx.mul(fx.int_fbm(fx.vec2(x, fx.add(y, fx.mul(t, 0.5))), hi, lo, 2, 11), 2), 1)
 	wy := fx.sub(fx.mul(fx.int_fbm(fx.vec2(fx.add(x, fx.mul(t, 0.3)), y), hi, lo, 2, 12), 2), 1)
-	v := fx.int_fbm(fx.vec2(fx.add(fx.add(x, fx.mul(wx, FOG_WARP)), fx.mul(t, 0.2)), fx.add(y, fx.mul(wy, FOG_WARP))), hi, lo, 3, 13)
+	v := fx.int_fbm(
+		fx.vec2(
+			fx.add(fx.add(x, fx.mul(wx, FOG_WARP)), fx.mul(t, 0.2)),
+			fx.add(y, fx.mul(wy, FOG_WARP)),
+		),
+		hi,
+		lo,
+		3,
+		13,
+	)
 	d := fx.saturate(fx.div(fx.sub(v, 0.35), 0.5))
 	alpha := fx.min(fx.mul(fx.mul(fx.mul(d, d), fx.sub(3, fx.mul(d, 2))), FOG_INTENSITY), 1)
 	a, b := FOG_A / 255, FOG_B / 255
@@ -89,7 +98,11 @@ glint_look :: proc(side: f32) -> ^fx.Node {
 	cells := fx.div(fx.div(fx.add(p, fx.vec2(scroll, 0)), unit), GLINT_CELL)
 	c0 := fx.floor(fx.sub(cells, 0.5))
 	sparkle_time := fx.mul(fx.time(), 2.3)
-	counts := [LightKind]^fx.Node{.Coral = fx.param("n0", f32(0)), .Fan = fx.param("n1", f32(0)), .Tentacle = fx.param("n2", f32(0))}
+	counts := [LightKind]^fx.Node {
+		.Coral    = fx.param("n0", f32(0)),
+		.Fan      = fx.param("n1", f32(0)),
+		.Tentacle = fx.param("n2", f32(0)),
+	}
 	// A grain's square is at most 3 pixels wide, so only pixels right at its center show it:
 	// its light, color and depth are taken at the pixel, once for all four cells
 	lit: [LightKind]^fx.Node
@@ -100,8 +113,16 @@ glint_look :: proc(side: f32) -> ^fx.Node {
 	}
 	brightest := fx.max(lit[.Coral], fx.max(lit[.Fan], lit[.Tentacle]))
 	color: fx.Expr = glint_color(.Coral) // of the brightest group
-	color = fx.mix(color, glint_color(.Fan), fx.step(fx.max(lit[.Coral], lit[.Tentacle]), lit[.Fan]))
-	color = fx.mix(color, glint_color(.Tentacle), fx.step(fx.max(lit[.Coral], lit[.Fan]), lit[.Tentacle]))
+	color = fx.mix(
+		color,
+		glint_color(.Fan),
+		fx.step(fx.max(lit[.Coral], lit[.Tentacle]), lit[.Fan]),
+	)
+	color = fx.mix(
+		color,
+		glint_color(.Tentacle),
+		fx.step(fx.max(lit[.Coral], lit[.Fan]), lit[.Tentacle]),
+	)
 	// Inside the rock, not deeper than GLINT_DEPTH
 	surface := fx.curve(edges, fx.div(fx.sub(fx.swizzle(p, "x"), edge_x0), edge_step))
 	depth := fx.div(fx.mul(fx.sub(surface, fx.swizzle(p, "y")), side), unit) // > 0 inside the rock
@@ -111,15 +132,30 @@ glint_look :: proc(side: f32) -> ^fx.Node {
 	for offset in ([4][2]f32{{0, 0}, {1, 0}, {0, 1}, {1, 1}}) {
 		cell := fx.add(c0, offset)
 		present := fx.step(fx.hash(cell), GLINT_CHANCE) // hash <= GLINT_CHANCE
-		grain := fx.mul(fx.add(cell, fx.vec2(fx.hash(fx.add(cell, 1.3)), fx.hash(fx.add(cell, 2.7)))), GLINT_CELL) // world units
+		grain := fx.mul(
+			fx.add(cell, fx.vec2(fx.hash(fx.add(cell, 1.3)), fx.hash(fx.add(cell, 2.7)))),
+			GLINT_CELL,
+		) // world units
 		at := fx.sub(fx.mul(grain, unit), fx.vec2(scroll, 0)) // its center on screen
-		phase := fx.add(0.5, fx.mul(fx.sin(fx.add(sparkle_time, fx.mul(fx.hash(fx.add(cell, 3.1)), 6.28))), 0.5))
+		phase := fx.add(
+			0.5,
+			fx.mul(fx.sin(fx.add(sparkle_time, fx.mul(fx.hash(fx.add(cell, 3.1)), 6.28))), 0.5),
+		)
 		best := fx.mul(brightest, fx.add(0.25, fx.mul(fx.mul(fx.mul(phase, phase), phase), 0.75))) // sparkling
 		// Four brightness steps, nothing below the faintest
-		steps := fx.mul(fx.step(0.125, best), fx.div(fx.min(fx.floor(fx.add(fx.mul(best, 4), 0.5)), 4), 4))
+		steps := fx.mul(
+			fx.step(0.125, best),
+			fx.div(fx.min(fx.floor(fx.add(fx.mul(best, 4), 0.5)), 4), 4),
+		)
 		// The grain's square (1.5 to 3 pixels), as much of it as covers this pixel
 		half := fx.mul(fx.add(1.5, fx.mul(fx.hash(fx.add(cell, 4.4)), 1.5)), 0.5)
-		overlap := fx.max(fx.sub(fx.min(fx.add(p, 0.5), fx.add(at, half)), fx.max(fx.sub(p, 0.5), fx.sub(at, half))), 0)
+		overlap := fx.max(
+			fx.sub(
+				fx.min(fx.add(p, 0.5), fx.add(at, half)),
+				fx.max(fx.sub(p, 0.5), fx.sub(at, half)),
+			),
+			0,
+		)
 		cover := fx.mul(present, fx.mul(fx.swizzle(overlap, "x"), fx.swizzle(overlap, "y")))
 		covered = fx.add(covered, cover)
 		grains = fx.add(grains, fx.mul(steps, cover))
@@ -160,25 +196,45 @@ jelly_look :: proc() -> ^fx.Node {
 	phase := fx.param("phase", f32(0))
 	// The bell: below the dome, above the rim's scallops, within its width
 	xr := fx.div(x, bw)
-	dome := fx.neg(fx.mul(fx.pow(fx.sqrt(fx.sub(1, fx.mul(xr, xr))), fx.param("peak", f32(1))), bh))
+	dome := fx.neg(
+		fx.mul(fx.pow(fx.sqrt(fx.sub(1, fx.mul(xr, xr))), fx.param("peak", f32(1))), bh),
+	)
 	u := fx.div(fx.add(xr, 1), 2)
-	rim := fx.mul(fx.abs(fx.sin(fx.mul(u, fx.mul(fx.param("lobes", f32(8)), math.PI)))), fx.mul(bw, fx.param("lobe_depth", f32(0.04))))
+	rim := fx.mul(
+		fx.abs(fx.sin(fx.mul(u, fx.mul(fx.param("lobes", f32(8)), math.PI)))),
+		fx.mul(bw, fx.param("lobe_depth", f32(0.04))),
+	)
 	body := fx.max(fx.max(fx.sub(dome, y), fx.sub(y, rim)), fx.sub(fx.abs(x), bw))
 	// The oral arms: ribbons whose middle waves and whose width breathes down their length
 	for i in 0 ..< MAX_JELLY_ARMS {
 		arm := fx.param(fmt.tprintf("arm%d", i), [4]f32{0, 0, 0, 0}) // x0, length, width, in use
 		length := fx.max(fx.swizzle(arm, "y"), 1e-4)
 		v := fx.saturate(fx.div(y, length))
-		sway := fx.sin(fx.add(fx.add(fx.mul(time, 0.7), phase), fx.add(f32(i) * 2.1, fx.mul(v, 3.2))))
+		sway := fx.sin(
+			fx.add(fx.add(fx.mul(time, 0.7), phase), fx.add(f32(i) * 2.1, fx.mul(v, 3.2))),
+		)
 		mid := fx.add(fx.swizzle(arm, "x"), fx.mul(sway, fx.mul(fx.mul(w, 0.25), v)))
-		breathe := fx.add(0.7, fx.mul(fx.sin(fx.add(fx.add(fx.mul(v, 7), f32(i) * 1.7), fx.mul(time, 0.9))), 0.3))
+		breathe := fx.add(
+			0.7,
+			fx.mul(fx.sin(fx.add(fx.add(fx.mul(v, 7), f32(i) * 1.7), fx.mul(time, 0.9))), 0.3),
+		)
 		half := fx.mul(fx.mul(fx.swizzle(arm, "z"), fx.sub(1, fx.mul(v, 0.55))), breathe)
-		ribbon := fx.max(fx.sub(fx.abs(fx.sub(x, mid)), half), fx.max(fx.neg(y), fx.sub(y, length)))
+		ribbon := fx.max(
+			fx.sub(fx.abs(fx.sub(x, mid)), half),
+			fx.max(fx.neg(y), fx.sub(y, length)),
+		)
 		ribbon = fx.add(ribbon, fx.mul(fx.sub(1, fx.swizzle(arm, "w")), 1e6)) // unused arms: nowhere
 		body = fx.min(body, ribbon)
 	}
-	body_alpha := ramp4(y, fx.param("body_at", [4]f32{0, 0, 0, 0}), fx.param("body_alpha", [4]f32{0, 0, 0, 0}))
-	light := fx.mul(fx.param("body_color", [4]f32{0, 0, 0, 0}), fx.mul(fx.fill(fx.mul(body, unit)), body_alpha))
+	body_alpha := ramp4(
+		y,
+		fx.param("body_at", [4]f32{0, 0, 0, 0}),
+		fx.param("body_alpha", [4]f32{0, 0, 0, 0}),
+	)
+	light := fx.mul(
+		fx.param("body_color", [4]f32{0, 0, 0, 0}),
+		fx.mul(fx.fill(fx.mul(body, unit)), body_alpha),
+	)
 
 	capsules := fx.data_array("capsules", MAX_JELLY_CAPSULES * fx.CAPSULE_STRIDE)
 	bins := fx.data_array("bins", MAX_JELLY_BINS)
@@ -186,12 +242,28 @@ jelly_look :: proc() -> ^fx.Node {
 	strands, outline := fx.param("n_strands", f32(0)), fx.param("n_outline", f32(0))
 	// Lines thinner than a pixel of the small image are drawn one pixel wide and fainter
 	line :: proc(d: ^fx.Node, thin: ^fx.Node) -> ^fx.Node {return fx.mul(fx.fill(d), thin)}
-	strand_cover := line(fx.sd_capsules(p, capsules, 0, strands, bins), fx.param("strand_thin", f32(1)))
-	strand_alpha := ramp4(y, fx.param("strand_at", [4]f32{0, 0, 0, 0}), fx.param("strand_alpha", [4]f32{0, 0, 0, 0}))
-	light = fx.add(light, fx.mul(fx.param("strand_color", [4]f32{0, 0, 0, 0}), fx.mul(strand_cover, strand_alpha)))
-	outline_cover := line(fx.sd_capsules(p, capsules, strands, outline, bins), fx.param("outline_thin", f32(1)))
+	strand_cover := line(
+		fx.sd_capsules(p, capsules, 0, strands, bins),
+		fx.param("strand_thin", f32(1)),
+	)
+	strand_alpha := ramp4(
+		y,
+		fx.param("strand_at", [4]f32{0, 0, 0, 0}),
+		fx.param("strand_alpha", [4]f32{0, 0, 0, 0}),
+	)
+	light = fx.add(
+		light,
+		fx.mul(fx.param("strand_color", [4]f32{0, 0, 0, 0}), fx.mul(strand_cover, strand_alpha)),
+	)
+	outline_cover := line(
+		fx.sd_capsules(p, capsules, strands, outline, bins),
+		fx.param("outline_thin", f32(1)),
+	)
 	light = fx.add(light, fx.mul(fx.param("outline_color", [4]f32{0, 0, 0, 0}), outline_cover)) // alpha folded into the color
-	rim_cover := line(fx.sd_capsules(p, capsules, fx.add(strands, outline), -1, bins), fx.param("rim_thin", f32(1)))
+	rim_cover := line(
+		fx.sd_capsules(p, capsules, fx.add(strands, outline), -1, bins),
+		fx.param("rim_thin", f32(1)),
+	)
 	light = fx.add(light, fx.mul(fx.param("rim_color", [4]f32{0, 0, 0, 0}), rim_cover))
 	return light
 }

@@ -14,7 +14,6 @@ import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 import "core:time"
-import rl "vendor:raylib"
 
 PRESET_DIR :: #directory + "/presets"
 RECOMPILE_DELAY :: 0.25 // seconds without typing before the script is recompiled
@@ -72,16 +71,15 @@ main :: proc() {
 	check := slice.contains(os.args, "--check")
 	eng.init_context(
 		eng.InitOptions {
-			width              = 1600,
-			height             = 900,
-			fps                = 60,
-			title              = "VFX Editor",
-			num_layers         = 1,
-			bg_color           = BACKGROUND,
-			resizable          = true,
-			match_window       = true,
+			width = 1600,
+			height = 900,
+			fps = 60,
+			title = "VFX Editor",
+			num_layers = 1,
+			bg_color = BACKGROUND,
+			resizable = true,
+			match_window = true,
 			no_shader_manifest = true,
-			opengl_only        = true, // its UI is drawn with raylib (ui.odin)
 		},
 	)
 	app.zoom = 1
@@ -169,7 +167,7 @@ set_owned :: proc(field: ^string, value: string) {
 
 show_status :: proc(text: string) {
 	set_owned(&app.status, text)
-	app.status_time = rl.GetTime()
+	app.status_time = eng.get_time()
 }
 
 open_file :: proc(path: string) {
@@ -304,31 +302,31 @@ animate_params :: proc() {
 }
 
 update :: proc(dt: f32) {
-	ctrl := rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)
-	if ctrl && rl.IsKeyPressed(.S) {
+	ctrl := eng.key_down(.LEFT_CONTROL) || eng.key_down(.RIGHT_CONTROL)
+	if ctrl && eng.key_pressed(.S) {
 		save_file()
 	}
-	if ctrl && rl.IsKeyPressed(.R) {
+	if ctrl && eng.key_pressed(.R) {
 		restart()
 	}
-	if ctrl && rl.IsKeyPressed(.N) {
+	if ctrl && eng.key_pressed(.N) {
 		new_file()
 	}
-	if ctrl && rl.IsKeyPressed(.P) {
+	if ctrl && eng.key_pressed(.P) {
 		app.paused = !app.paused
 	}
-	if rl.IsKeyPressed(.F1) {
+	if eng.key_pressed(.F1) {
 		app.view = .Params if app.view == .Reference else .Reference
 		app.scroll = 0
 	}
-	if rl.IsKeyPressed(.F2) {
+	if eng.key_pressed(.F2) {
 		app.view = .Params if app.view == .Glsl else .Glsl
 		app.scroll = 0
 	}
 	eng.set_time_scale(0 if app.paused else 1)
 
-	app.idle += rl.GetFrameTime()
-	if app.dirty && (app.idle > RECOMPILE_DELAY || (ctrl && rl.IsKeyPressed(.ENTER))) {
+	app.idle += eng.frame_time()
+	if app.dirty && (app.idle > RECOMPILE_DELAY || (ctrl && eng.key_pressed(.ENTER))) {
 		recompile()
 	}
 	if app.has_look {
@@ -344,7 +342,7 @@ update :: proc(dt: f32) {
 // Layout and drawing (immediate mode: widgets draw and report clicks)
 
 draw :: proc() {
-	w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
+	w, h := eng.screen_size().x, eng.screen_size().y
 	body_h := h - TOOLBAR_H - STATUS_H
 	code_w := (w - SIDEBAR_W) * 0.52
 	right_x := SIDEBAR_W + code_w
@@ -357,7 +355,7 @@ draw :: proc() {
 		app.dirty, app.idle, app.modified = true, 0, true
 	}
 	draw_preview({right_x, TOOLBAR_H, right_w, preview_h})
-	lower := rl.Rectangle{right_x, TOOLBAR_H + preview_h, right_w, body_h - preview_h}
+	lower := eng.Rectangle{right_x, TOOLBAR_H + preview_h, right_w, body_h - preview_h}
 	switch app.view {
 	case .Params:
 		draw_params(lower)
@@ -369,7 +367,7 @@ draw :: proc() {
 	draw_status({0, h - STATUS_H, w, STATUS_H})
 }
 
-draw_toolbar :: proc(r: rl.Rectangle) {
+draw_toolbar :: proc(r: eng.Rectangle) {
 	panel(r)
 	name := filepath.base(app.path)
 	label_clipped(
@@ -413,7 +411,7 @@ draw_toolbar :: proc(r: rl.Rectangle) {
 	}
 }
 
-draw_sidebar :: proc(r: rl.Rectangle) {
+draw_sidebar :: proc(r: eng.Rectangle) {
 	panel(r)
 	label("PRESETS", r.x + 12, r.y + 12, DIM)
 	y := r.y + 44
@@ -432,19 +430,19 @@ draw_sidebar :: proc(r: rl.Rectangle) {
 	}
 }
 
-draw_preview :: proc(r: rl.Rectangle) {
+draw_preview :: proc(r: eng.Rectangle) {
 	// Checkerboard backdrop, so transparency shows.
-	rl.BeginScissorMode(i32(r.x), i32(r.y), i32(r.width), i32(r.height))
+	eng.begin_clip(r)
 	cell: f32 = 16
 	for y := r.y; y < r.y + r.height; y += cell {
 		for x := r.x; x < r.x + r.width; x += cell {
 			even := (int((x - r.x) / cell) + int((y - r.y) / cell)) % 2 == 0
-			rl.DrawRectangleRec({x, y, cell, cell}, CHECKER_A if even else CHECKER_B)
+			eng.draw_rect({x, y, cell, cell}, CHECKER_A if even else CHECKER_B)
 		}
 	}
 	center := eng.Vector2{r.x + r.width / 2, r.y + r.height / 2}
 	if hovered(r) {
-		wheel := rl.GetMouseWheelMove()
+		wheel := eng.mouse_wheel()
 		if wheel != 0 {
 			app.zoom = clamp(app.zoom * (1.1 if wheel > 0 else 1 / 1.1), 0.1, 8)
 		}
@@ -461,13 +459,13 @@ draw_preview :: proc(r: rl.Rectangle) {
 		)
 		// The logical size, as a faint frame.
 		s := app.look_size * app.zoom
-		rl.DrawRectangleLinesEx(
+		eng.draw_rect_lines(
 			{center.x - s.x / 2, center.y - s.y / 2, s.x, s.y},
 			1,
 			{255, 255, 255, 40},
 		)
 	}
-	rl.EndScissorMode()
+	eng.end_clip()
 	label(
 		fmt.tprintf(
 			"%.0f x %.0f   zoom %.0f%% (wheel)",
@@ -479,10 +477,10 @@ draw_preview :: proc(r: rl.Rectangle) {
 		r.y + r.height - LINE - 4,
 		DIM,
 	)
-	rl.DrawRectangleLinesEx(r, 1, PANEL_EDGE)
+	eng.draw_rect_lines(r, 1, PANEL_EDGE)
 }
 
-draw_params :: proc(r: rl.Rectangle) {
+draw_params :: proc(r: eng.Rectangle) {
 	panel(r)
 	if len(app.params) == 0 {
 		label("No params. Declare one with:", r.x + 14, r.y + 14, DIM)
@@ -490,10 +488,10 @@ draw_params :: proc(r: rl.Rectangle) {
 		return
 	}
 	if hovered(r) {
-		app.scroll = max(app.scroll - rl.GetMouseWheelMove() * LINE * 2, 0)
+		app.scroll = max(app.scroll - eng.mouse_wheel() * LINE * 2, 0)
 	}
-	rl.BeginScissorMode(i32(r.x), i32(r.y), i32(r.width), i32(r.height))
-	defer rl.EndScissorMode()
+	eng.begin_clip(r)
+	defer eng.end_clip()
 	// Two lines per param: name, value and hold/play button; then its slider(s).
 	x := r.x + 12
 	width := r.width - 24
@@ -526,7 +524,7 @@ draw_params :: proc(r: rl.Rectangle) {
 		}
 		y += LINE + 4
 
-		row := rl.Rectangle{x, y, width, 14}
+		row := eng.Rectangle{x, y, width, 14}
 		before := p.value
 		switch p.spec.type {
 		case .Float:
@@ -543,16 +541,16 @@ draw_params :: proc(r: rl.Rectangle) {
 				)
 			}
 		case .Vec4:
-			swatch := rl.Color {
+			swatch := eng.Color {
 				u8(clamp(p.value[0], 0, 1) * 255),
 				u8(clamp(p.value[1], 0, 1) * 255),
 				u8(clamp(p.value[2], 0, 1) * 255),
 				255,
 			}
-			rl.DrawRectangleRec({x, y - 3, 30, 20}, swatch)
-			rl.DrawRectangleLinesEx({x, y - 3, 30, 20}, 1, PANEL_EDGE)
+			eng.draw_rect({x, y - 3, 30, 20}, swatch)
+			eng.draw_rect_lines({x, y - 3, 30, 20}, 1, PANEL_EDGE)
 			third := (width - 40 - 24) / 3
-			channel_colors := [3]rl.Color {
+			channel_colors := [3]eng.Color {
 				{200, 70, 70, 255},
 				{70, 170, 80, 255},
 				{70, 110, 210, 255},
@@ -575,13 +573,13 @@ draw_params :: proc(r: rl.Rectangle) {
 	}
 }
 
-draw_reference :: proc(r: rl.Rectangle) {
+draw_reference :: proc(r: eng.Rectangle) {
 	panel(r)
 	if hovered(r) {
-		app.scroll = max(app.scroll - rl.GetMouseWheelMove() * LINE * 3, 0)
+		app.scroll = max(app.scroll - eng.mouse_wheel() * LINE * 3, 0)
 	}
-	rl.BeginScissorMode(i32(r.x), i32(r.y), i32(r.width), i32(r.height))
-	defer rl.EndScissorMode()
+	eng.begin_clip(r)
+	defer eng.end_clip()
 	y := r.y + 10 - app.scroll
 	lines := [?]string {
 		"size W H  /  pad N  /  lifetime N",
@@ -602,13 +600,13 @@ draw_reference :: proc(r: rl.Rectangle) {
 	}
 }
 
-draw_glsl :: proc(r: rl.Rectangle) {
+draw_glsl :: proc(r: eng.Rectangle) {
 	panel(r)
 	if hovered(r) {
-		app.scroll = max(app.scroll - rl.GetMouseWheelMove() * LINE * 3, 0)
+		app.scroll = max(app.scroll - eng.mouse_wheel() * LINE * 3, 0)
 	}
-	rl.BeginScissorMode(i32(r.x), i32(r.y), i32(r.width), i32(r.height))
-	defer rl.EndScissorMode()
+	eng.begin_clip(r)
+	defer eng.end_clip()
 	y := r.y + 8 - app.scroll
 	small: f32 = 10
 	for line, i in strings.split_lines(app.glsl, context.temp_allocator) {
@@ -646,14 +644,14 @@ call_at_cursor :: proc() -> (fx.Builtin, bool) {
 	return {}, false
 }
 
-draw_status :: proc(r: rl.Rectangle) {
+draw_status :: proc(r: eng.Rectangle) {
 	panel(r)
 	y := r.y + 6
 	switch {
 	case app.error != "":
 		where_ := fmt.tprintf("line %d: ", app.error_line) if app.error_line > 0 else ""
 		label_clipped(fmt.tprintf("%s%s", where_, app.error), r.x + 12, y, r.width - 24, ERROR)
-	case rl.GetTime() - app.status_time < 4 && app.status != "":
+	case eng.get_time() - app.status_time < 4 && app.status != "":
 		label(app.status, r.x + 12, y, ACCENT)
 	case:
 		label(

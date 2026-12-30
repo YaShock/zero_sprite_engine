@@ -13,7 +13,9 @@ package vfx
 import "base:builtin"
 import "base:runtime"
 import "core:math"
-import rl "vendor:raylib"
+
+// An 8-bit RGBA color (the engine's Color), a constant that becomes a vec4 in 0..1
+Color :: distinct [4]u8
 
 Type :: enum u8 {
 	Float,
@@ -133,7 +135,7 @@ Expr :: union {
 	f32,
 	[2]f32,
 	[4]f32,
-	rl.Color,
+	Color,
 	^Node,
 }
 
@@ -167,7 +169,7 @@ to_node :: proc(e: Expr) -> ^Node {
 		n = new(Node, context.temp_allocator)
 		n.type = .Vec4
 		n.value = v
-	case rl.Color:
+	case Color:
 		n = new(Node, context.temp_allocator)
 		n.type = .Vec4
 		n.value = {f32(v.r), f32(v.g), f32(v.b), f32(v.a)} / 255

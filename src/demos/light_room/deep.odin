@@ -784,9 +784,8 @@ update_plants :: proc(t: f32) {
 				box[2 * k] = fan_cup_point(root, along, opens, cup, {u, lo.y})
 				box[2 * k + 1] = fan_cup_point(root, along, opens, cup, {u, hi.y})
 			}
-			center, size, ok := eng.screen_quad(cam, box[:])
-			e.visible = ok
-			e.pos, e.size = center, size
+			e.visible = true
+			eng.set_bounds(id, box[:])
 			bins := make([]f32, MAX_FAN_BINS, context.temp_allocator)
 			used := eng.bin_shapes(
 				bins,
@@ -874,14 +873,10 @@ update_spores :: proc(t: f32) {
 // The pipe letters, standing on the floor where scene 1's floated (update_logo, still), lit
 // by the plants' lights that reach them
 update_pipe_letters :: proc() {
-	cam := room.camera
 	for &letter, i in room.logo.letters {
 		id := room.pipe_letters[i]
-		center, size, ok := eng.screen_quad(cam, letter.box[:])
-		e := eng.get_entity(id)
-		e.visible = ok
-		e.pos, e.size = center, size
-		eng.set_sort_key(id, linalg.distance(letter.center, cam.pos))
+		eng.get_entity(id).visible = true
+		eng.set_bounds(id, letter.box[:], letter.center)
 		set_shared(id)
 		capsules := room.logo.capsules[letter.capsules[0]:][:letter.capsules[1]]
 		for c, k in capsules {

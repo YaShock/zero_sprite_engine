@@ -104,9 +104,9 @@ value_noise2 :: proc(seed: i64, x, y: f64) -> f64 {
 // State
 
 Ship :: struct {
-	y, prev_y, vy:                         f64,
-	angle, prev_angle, angular_velocity:   f64,
-	spin, prev_spin:                       f64, // how far the tendril helix has turned
+	y, prev_y, vy:                       f64,
+	angle, prev_angle, angular_velocity: f64,
+	spin, prev_spin:                     f64, // how far the tendril helix has turned
 }
 
 Spark :: struct {
@@ -153,7 +153,9 @@ create_state :: proc(seed: i64) -> State {
 cave_at :: proc(seed: i64, x: f64) -> Cave {
 	h := VIEW_HEIGHT
 	center := h / 2 + (fractal_noise(seed, x / CAVE_CENTER_SCALE, 3) * 2 - 1) * CAVE_CENTER_WANDER
-	gap := CAVE_GAP_MIN + fractal_noise(seed + 7919, x / CAVE_GAP_SCALE, 2) * (CAVE_GAP_MAX - CAVE_GAP_MIN)
+	gap :=
+		CAVE_GAP_MIN +
+		fractal_noise(seed + 7919, x / CAVE_GAP_SCALE, 2) * (CAVE_GAP_MAX - CAVE_GAP_MIN)
 	top, bottom := center - gap / 2, center + gap / 2
 	if top < CAVE_MIN_WALL {
 		bottom += CAVE_MIN_WALL - top
@@ -233,19 +235,22 @@ update :: proc(state: ^State, thrust: bool, dt: f64) {
 	state.speed_factor += (target_speed - state.speed_factor) * (1 - math.exp(-rate * dt))
 	state.can_cut = !scraping && state.speed_factor > 0.9
 
-	surge := (value_noise2(state.seed + 31, 0, state.time / SCROLL_SURGE_PERIOD) * 2 - 1) * SCROLL_SURGE
+	surge :=
+		(value_noise2(state.seed + 31, 0, state.time / SCROLL_SURGE_PERIOD) * 2 - 1) * SCROLL_SURGE
 	state.ship_vx = SCROLL_SPEED * (1 + surge) * state.speed_factor
 	state.distance += state.ship_vx * dt
 
 	// Vertical: sinking, thrust and the current push; drag pulls speed back toward zero
-	current := (value_noise2(state.seed + 37, 0, state.time / CURRENT_PERIOD) * 2 - 1) * CURRENT_STRENGTH
+	current :=
+		(value_noise2(state.seed + 37, 0, state.time / CURRENT_PERIOD) * 2 - 1) * CURRENT_STRENGTH
 	accel := SINK_ACCELERATION - (THRUST if thrust else 0) + current - WATER_DRAG * ship.vy
 	ship.vy += accel * dt
 	ship.y += ship.vy * dt
 
 	// The nose follows the vertical speed through a damped spring
 	target_angle := ship.vy * TILT_PER_SPEED
-	ship.angular_velocity += ((target_angle - ship.angle) * TILT_STIFFNESS - ship.angular_velocity * TILT_DAMPING) * dt
+	ship.angular_velocity +=
+		((target_angle - ship.angle) * TILT_STIFFNESS - ship.angular_velocity * TILT_DAMPING) * dt
 	ship.angle += ship.angular_velocity * dt
 
 	// Walls: if any corner of the hull is inside the rock, push the ship back out, stop

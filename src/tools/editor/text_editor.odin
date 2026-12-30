@@ -3,9 +3,9 @@ package main
 // A small code editor widget for look scripts: syntax colors, selection, clipboard,
 // undo/redo and line comments. ASCII only; tabs become four spaces.
 
+import eng "../../engine"
 import fx "../../engine/vfx"
 import "core:strings"
-import rl "vendor:raylib"
 
 UNDO_LIMIT :: 200
 GUTTER_W :: 44
@@ -153,7 +153,7 @@ measure :: proc(s: string) -> f32 {
 	if len(s) == 0 {
 		return 0
 	}
-	return rl.MeasureTextEx(rl.GetFontDefault(), strings.clone_to_cstring(s, context.temp_allocator), FONT, FONT / 10).x
+	return eng.label_width(s, FONT)
 }
 
 // Byte offset in the line [start, end) closest to x pixels from its left edge.
@@ -170,8 +170,8 @@ offset_at_x :: proc(text: []u8, start, end: int, x: f32) -> int {
 }
 
 @(private = "file")
-pressed :: proc(key: rl.KeyboardKey) -> bool {
-	return rl.IsKeyPressed(key) || rl.IsKeyPressedRepeat(key)
+pressed :: proc(key: eng.Key) -> bool {
+	return eng.key_pressed(key) || eng.key_pressed_repeat(key)
 }
 
 // Toggles a "// " comment on every line the selection touches.
@@ -210,10 +210,10 @@ toggle_comment :: proc(e: ^TextEditor) {
 
 // Handles keyboard and mouse input and draws the editor in `rect`. Returns true when the
 // text changed. `error_line` (1-based, 0 = none) is highlighted.
-text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (changed: bool) {
+text_editor :: proc(e: ^TextEditor, rect: eng.Rectangle, error_line: int) -> (changed: bool) {
 	text := e.text[:]
-	ctrl := rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)
-	shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
+	ctrl := eng.key_down(.LEFT_CONTROL) || eng.key_down(.RIGHT_CONTROL)
+	shift := eng.key_down(.LEFT_SHIFT) || eng.key_down(.RIGHT_SHIFT)
 	moved := false
 	move :: proc(e: ^TextEditor, to: int, shift: bool) {
 		e.cursor = clamp(to, 0, len(e.text))
@@ -224,7 +224,7 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 	}
 
 	// Typing
-	for c := rl.GetCharPressed(); c != 0; c = rl.GetCharPressed() {
+	for c := eng.char_pressed(); c != 0; c = eng.char_pressed() {
 		if c >= 32 && c < 127 && !ctrl {
 			snapshot(e, typing = true)
 			buf := [1]u8{u8(c)}
@@ -243,7 +243,13 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 		for start + indent < len(text) && text[start + indent] == ' ' {
 			indent += 1
 		}
-		insert(e, strings.concatenate({"\n", strings.repeat(" ", indent, context.temp_allocator)}, context.temp_allocator))
+		insert(
+			e,
+			strings.concatenate(
+				{"\n", strings.repeat(" ", indent, context.temp_allocator)},
+				context.temp_allocator,
+			),
+		)
 		changed = true
 	case pressed(.BACKSPACE):
 		snapshot(e)
@@ -274,29 +280,29 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 			insert(e, "    ")
 		}
 		changed = true
-	case ctrl && rl.IsKeyPressed(.A):
+	case ctrl && eng.key_pressed(.A):
 		e.anchor, e.cursor = 0, len(text)
-	case ctrl && (rl.IsKeyPressed(.C) || rl.IsKeyPressed(.X)):
+	case ctrl && (eng.key_pressed(.C) || eng.key_pressed(.X)):
 		if lo != hi {
-			rl.SetClipboardText(strings.clone_to_cstring(string(text[lo:hi]), context.temp_allocator))
-			if rl.IsKeyPressed(.X) {
+			eng.set_clipboard(string(text[lo:hi]))
+			if eng.key_pressed(.X) {
 				snapshot(e)
 				insert(e, "")
 				changed = true
 			}
 		}
-	case ctrl && rl.IsKeyPressed(.V):
-		clip := string(rl.GetClipboardText())
+	case ctrl && eng.key_pressed(.V):
+		clip := eng.get_clipboard()
 		clip, _ = strings.replace_all(clip, "\r", "", context.temp_allocator)
 		clip, _ = strings.replace_all(clip, "\t", "    ", context.temp_allocator)
 		snapshot(e)
 		insert(e, clip)
 		changed = true
-	case ctrl && rl.IsKeyPressed(.Z) && !shift:
+	case ctrl && eng.key_pressed(.Z) && !shift:
 		changed = restore(e, &e.undo, &e.redo)
-	case ctrl && (rl.IsKeyPressed(.Y) || (rl.IsKeyPressed(.Z) && shift)):
+	case ctrl && (eng.key_pressed(.Y) || (eng.key_pressed(.Z) && shift)):
 		changed = restore(e, &e.redo, &e.undo)
-	case ctrl && rl.IsKeyPressed(.SLASH):
+	case ctrl && eng.key_pressed(.SLASH):
 		toggle_comment(e)
 		changed = true
 	}
@@ -385,7 +391,7 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 	}
 	cursor_line := line_of(starts[:], e.cursor)
 	if moved || changed {
-		e.blink_start = rl.GetTime()
+		e.blink_start = eng.get_time()
 		if f32(cursor_line) < e.scroll {
 			e.scroll = f32(cursor_line)
 		}
@@ -395,11 +401,11 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 	}
 
 	// Mouse
-	mouse := rl.GetMousePosition()
+	mouse := eng.mouse_position()
 	text_x := rect.x + GUTTER_W + 8
-	if rl.CheckCollisionPointRec(mouse, rect) {
-		e.scroll -= rl.GetMouseWheelMove() * 3
-		if rl.IsMouseButtonPressed(.LEFT) {
+	if eng.point_in_rect(mouse, rect) {
+		e.scroll -= eng.mouse_wheel() * 3
+		if eng.mouse_pressed(.LEFT) {
 			e.dragging = true
 		}
 	}
@@ -408,10 +414,11 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 		line := clamp(int((mouse.y - rect.y) / LINE + e.scroll), 0, len(starts) - 1)
 		end := starts[line + 1] - 1 if line + 1 < len(starts) else len(text)
 		pos := offset_at_x(text, starts[line], end, mouse.x - text_x)
-		if rl.IsMouseButtonPressed(.LEFT) {
-			now := rl.GetTime()
+		if eng.mouse_pressed(.LEFT) {
+			now := eng.get_time()
 			if now - e.last_click < 0.3 {
-				e.anchor, e.cursor = word_left(text, min(pos + 1, len(text))), word_right(text, pos)
+				e.anchor, e.cursor =
+					word_left(text, min(pos + 1, len(text))), word_right(text, pos)
 			} else {
 				move(e, pos, shift)
 			}
@@ -420,8 +427,8 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 			e.cursor = pos
 		}
 		e.goal_x = -1
-		e.blink_start = rl.GetTime()
-		if !rl.IsMouseButtonDown(.LEFT) {
+		e.blink_start = eng.get_time()
+		if !eng.mouse_down(.LEFT) {
 			e.dragging = false
 		}
 		// The click may have put the cursor on another line.
@@ -429,10 +436,10 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 	}
 
 	// Drawing
-	rl.DrawRectangleRec(rect, EDITOR_BG)
-	rl.DrawRectangleRec({rect.x, rect.y, GUTTER_W, rect.height}, GUTTER_BG)
-	rl.BeginScissorMode(i32(rect.x), i32(rect.y), i32(rect.width), i32(rect.height))
-	defer rl.EndScissorMode()
+	eng.draw_rect(rect, EDITOR_BG)
+	eng.draw_rect({rect.x, rect.y, GUTTER_W, rect.height}, GUTTER_BG)
+	eng.begin_clip(rect)
+	defer eng.end_clip()
 	lo, hi = selection(e)
 	first := int(e.scroll)
 	for line in first ..< min(first + visible_lines + 1, len(starts)) {
@@ -440,12 +447,17 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 		start := starts[line]
 		end := starts[line + 1] - 1 if line + 1 < len(starts) else len(text)
 		if line + 1 == error_line {
-			rl.DrawRectangleRec({rect.x + GUTTER_W, y - 2, rect.width - GUTTER_W, LINE}, ERROR_LINE_BG)
+			eng.draw_rect({rect.x + GUTTER_W, y - 2, rect.width - GUTTER_W, LINE}, ERROR_LINE_BG)
 		} else if line == cursor_line && lo == hi {
-			rl.DrawRectangleRec({rect.x + GUTTER_W, y - 2, rect.width - GUTTER_W, LINE}, CURRENT_LINE_BG)
+			eng.draw_rect({rect.x + GUTTER_W, y - 2, rect.width - GUTTER_W, LINE}, CURRENT_LINE_BG)
 		}
-		number := strings.clone_to_cstring(fmt_int(line + 1), context.temp_allocator)
-		rl.DrawTextEx(rl.GetFontDefault(), number, {rect.x + GUTTER_W - 6 - measure(string(number)), y}, FONT, FONT / 10, ERROR if line + 1 == error_line else DIM)
+		number := fmt_int(line + 1)
+		eng.draw_label(
+			number,
+			{rect.x + GUTTER_W - 6 - measure(number), y},
+			FONT,
+			ERROR if line + 1 == error_line else DIM,
+		)
 		// Selection
 		if lo < hi && hi >= start && lo <= end {
 			a, b := max(lo, start), min(hi, end)
@@ -454,16 +466,17 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 			if hi > end {
 				x1 += 8 // the selected line break
 			}
-			rl.DrawRectangleRec({x0, y - 2, max(x1 - x0, 2), LINE}, SELECTION)
+			eng.draw_rect({x0, y - 2, max(x1 - x0, 2), LINE}, SELECTION)
 		}
 		draw_highlighted(string(text[start:end]), text_x, y)
 	}
 	// Caret
-	if int((rl.GetTime() - e.blink_start) * 2) % 2 == 0 && cursor_line >= first {
+	if int((eng.get_time() - e.blink_start) * 2) % 2 == 0 && cursor_line >= first {
 		start := starts[cursor_line]
-		x := text_x + measure(string(text[start:e.cursor])) + (FONT / 10 if e.cursor > start else 0)
+		x :=
+			text_x + measure(string(text[start:e.cursor])) + (FONT / 10 if e.cursor > start else 0)
 		y := rect.y + f32(cursor_line - first) * LINE
-		rl.DrawRectangleRec({x - 1, y + 2, 2, LINE - 2}, CARET)
+		eng.draw_rect({x - 1, y + 2, 2, LINE - 2}, CARET)
 	}
 	return
 }
@@ -472,11 +485,11 @@ text_editor :: proc(e: ^TextEditor, rect: rl.Rectangle, error_line: int) -> (cha
 @(private = "file")
 draw_highlighted :: proc(line: string, x, y: f32) {
 	x := x
-	span :: proc(s: string, x: ^f32, y: f32, color: rl.Color) {
+	span :: proc(s: string, x: ^f32, y: f32, color: eng.Color) {
 		if len(s) == 0 {
 			return
 		}
-		rl.DrawTextEx(rl.GetFontDefault(), strings.clone_to_cstring(s, context.temp_allocator), {x^, y}, FONT, FONT / 10, color)
+		eng.draw_label(s, {x^, y}, FONT, color)
 		x^ += measure(s) + FONT / 10
 	}
 	i := 0
@@ -496,9 +509,10 @@ draw_highlighted :: proc(line: string, x, y: f32) {
 			x0 := x
 			span(line[start:i], &x, y, NUMBER)
 			if color, ok := parse_hex_color(line[start + 1:i]); ok {
-				rl.DrawRectangleRec({x0, y + FONT - 1, x - x0 - FONT / 10, 4}, color)
+				eng.draw_rect({x0, y + FONT - 1, x - x0 - FONT / 10, 4}, color)
 			}
-		case c >= '0' && c <= '9' || (c == '.' && i + 1 < len(line) && line[i + 1] >= '0' && line[i + 1] <= '9'):
+		case c >= '0' && c <= '9' ||
+		     (c == '.' && i + 1 < len(line) && line[i + 1] >= '0' && line[i + 1] <= '9'):
 			for i < len(line) && (line[i] >= '0' && line[i] <= '9' || line[i] == '.') {
 				i += 1
 			}
@@ -510,7 +524,16 @@ draw_highlighted :: proc(line: string, x, y: f32) {
 			word := line[start:i]
 			color := TEXT
 			switch word {
-			case "let", "param", "in", "animate", "size", "pad", "lifetime", "sine", "saw", "pingpong":
+			case "let",
+			     "param",
+			     "in",
+			     "animate",
+			     "size",
+			     "pad",
+			     "lifetime",
+			     "sine",
+			     "saw",
+			     "pingpong":
 				color = KEYWORD
 			case:
 				if _, builtin := fx.find_builtin(word); builtin {
@@ -525,7 +548,7 @@ draw_highlighted :: proc(line: string, x, y: f32) {
 	}
 }
 
-parse_hex_color :: proc(hex: string) -> (rl.Color, bool) {
+parse_hex_color :: proc(hex: string) -> (eng.Color, bool) {
 	if len(hex) != 6 && len(hex) != 8 {
 		return {}, false
 	}

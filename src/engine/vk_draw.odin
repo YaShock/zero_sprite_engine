@@ -1,4 +1,3 @@
-#+build !windows
 package engine
 
 // The Vulkan backend's drawing: pipelines, look shaders and their draws, and a 2D batch of
@@ -10,7 +9,6 @@ import "core:hash"
 import "core:math"
 import "core:os"
 import "core:strings"
-import rl "vendor:raylib"
 import vk "vendor:vulkan"
 import "vfx"
 
@@ -632,8 +630,8 @@ batch_quad :: proc(texture: i32, corners, uvs: [4][2]f32, color: Color) {
 // raylib's DrawTexturePro
 @(private)
 vk_draw_texture_pro :: proc(
-	t: rl.Texture2D,
-	source, dest: rl.Rectangle,
+	t: Texture,
+	source, dest: Rectangle,
 	origin: Vector2,
 	rotation: f32,
 	tint: Color,
@@ -678,7 +676,7 @@ vk_draw_texture_pro :: proc(
 }
 
 @(private)
-vk_draw_rect :: proc(r: rl.Rectangle, color: Color) {
+vk_draw_rect :: proc(r: Rectangle, color: Color) {
 	tl, tr := [2]f32{r.x, r.y}, [2]f32{r.x + r.width, r.y}
 	bl, br := [2]f32{r.x, r.y + r.height}, [2]f32{r.x + r.width, r.y + r.height}
 	batch_quad(i32(vkx.white.id), {tl, bl, br, tr}, {{0, 0}, {0, 1}, {1, 1}, {1, 0}}, color)

@@ -22,7 +22,6 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import rl "vendor:raylib"
 
 PROFILE_HISTORY :: 240 // frames in the overlay graph and rolling statistics
 PROFILE_SMOOTHING :: 0.05 // weight of the newest frame in rolling averages
@@ -475,7 +474,7 @@ zone_tree :: proc() -> []int {
 
 // What limits the frame rate, judged from rolling averages.
 @(private)
-verdict :: proc() -> (text: string, color: rl.Color) {
+verdict :: proc() -> (text: string, color: Color) {
 	cpu :=
 		zone_avg("update") +
 		zone_avg("render") -
@@ -616,14 +615,14 @@ draw_profiler_overlay :: proc() {
 	INDENT :: 24 // per level of the zone tree
 	x: i32 = 12
 	y: i32 = 12
-	text :: proc(s: string, x, y: i32, color := rl.Color{230, 235, 245, 255}) {
+	text :: proc(s: string, x, y: i32, color := Color{230, 235, 245, 255}) {
 		gfx_draw_text_simple(s, x, y, FONT, color)
 	}
 	text_width :: proc(s: string) -> i32 {
 		return i32(gfx_measure_text(s, FONT, FONT / 10).x)
 	}
-	dim := rl.Color{150, 160, 180, 255}
-	header := rl.Color{255, 210, 100, 255}
+	dim := Color{150, 160, 180, 255}
+	header := Color{255, 210, 100, 255}
 
 	zones := zone_tree()
 	looks := look_rows(false, true)
@@ -647,7 +646,7 @@ draw_profiler_overlay :: proc() {
 	// up from each character's, measured once, which costs far less than measuring every
 	// number of every row each frame.
 	NUMBER_W :: 76
-	numbers :: proc(x, y: i32, a, b, c: string, color := rl.Color{230, 235, 245, 255}) {
+	numbers :: proc(x, y: i32, a, b, c: string, color := Color{230, 235, 245, 255}) {
 		@(static) char_w: [128]i32
 		@(static) spacing: i32
 		if spacing == 0 {
@@ -710,7 +709,7 @@ draw_profiler_overlay :: proc() {
 		ms := profiler.history[k]
 		h := i32(min(ms * scale, f32(graph_h)))
 		color :=
-			rl.Color{90, 200, 120, 255} if ms < 17.5 else rl.Color{240, 200, 80, 255} if ms < 34 else rl.Color{240, 90, 80, 255}
+			Color{90, 200, 120, 255} if ms < 17.5 else Color{240, 200, 80, 255} if ms < 34 else Color{240, 90, 80, 255}
 		gfx_draw_rect(x + i32(i) * 2, y + graph_h - h, 2, h, color)
 		if g := i32(min(profiler.gpu_history[k] * scale, f32(graph_h))); g > 0 {
 			gfx_draw_rect(x + i32(i) * 2, y + graph_h - g, 2, 2, {120, 170, 255, 255})
@@ -745,7 +744,7 @@ draw_profiler_overlay :: proc() {
 		fmt.tprintf("%.2f", frame_worst),
 		"1.0",
 	)
-	branch := rl.Color{110, 120, 140, 255}
+	branch := Color{110, 120, 140, 255}
 	// Per parent (at its index in profiler.zones + 1; the root at 0): where its stem has been
 	// drawn down to so far
 	stem_end := make([]i32, len(profiler.zones) + 1, context.temp_allocator)
@@ -1006,7 +1005,7 @@ write_report :: proc() {
 		second,
 	)
 	r.gpu = gpu_renderer()
-	r.backend = "vulkan" if engine.backend == .Vulkan else "opengl"
+	r.backend = "vulkan"
 	render_w, render_h := gfx_render_size()
 	r.window = {render_w, render_h}
 	r.duration_s = rounded(

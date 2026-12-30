@@ -58,10 +58,50 @@ SeaFanShape :: struct {
 }
 
 SEA_FAN_SHAPES := [4]SeaFanShape {
-	{depth = 6, spread = 0.42, ratio = 0.82, scale = 1, link_level = 4, link_reach = 1.22, lace = false, curl = 0, reach = 3.4}, // classic
-	{depth = 7, spread = 0.36, ratio = 0.83, scale = 0.86, link_level = 3, link_reach = 1.2, lace = true, curl = 0, reach = 3.8}, // lace
-	{depth = 6, spread = 0.4, ratio = 0.83, scale = 0.97, link_level = 4, link_reach = 1.25, lace = false, curl = 0.075, reach = 3.55}, // swept
-	{depth = 6, spread = 0.55, ratio = 0.86, scale = 0.97, link_level = 3, link_reach = 1.45, lace = true, curl = 0, reach = 4.0}, // round
+	{
+		depth = 6,
+		spread = 0.42,
+		ratio = 0.82,
+		scale = 1,
+		link_level = 4,
+		link_reach = 1.22,
+		lace = false,
+		curl = 0,
+		reach = 3.4,
+	}, // classic
+	{
+		depth = 7,
+		spread = 0.36,
+		ratio = 0.83,
+		scale = 0.86,
+		link_level = 3,
+		link_reach = 1.2,
+		lace = true,
+		curl = 0,
+		reach = 3.8,
+	}, // lace
+	{
+		depth = 6,
+		spread = 0.4,
+		ratio = 0.83,
+		scale = 0.97,
+		link_level = 4,
+		link_reach = 1.25,
+		lace = false,
+		curl = 0.075,
+		reach = 3.55,
+	}, // swept
+	{
+		depth = 6,
+		spread = 0.55,
+		ratio = 0.86,
+		scale = 0.97,
+		link_level = 3,
+		link_reach = 1.45,
+		lace = true,
+		curl = 0,
+		reach = 4.0,
+	}, // round
 }
 
 // 32-bit wrapping multiply as a signed value, like JavaScript's Math.imul(a, b) | 0
@@ -166,7 +206,13 @@ plant_spots :: proc(seed: i64, side, x0, x1: f64, out: ^[dynamic]PlantSpot) {
 		if hash(deco + 62, root.id) < SEA_FAN_CORAL_SHARE {
 			fan = sea_fan_look(deco, id)
 		}
-		corals[i] = {id, root.id, root.x, CORAL_REACH * coral_trunk(deco, id) * SEA_FAN_CLEARANCE, fan}
+		corals[i] = {
+			id,
+			root.id,
+			root.x,
+			CORAL_REACH * coral_trunk(deco, id) * SEA_FAN_CLEARANCE,
+			fan,
+		}
 	}
 	for left, i in corals {
 		if left.x >= x0 && left.x <= x1 {
@@ -214,11 +260,26 @@ Coral :: struct {
 }
 
 // Branching corals on one wall
-corals_in_range :: proc(seed: i64, side, x0, x1, t: f64, spots: []PlantSpot, out: ^[dynamic]Coral) {
+corals_in_range :: proc(
+	seed: i64,
+	side, x0, x1, t: f64,
+	spots: []PlantSpot,
+	out: ^[dynamic]Coral,
+) {
 	time := t / FRACTAL_PERIOD
 	deco := seed + (606 if side > 0 else 707)
-	branch :: proc(coral: ^Coral, deco, id: i64, x, y, angle, length: f64, level: int, time: f64, parent: int) {
-		sway := (value_noise2(xor32(deco, id), 0, time) * 2 - 1) * FRACTAL_SWAY * (0.3 + f64(level) / FRACTAL_DEPTH)
+	branch :: proc(
+		coral: ^Coral,
+		deco, id: i64,
+		x, y, angle, length: f64,
+		level: int,
+		time: f64,
+		parent: int,
+	) {
+		sway :=
+			(value_noise2(xor32(deco, id), 0, time) * 2 - 1) *
+			FRACTAL_SWAY *
+			(0.3 + f64(level) / FRACTAL_DEPTH)
 		angle := angle + sway
 		// The trunk is drawn shorter than its length; the crown keeps its size and sits lower
 		drawn := length * FRACTAL_TRUNK_DRAWN if level == 0 else length
@@ -254,28 +315,44 @@ corals_in_range :: proc(seed: i64, side, x0, x1, t: f64, spots: []PlantSpot, out
 		edge_y := cave.top if side > 0 else cave.bottom
 		root_y := edge_y - side * depth // deeper: further into the rock
 		angle := growth_angle(seed, spot.x, side)
-		branch(&coral, deco, spot.id, spot.x - math.cos(angle) * 0.2, root_y - math.sin(angle) * 0.2, angle, trunk, 0, time, -1)
+		branch(
+			&coral,
+			deco,
+			spot.id,
+			spot.x - math.cos(angle) * 0.2,
+			root_y - math.sin(angle) * 0.2,
+			angle,
+			trunk,
+			0,
+			time,
+			-1,
+		)
 		append(out, coral)
 	}
 }
 
 SeaFan :: struct {
-	id:       i64,
-	size:     f64,
-	behind:   bool,
-	tier:     int,
-	depth:    int, // branching levels (the shape's)
-	segments: [dynamic]Segment,
-	links:    [dynamic]Segment, // the net between neighboring branch ends
-	max_d:    f64,
-	pulse:    f64, // where the wave of light is: 0 at the root, 1 at the tips, above 1 a pause
-	root_depth: f64, // how far below the rock's edge it stands
+	id:               i64,
+	size:             f64,
+	behind:           bool,
+	tier:             int,
+	depth:            int, // branching levels (the shape's)
+	segments:         [dynamic]Segment,
+	links:            [dynamic]Segment, // the net between neighboring branch ends
+	max_d:            f64,
+	pulse:            f64, // where the wave of light is: 0 at the root, 1 at the tips, above 1 a pause
+	root_depth:       f64, // how far below the rock's edge it stands
 	crown_x, crown_y: f64, // the middle of its outermost tips (where it lights the wall from)
-	tips:     int,
+	tips:             int,
 }
 
 // Sea fans on one wall
-sea_fans_in_range :: proc(seed: i64, side, x0, x1, t: f64, spots: []PlantSpot, out: ^[dynamic]SeaFan) {
+sea_fans_in_range :: proc(
+	seed: i64,
+	side, x0, x1, t: f64,
+	spots: []PlantSpot,
+	out: ^[dynamic]SeaFan,
+) {
 	time := t / FRACTAL_PERIOD
 	deco := seed + (606 if side > 0 else 707)
 	End :: struct {
@@ -294,7 +371,10 @@ sea_fans_in_range :: proc(seed: i64, side, x0, x1, t: f64, spots: []PlantSpot, o
 	// its unbent direction, so the fan stays flat and evenly spread
 	branch :: proc(b: ^Branching, bid: i64, x, y, angle, length: f64, level: int, d: f64) {
 		shape := b.shape
-		sway := (value_noise2(xor32(b.deco, bid), 0, b.time) * 2 - 1) * SEA_FAN_SWAY * (0.3 + f64(level) / f64(shape.depth))
+		sway :=
+			(value_noise2(xor32(b.deco, bid), 0, b.time) * 2 - 1) *
+			SEA_FAN_SWAY *
+			(0.3 + f64(level) / f64(shape.depth))
 		a := angle + sway + b.curl * f64(level)
 		x2, y2 := x + math.cos(a) * length, y + math.sin(a) * length
 		append(&b.fan.segments, Segment{x, y, x2, y2, level, d + length, -1})
@@ -311,30 +391,57 @@ sea_fans_in_range :: proc(seed: i64, side, x0, x1, t: f64, spots: []PlantSpot, o
 		spread := shape.spread * (0.75 + 0.5 * hash(b.deco + 54, bid))
 		for k in 0 ..< 2 {
 			child_id := i64(i32(u32(bid) * 4 + u32(k + 1)))
-			child_length := b.first if level == 0 else length * shape.ratio * (0.9 + 0.2 * hash(b.deco + 55, child_id))
-			branch(b, child_id, x2, y2, angle + (spread if k == 1 else -spread), child_length, level + 1, d + length)
+			child_length :=
+				b.first if level == 0 else length * shape.ratio * (0.9 + 0.2 * hash(b.deco + 55, child_id))
+			branch(
+				b,
+				child_id,
+				x2,
+				y2,
+				angle + (spread if k == 1 else -spread),
+				child_length,
+				level + 1,
+				d + length,
+			)
 		}
 	}
 	for spot in spots {
 		look := spot.fan.? or_continue
 		depth, tier := growth_depth(deco, spot.id, PLANT_BAND)
 		fan := SeaFan {
-			id       = spot.id,
-			size     = look.size,
-			behind   = look.behind,
-			tier     = tier,
-			depth    = look.shape.depth,
-			segments = make([dynamic]Segment, context.temp_allocator),
-			links    = make([dynamic]Segment, context.temp_allocator),
-			pulse    = math.mod(t / SEA_FAN_PULSE_PERIOD + hash(deco + 53, spot.id), 1) * 1.5,
+			id         = spot.id,
+			size       = look.size,
+			behind     = look.behind,
+			tier       = tier,
+			depth      = look.shape.depth,
+			segments   = make([dynamic]Segment, context.temp_allocator),
+			links      = make([dynamic]Segment, context.temp_allocator),
+			pulse      = math.mod(t / SEA_FAN_PULSE_PERIOD + hash(deco + 53, spot.id), 1) * 1.5,
 			root_depth = depth,
 		}
-		b := Branching{&fan, look.shape, make([dynamic]End, context.temp_allocator), deco, look.first, look.shape.curl * side, time}
+		b := Branching {
+			&fan,
+			look.shape,
+			make([dynamic]End, context.temp_allocator),
+			deco,
+			look.first,
+			look.shape.curl * side,
+			time,
+		}
 		cave := cave_at(seed, spot.x)
 		edge_y := cave.top if side > 0 else cave.bottom
 		root_y := edge_y - side * depth
 		angle := growth_angle(seed, spot.x, side)
-		branch(&b, spot.id, spot.x - math.cos(angle) * 0.2, root_y - math.sin(angle) * 0.2, angle, look.first * SEA_FAN_TRUNK + 0.2, 0, 0)
+		branch(
+			&b,
+			spot.id,
+			spot.x - math.cos(angle) * 0.2,
+			root_y - math.sin(angle) * 0.2,
+			angle,
+			look.first * SEA_FAN_TRUNK + 0.2,
+			0,
+			0,
+		)
 		// Neighboring branch ends (in branching order) are linked when close enough
 		for a, i in b.ends {
 			for k in ([2]int{1, 2}) {
@@ -368,7 +475,15 @@ sea_fans_in_range :: proc(seed: i64, side, x0, x1, t: f64, spots: []PlantSpot, o
 			s.x1, s.y1 = flatten(s.x1, s.y1, spot.x, root_y, ux, uy, squash)
 			s.x2, s.y2 = flatten(s.x2, s.y2, spot.x, root_y, ux, uy, squash)
 		}
-		fan.crown_x, fan.crown_y = flatten(fan.crown_x, fan.crown_y, spot.x, root_y, ux, uy, squash)
+		fan.crown_x, fan.crown_y = flatten(
+			fan.crown_x,
+			fan.crown_y,
+			spot.x,
+			root_y,
+			ux,
+			uy,
+			squash,
+		)
 		append(out, fan)
 	}
 }

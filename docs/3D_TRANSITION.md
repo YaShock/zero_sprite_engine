@@ -101,12 +101,14 @@ Phase 0's main part landed in commit 0446e67:
   - Text keeps raylib's default font, reproduced in `vk_font.odin`.
 - **Parity checks:** every demo was checked against the OpenGL build with `ZSE_SHOT` and `ZSE_FIXED_DT` (step 7), on NVIDIA and on lavapipe, with no validation errors. The frames differ only by rounding (mostly 1/255, inside noise textures).
 
+Then Vulkan became the only renderer: the OpenGL code (`gpu_posix.odin`, `gpu_windows.odin` and the GL half of every `gfx_*` procedure) and raylib were removed. The engine has its own `Color`, `Rectangle`, `Camera2D` and color helpers (`types.odin`), plain 2D drawing for tools (`draw2d.odin`, which the editor's interface now uses) and GLFW's key codes under raylib's names (`window.odin`). Frames stayed identical to the Vulkan backend's before the change, and validation is clean in every demo and the editor. The code type-checks for Windows, untested there.
+
+On the laptop's own screen (Wayland), Vulkan is as fast as OpenGL or faster on both of its GPUs. On the Intel Iris Xe that drives the screen, Light Room runs at 76.8 FPS against 34.1 on OpenGL (GPU 29.2 → 11.2 ms per frame) and the stress test at 257 against 124. On the NVIDIA RTX 3070, `render` takes 30–43% less CPU time and GPU time is lower in every demo but AlgoGame. Presenting is up to 5× shorter: the slower present measured on the virtual display comes from Xvfb copying every frame back to system memory, not from Vulkan (see `CHANGELOG.md`).
+
 Still to do:
 
-- benchmark both backends on a real display;
-- the editor (still OpenGL, since its UI is drawn with raylib);
-- Windows;
-- an engine `Color` type, then removing raylib;
+- running on Windows (it needs the Vulkan SDK's shaderc) and macOS (MoltenVK and the portability extension);
+- generating Vulkan GLSL directly instead of converting GLSL 330 (`vfx.vulkan_sources`), and dropping the conventions kept from OpenGL (rows bottom-up, raylib's matrices) once frames no longer need to match it;
 - bindless data textures;
 - the font of step 2.
 
@@ -156,17 +158,16 @@ The 2D-specific parts are small and contained: `Entity`, the letterboxed `Camera
 
 ### Progress on phase 1
 
-Phase 1 moves Light Room's 3D renderer into the engine one piece at a time, checking at every step that Light Room draws the same frames (`ROOM_SHOT` with `ZSE_FIXED_DT`, in scene 1, the flood and the deep, on both backends) and runs at the same speed or faster.
+Phase 1 moves Light Room's 3D renderer into the engine one piece at a time, checking at every step that Light Room draws the same frames (`ROOM_SHOT` with `ZSE_FIXED_DT`, in scene 1, the flood and the deep) and runs at the same speed or faster.
 
 Done:
 
 - **Cameras owned by the engine** (`camera3d.odin`). A `Camera3D` goes in one of four slots (`set_camera`), and each layer draws through one of them (`set_layer_camera`). Looks read their layer's camera from uniforms with `vfx.camera_origin`, `camera_dir` and `camera_pixel`, which replace the five per-entity params (`cam_pos`, `cam_a`, `cam_r`, `cam_d`, `cam_pix`) that Light Room rewrote on every entity every frame. Batching keeps entities of different cameras in separate draw calls. Light Room's projection helpers (`project`, `screen_quad`, `sphere_corners`, `camera_looking`) moved into the engine with it. Its frames are unchanged: identical on OpenGL outside the frame-rate text, and on Vulkan off by one channel value in one pixel. Its `update` takes about 0.1 ms less; the 2D demos' timings are unchanged (see `CHANGELOG.md`).
+- **3D entities and culling** (`set_bounds` in `camera3d.odin`). An entity can carry points in the world (a box's or a sphere's corners, or up to 24 points around a curved shape) and a point to sort from. At the start of `render`, before layer images and batching, the engine projects them through the camera its layer draws with: the screen rectangle becomes the entity's quad, the entity is culled (`Entity.culled`, not drawn, separate from the game's `visible`) when nothing of it is in view, and its sort key becomes the distance from the camera to the sort point. Light Room's letters, pipe letters, cables, jet and fans no longer call `screen_quad` and `set_sort_key` themselves. Its frames are identical outside the frame-rate text. Its `update` takes about 0.05 ms less and `render` no more, and the 2D demos' timings are unchanged. Instanced records (the object buckets, corals, drops) are still placed by the game, since they aren't entities.
 
 Next:
 
 - **Depth.** Looks write the hit distance as depth (`gl_FragDepth`) and layers can test against it, so that objects that interpenetrate are drawn correctly. Coverage-blended edges (anti-aliasing, glows, the reflection) still need back-to-front order, so the sorted layers stay; depth replaces Light Room's buckets only where objects are opaque.
-- **3D entities.** An entity with 3D bounds (a box or a sphere) whose quad and sort key the engine computes from its layer's camera each frame, instead of game code calling `screen_quad` and `set_sort_key` per entity (Light Room's letters, cables, jet and plants).
-- **Culling** of entities whose bounds are outside the camera's view, which `screen_quad` already detects.
 
 ### Risks
 

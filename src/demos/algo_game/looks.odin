@@ -4,9 +4,9 @@ package main
 // game works out every frame (the cave's edge, the tendrils, the sparks) reach the shaders
 // as param arrays.
 
+import eng "../../engine"
 import fx "../../engine/vfx"
 import "core:fmt"
-import rl "vendor:raylib"
 
 EDGE_SAMPLES :: 256 // wall edge points per wall (one per CAVE_SAMPLE_STEP across the screen)
 HELIX_POINTS :: 46 // points per tendril
@@ -14,7 +14,7 @@ HELIX_PIECES :: 2 * HELIX_POINTS
 SHIP_UNITS :: 40 // ship units per SHIP_SIZE
 
 // Gradient through colors at uneven positions `at` (ascending, 0..1) as t goes from 0 to 1.
-stops :: proc(t: fx.Expr, at: []f32, colors: []rl.Color) -> ^fx.Node {
+stops :: proc(t: fx.Expr, at: []f32, colors: []eng.Color) -> ^fx.Node {
 	acc := fx.to_node(colors[0])
 	for i in 1 ..< len(at) {
 		k := fx.saturate(fx.div(fx.sub(t, at[i - 1]), at[i] - at[i - 1]))
@@ -29,7 +29,15 @@ stops :: proc(t: fx.Expr, at: []f32, colors: []rl.Color) -> ^fx.Node {
 // One fragment per cell of a jittered grid (world units): an irregular ellipse whose size,
 // squash and turn come from the cell's hash. Returns the fragment's distance (world units)
 // at `p` shifted by `offset`, scaled around its center by `scale`, and the cell's id.
-fragment :: proc(p: fx.Expr, cell, r_min, r_extra, squash_min, squash_extra, turn, seed: f32, offset: fx.Expr = [2]f32{0, 0}, scale: f32 = 1) -> (d: ^fx.Node, id: ^fx.Node) {
+fragment :: proc(
+	p: fx.Expr,
+	cell, r_min, r_extra, squash_min, squash_extra, turn, seed: f32,
+	offset: fx.Expr = [2]f32{0, 0},
+	scale: f32 = 1,
+) -> (
+	d: ^fx.Node,
+	id: ^fx.Node,
+) {
 	id = fx.cell_id(p, cell)
 	r := fx.hash(fx.add(id, seed))
 	rx := fx.add(r_min, fx.mul(fx.mul(r, r), r_extra)) // many small, few larger
@@ -37,9 +45,15 @@ fragment :: proc(p: fx.Expr, cell, r_min, r_extra, squash_min, squash_extra, tur
 	margin := 2 * (r_min + r_extra)
 	jitter := fx.vec2(fx.hash(fx.add(id, seed + 2.9)), fx.hash(fx.add(id, seed + 4.1)))
 	local := fx.sub(fx.tile(p, cell), fx.mul(fx.sub(jitter, 0.5), cell - margin))
-	local = fx.rotate(fx.sub(local, offset), fx.mul(fx.sub(fx.hash(fx.add(id, seed + 6.7)), 0.5), turn))
+	local = fx.rotate(
+		fx.sub(local, offset),
+		fx.mul(fx.sub(fx.hash(fx.add(id, seed + 6.7)), 0.5), turn),
+	)
 	// Uneven outline: the radius wobbles with the direction
-	wobble := fx.add(0.85, fx.mul(fx.noise(fx.add(fx.mul(local, 1 / (cell * 0.12)), fx.mul(id, 3.7))), 0.3))
+	wobble := fx.add(
+		0.85,
+		fx.mul(fx.noise(fx.add(fx.mul(local, 1 / (cell * 0.12)), fx.mul(id, 3.7))), 0.3),
+	)
 	d = fx.sub(fx.length(fx.div(local, fx.vec2(rx, ry))), fx.mul(scale, wobble))
 	d = fx.mul(d, fx.min(rx, ry)) // back to (roughly) world units
 	return
@@ -53,7 +67,10 @@ rock_look :: proc(side: f32) -> ^fx.Node {
 	x, y := fx.swizzle(wp, "x"), fx.swizzle(wp, "y")
 	unit := fx.param("unit", f32(36)) // pixels per world unit
 	edges := fx.param_array("edges", EDGE_SAMPLES)
-	edge := fx.curve(edges, fx.div(fx.sub(x, fx.param("edge_x0", f32(0))), fx.param("edge_step", f32(9))))
+	edge := fx.curve(
+		edges,
+		fx.div(fx.sub(x, fx.param("edge_x0", f32(0))), fx.param("edge_step", f32(9))),
+	)
 	inside := fx.fill(fx.mul(fx.sub(y, edge), side))
 
 	// World units, moving with the cave
@@ -63,13 +80,48 @@ rock_look :: proc(side: f32) -> ^fx.Node {
 	// Pores: small dark fragments with a faint lit lower lip (sizes in sketch pixels of the
 	// original, 16 per world unit; matched to its look on screen)
 	pore, _ := fragment(tp, 0.44, 0.2 / 16, 0.7 / 16, 0.6, 0.4, 3.14, 11.0)
-	pore_rim, _ := fragment(tp, 0.44, 0.2 / 16, 0.7 / 16, 0.6, 0.4, 3.14, 11.0, [2]f32{0, 0.3 / 16})
+	pore_rim, _ := fragment(
+		tp,
+		0.44,
+		0.2 / 16,
+		0.7 / 16,
+		0.6,
+		0.4,
+		3.14,
+		11.0,
+		[2]f32{0, 0.3 / 16},
+	)
 	// Pebbles: larger, in grays a little above the rock's, with a drop shadow and a soft
 	// shine; a quarter of the cells have none, so they don't look ruled
 	pebble, pebble_id := fragment(tp, 0.62, 0.5 / 16, 1.5 / 16, 0.55, 0.35, 1.2, 23.0)
-	shadow, _ := fragment(tp, 0.62, 0.5 / 16, 1.5 / 16, 0.55, 0.35, 1.2, 23.0, [2]f32{0.3 / 16, 0.45 / 16})
-	shine, _ := fragment(tp, 0.62, 0.5 / 16, 1.5 / 16, 0.55, 0.35, 1.2, 23.0, [2]f32{-0.04, -0.03}, 0.45)
-	gray := fx.mix(rl.Color{28, 26, 23, 255}, rl.Color{42, 40, 37, 255}, fx.hash(fx.add(pebble_id, 8.8)))
+	shadow, _ := fragment(
+		tp,
+		0.62,
+		0.5 / 16,
+		1.5 / 16,
+		0.55,
+		0.35,
+		1.2,
+		23.0,
+		[2]f32{0.3 / 16, 0.45 / 16},
+	)
+	shine, _ := fragment(
+		tp,
+		0.62,
+		0.5 / 16,
+		1.5 / 16,
+		0.55,
+		0.35,
+		1.2,
+		23.0,
+		[2]f32{-0.04, -0.03},
+		0.45,
+	)
+	gray := fx.mix(
+		eng.Color{28, 26, 23, 255},
+		eng.Color{42, 40, 37, 255},
+		fx.hash(fx.add(pebble_id, 8.8)),
+	)
 	present := fx.step(0.25, fx.hash(fx.add(pebble_id, 3.3)))
 
 	// Fine sand speckle, one grain per screen pixel at most, moving with the cave
@@ -96,7 +148,10 @@ rock_look :: proc(side: f32) -> ^fx.Node {
 	// Drawn in vertical slices (screen pixels, the entity at 0, 0), each reaching only as deep
 	// as its edge; within a slice, the open water in front of the edge would be masked away,
 	// so the texture isn't computed there
-	return fx.instanced(fx.gate(inside, fx.mask(rock, inside)), fx.instances("slices", 4, MAX_ROCK_SLICES))
+	return fx.instanced(
+		fx.gate(inside, fx.mask(rock, inside)),
+		fx.instances("slices", 4, MAX_ROCK_SLICES),
+	)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -148,8 +203,18 @@ ship_look :: proc() -> ^fx.Node {
 	// Brushed grain: faint lines along the body, each row starting and ending unevenly
 	row := fx.floor(by)
 	bx := fx.swizzle(bp, "x")
-	along := fx.mul(fx.step(fx.add(-20, fx.mul(fx.hash(fx.add(row, 4.711)), 8)), bx), fx.step(bx, fx.sub(34, fx.mul(fx.hash(fx.add(row, 4.712)), 12))))
-	line := fx.sub(1, fx.smoothstep(0.1, 0.25, fx.abs(fx.sub(fx.fract(fx.sub(by, fx.mul(fx.hash(fx.add(row, 4.713)), 0.3))), 0.5))))
+	along := fx.mul(
+		fx.step(fx.add(-20, fx.mul(fx.hash(fx.add(row, 4.711)), 8)), bx),
+		fx.step(bx, fx.sub(34, fx.mul(fx.hash(fx.add(row, 4.712)), 12))),
+	)
+	line := fx.sub(
+		1,
+		fx.smoothstep(
+			0.1,
+			0.25,
+			fx.abs(fx.sub(fx.fract(fx.sub(by, fx.mul(fx.hash(fx.add(row, 4.713)), 0.3))), 0.5)),
+		),
+	)
 	grain := fx.mask(SHIP_GRAIN, fx.mul(along, line))
 	// Panel seam, highlight streak and the glass visor
 	seam_points := make([dynamic][2]f32, context.temp_allocator)
@@ -162,7 +227,11 @@ ship_look :: proc() -> ^fx.Node {
 	streak := fx.sub(fx.sd_polyline(bp, streak_points[:]), 0.45)
 	visor_local := fx.rotate(fx.sub(bp, [2]f32{10, -3.2}), 0.12)
 	visor := fx.mul(fx.sub(fx.length(fx.div(visor_local, [2]f32{8, 2.4})), 1), 2.4)
-	glass := stops(fx.div(fx.add(by, 5.6), 4.8), {0, 0.5, 1}, {SHIP_HIGHLIGHT, SHIP_VISOR, SHIP_MID})
+	glass := stops(
+		fx.div(fx.add(by, 5.6), 4.8),
+		{0, 0.5, 1},
+		{SHIP_HIGHLIGHT, SHIP_VISOR, SHIP_MID},
+	)
 
 	inner := fx.stack(
 		steel,
@@ -189,7 +258,10 @@ sparks_look :: proc() -> ^fx.Node {
 	wp := fx.world()
 	sparks := fx.param_array("sparks", SPARK_MAX * fx.CAPSULE_STRIDE)
 	n0, n1, n2 := fx.param("n0", f32(0)), fx.param("n1", f32(0)), fx.param("n2", f32(0))
-	group :: proc(d: ^fx.Node, alpha: f32) -> ^fx.Node {return fx.mask(SPARK, fx.mul(fx.fill(d), alpha))}
+	group :: proc(d: ^fx.Node, alpha: f32) -> ^fx.Node {return fx.mask(
+			SPARK,
+			fx.mul(fx.fill(d), alpha),
+		)}
 	return fx.stack(
 		group(fx.sd_capsules(wp, sparks, 0, n0), 1),
 		group(fx.sd_capsules(wp, sparks, n0, n1), 0.6),
@@ -213,7 +285,12 @@ FAN_LEVELS :: 8 // a lace fan's levels 0..7
 FAN_GLOW_STEPS :: 8 // brightness steps of the light wave (0.2 apart)
 
 // `color` (straight alpha) with premultiplied alpha, plus `light` of `light_color` added
-premultiplied :: proc(color: ^fx.Node, light_color: rl.Color, light: fx.Expr, loc := #caller_location) -> ^fx.Node {
+premultiplied :: proc(
+	color: ^fx.Node,
+	light_color: eng.Color,
+	light: fx.Expr,
+	loc := #caller_location,
+) -> ^fx.Node {
 	a := fx.swizzle(color, "a")
 	lc := [4]f32{f32(light_color.r), f32(light_color.g), f32(light_color.b), 0} / 255
 	return fx.add(fx.mul(color, fx.rgba(a, a, a, 1)), fx.mul(lc, light), loc) // named after the look that called it
@@ -230,7 +307,7 @@ unless_hidden :: proc(look: ^fx.Node) -> ^fx.Node {
 }
 
 // Coral branch color at a level: trunk to tip, rounded like the original's CSS colors
-coral_color :: proc(level: int) -> rl.Color {
+coral_color :: proc(level: int) -> eng.Color {
 	f := f32(level) / f32(FRACTAL_DEPTH - 1)
 	rgb := CORAL_TRUNK + (CORAL_TIP - CORAL_TRUNK) * f
 	return {u8(rgb.r + 0.5), u8(rgb.g + 0.5), u8(rgb.b + 0.5), 255}
@@ -270,9 +347,16 @@ coral_look :: proc() -> ^fx.Node {
 	drawn: fx.Expr = f32(1) // 0 where a neighbor draws the pixel instead
 	for other in neighbors {
 		at := fx.max(other, 0)
-		od := capsule(p, fx.instance4_of(branches, at, 4), fx.swizzle(fx.instance4_of(branches, at, 8), "x"))
+		od := capsule(
+			p,
+			fx.instance4_of(branches, at, 4),
+			fx.swizzle(fx.instance4_of(branches, at, 8), "x"),
+		)
 		nearer := fx.sub(1, fx.step(d, od)) // od < d
-		tied_first := fx.mul(fx.mul(fx.step(d, od), fx.step(od, d)), fx.sub(1, fx.step(self, other))) // od == d, listed before
+		tied_first := fx.mul(
+			fx.mul(fx.step(d, od), fx.step(od, d)),
+			fx.sub(1, fx.step(self, other)),
+		) // od == d, listed before
 		drawn = fx.mul(drawn, fx.sub(1, fx.mul(fx.step(0, other), fx.add(nearer, tied_first))))
 	}
 	cover := fx.mul(fx.fill(d), drawn)
@@ -297,7 +381,12 @@ fan_look :: proc() -> ^fx.Node {
 	unit := fx.param("unit", f32(36)) // pixels per world unit
 	// Distances to each group's nearest piece, four groups per walk down the list (the same
 	// as one sd_capsules per group, for a quarter of the walks)
-	groups :: proc(p: fx.Expr, pieces, bins: ^fx.Node, first: ^fx.Expr, names: []string) -> [8]^fx.Node {
+	groups :: proc(
+		p: fx.Expr,
+		pieces, bins: ^fx.Node,
+		first: ^fx.Expr,
+		names: []string,
+	) -> [8]^fx.Node {
 		out: [8]^fx.Node
 		xyzw := [4]string{"x", "y", "z", "w"}
 		for at := 0; at < len(names); at += 4 {
@@ -334,7 +423,10 @@ fan_look :: proc() -> ^fx.Node {
 		for pass in 0 ..< 3 {
 			half := fx.mul(unit, SEA_FAN_GLOW_WIDTH * widths[pass] / 2)
 			strength := min(1, alphas[pass] * SEA_FAN_GLOW_STRENGTH * f32(step) / 5)
-			light = fx.add(light, fx.mul(fx.saturate(fx.add(fx.div(fx.sub(half, d), soft), 0.5)), strength))
+			light = fx.add(
+				light,
+				fx.mul(fx.saturate(fx.add(fx.div(fx.sub(half, d), soft), 0.5)), strength),
+			)
 		}
 	}
 	return unless_hidden(premultiplied(fx.stack(..layers[:]), SEA_FAN_GLOW, light))
@@ -359,7 +451,10 @@ tentacle_look :: proc() -> ^fx.Node {
 	unit := fx.param("unit", f32(36))
 	d := fx.sd_capsules(p, fx.param_array("chain", TENTACLE_SEGMENTS * fx.CAPSULE_STRIDE))
 	near := fx.abs(d)
-	body := fx.stack(fx.mask(TENTACLE, fx.fill(d)), fx.mask(TENTACLE_EDGE, band(fx.mul(unit, 0.025), near)))
+	body := fx.stack(
+		fx.mask(TENTACLE, fx.fill(d)),
+		fx.mask(TENTACLE_EDGE, band(fx.mul(unit, 0.025), near)),
+	)
 	widths := [3]f32{1, 0.5, 0.18}
 	alphas := [3]f32{0.3, 0.5, 1}
 	light: fx.Expr = f32(0)
@@ -382,7 +477,12 @@ goo_field_look :: proc() -> ^fx.Node {
 	k := fx.max(fx.sub(1, fx.div(fx.dot(q, q), r2)), 0)
 	strength := fx.instance(blobs, 4)
 	slope := fx.mul(q, fx.mul(strength, fx.div(fx.mul(k, -4), r2)))
-	return fx.rgba(fx.mul(strength, fx.mul(k, k)), fx.swizzle(slope, "x"), fx.swizzle(slope, "y"), 0)
+	return fx.rgba(
+		fx.mul(strength, fx.mul(k, k)),
+		fx.swizzle(slope, "x"),
+		fx.swizzle(slope, "y"),
+		0,
+	)
 }
 
 // The goo on one wall (side 1 ceiling, -1 floor): the blobs' field (read from the wall's
@@ -395,13 +495,19 @@ goo_look :: proc(side: f32, field_layer: int) -> ^fx.Node {
 	x, y := fx.swizzle(p, "x"), fx.swizzle(p, "y")
 	unit := fx.param("unit", f32(36))
 	balls := fx.layer_sample(field_layer, p) // field, slope x, slope y
-	edge := fx.curve(fx.param_array("edges", EDGE_SAMPLES), fx.div(fx.sub(x, fx.param("edge_x0", f32(0))), fx.param("edge_step", f32(9))))
+	edge := fx.curve(
+		fx.param_array("edges", EDGE_SAMPLES),
+		fx.div(fx.sub(x, fx.param("edge_x0", f32(0))), fx.param("edge_step", f32(9))),
+	)
 	into := fx.mul(fx.sub(y, edge), side) // distance into the tunnel
 	reach := fx.mul(unit, METABALL_WALL_REACH)
 	strength :: METABALL_THRESHOLD * 0.95
 	w := fx.saturate(fx.sub(1, fx.div(fx.max(into, 0), reach)))
 	field := fx.add(fx.swizzle(balls, "x"), fx.mul(fx.mul(w, w), strength))
-	slope_y := fx.sub(fx.swizzle(balls, "z"), fx.mul(fx.div(fx.mul(w, 2 * strength * side), reach), fx.step(0, into)))
+	slope_y := fx.sub(
+		fx.swizzle(balls, "z"),
+		fx.mul(fx.div(fx.mul(w, 2 * strength * side), reach), fx.step(0, into)),
+	)
 	slope := fx.length(fx.vec2(fx.swizzle(balls, "y"), slope_y))
 	away := fx.div(fx.sub(field, METABALL_THRESHOLD), fx.max(slope, 1e-4)) // pixels, positive inside
 	half := fx.mul(unit, 0.03) // the outline is 0.06 units wide
@@ -411,7 +517,10 @@ goo_look :: proc(side: f32, field_layer: int) -> ^fx.Node {
 	// its outline would otherwise trace the whole wall
 	near_blob := fx.step(1e-6, fx.swizzle(balls, "x"))
 	// Drawn before the rock: more than a pixel inside it, the rock covers it all
-	return fx.gate(fx.step(-1, into), fx.mask(fx.mix(GOO, GOO_EDGE, on_edge), fx.mul(cover, near_blob)))
+	return fx.gate(
+		fx.step(-1, into),
+		fx.mask(fx.mix(GOO, GOO_EDGE, on_edge), fx.mul(cover, near_blob)),
+	)
 }
 
 // A droplet carried away by the current: one or two particles, each a stretched ellipse
@@ -419,6 +528,9 @@ goo_look :: proc(side: f32, field_layer: int) -> ^fx.Node {
 droplet_look :: proc() -> ^fx.Node {
 	p := fx.world()
 	d := fx.sd_capsules(p, fx.param_array("shape", DROPLET_MAX_PARTICLES * fx.CAPSULE_STRIDE))
-	rim := fx.mask(fx.param("edge", [4]f32{0, 0, 0, 1}), fx.fill(fx.sub(d, fx.param("rim", f32(2)))))
+	rim := fx.mask(
+		fx.param("edge", [4]f32{0, 0, 0, 1}),
+		fx.fill(fx.sub(d, fx.param("rim", f32(2)))),
+	)
 	return fx.stack(rim, fx.mask(fx.param("fill", [4]f32{0, 0, 0, 1}), fx.fill(d)))
 }

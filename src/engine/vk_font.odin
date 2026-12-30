@@ -1,4 +1,3 @@
-#+build !windows
 package engine
 
 // raylib's default font, for the Vulkan backend's text: the same 128 × 128 bitmap and glyph
@@ -6,7 +5,6 @@ package engine
 // and measured as its DrawTextEx and MeasureTextEx do, so text looks the same on both
 // backends. Codepoints 32..255; anything else draws as '?'.
 
-import rl "vendor:raylib"
 
 // One bit per pixel, 32 pixels per word, rows of 128 pixels
 @(private, rodata)
@@ -762,8 +760,8 @@ TEXT_LINE_SPACING :: 2 // raylib's textLineSpacing: extra pixels between lines
 
 @(private)
 DefaultFont :: struct {
-	texture: rl.Texture2D,
-	recs:    [224]rl.Rectangle, // each glyph's pixels in the texture
+	texture: Texture,
+	recs:    [224]Rectangle, // each glyph's pixels in the texture
 }
 
 @(private)
@@ -785,7 +783,7 @@ default_font_pixels :: proc(allocator := context.temp_allocator) -> []u8 {
 	line, x, test_x := 0, DIVISOR, DIVISOR
 	for i in 0 ..< len(default_font.recs) {
 		width := int(DEFAULT_FONT_WIDTHS[i])
-		r := rl.Rectangle {
+		r := Rectangle {
 			f32(x),
 			f32(DIVISOR + line * (FONT_BASE_SIZE + DIVISOR)),
 			f32(width),
@@ -825,7 +823,7 @@ draw_text_glyphs :: proc(text: string, pos: Vector2, font_size, spacing: f32, co
 		}
 		rec := default_font.recs[glyph_index(r)]
 		if r != ' ' && r != '\t' {
-			dest := rl.Rectangle {
+			dest := Rectangle {
 				pos.x + offset.x,
 				pos.y + offset.y,
 				rec.width * scale,

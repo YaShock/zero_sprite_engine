@@ -1,9 +1,8 @@
-#+build !windows
 package engine
 
 // GLSL to SPIR-V for the Vulkan backend, with shaderc (the Vulkan SDK's glslang behind a C
 // API), at runtime: looks are generated while the game runs. Compiled modules are kept on
-// disk (next to the OpenGL program cache, see init_program_cache), keyed by their source, so
+// disk (under the user's cache directory, see cache_base_dir), keyed by their source, so
 // a look compiled once costs only the driver's pipeline compile next time.
 
 import "core:c"
@@ -12,7 +11,12 @@ import "core:hash"
 import "core:os"
 import "core:strings"
 
-foreign import shaderc_lib "system:shaderc_shared"
+when ODIN_OS == .Windows {
+	// From the Vulkan SDK (Lib/shaderc_shared.lib, with Bin/shaderc_shared.dll next to the game)
+	foreign import shaderc_lib "system:shaderc_shared.lib"
+} else {
+	foreign import shaderc_lib "system:shaderc_shared"
+}
 
 @(private)
 ShadercCompiler :: distinct rawptr

@@ -1,14 +1,13 @@
-#+build !windows
 package engine
 
-// The Vulkan backend's device, frames and images (ZSE_BACKEND=vulkan; see gfx.odin for what
-// it implements). It draws as the OpenGL backend does, so that the two can be compared pixel
-// by pixel:
+// The renderer's device, frames and images (see gfx.odin for what it implements). It draws as
+// the engine's earlier OpenGL renderer (raylib) did, so that frames stayed the same pixel for
+// pixel when it replaced it:
 //
 // - Everything is drawn with raylib's matrices (y down, onto rows that count up), so every
-//   image holds its rows bottom-up, as GL's do: textures, render targets, and the screen,
+//   image holds its rows bottom-up, as GL's did: textures, render targets, and the screen,
 //   which is an image of its own, blitted upside down onto the swapchain at the end of the
-//   frame. Sampling, gl_FragCoord and copies then mean the same on both backends.
+//   frame. Sampling, gl_FragCoord and copies keep the meaning they had on OpenGL.
 // - One command buffer is always open: the current frame's, begun when the previous one was
 //   submitted (the first at startup), so uploads and draws can be recorded at any time.
 //   Drawing into an image starts dynamic rendering lazily; anything that must happen outside
@@ -26,7 +25,6 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "vendor:glfw"
-import rl "vendor:raylib"
 import vk "vendor:vulkan"
 
 @(private)
@@ -43,7 +41,7 @@ VK_QUERIES :: 8192 // timestamps per frame (see gpu_stamp)
 VkSamplerKind :: enum {
 	Nearest, // raylib's default (and the font's): nearest texel, repeating
 	Linear, // raylib's BILINEAR filter, repeating: 8-bit targets
-	Linear_Clamp, // float targets (load_float_target)
+	Linear_Clamp, // float targets (vk_load_target)
 }
 
 @(private)
@@ -131,7 +129,7 @@ VkState :: struct {
 	images:          [dynamic]VkImage, // texture ids are indices + 1
 	free_images:     [dynamic]int,
 	screen:          i32, // the screen image's texture id
-	white:           rl.Texture2D, // 1 × 1, for rectangles and lines
+	white:           Texture, // 1 × 1, for rectangles and lines
 	samplers:        [VkSamplerKind]vk.Sampler,
 	set_layout:      vk.DescriptorSetLayout,
 	layout:          vk.PipelineLayout,
@@ -1206,31 +1204,31 @@ vk_upload_rows :: proc(id: i32, first, count: i32, pixels: []u8) {
 }
 
 @(private)
-vk_load_texture_rgba8 :: proc(pixels: []u8, w, h: i32, sampler: VkSamplerKind) -> rl.Texture2D {
+vk_load_texture_rgba8 :: proc(pixels: []u8, w, h: i32, sampler: VkSamplerKind) -> Texture {
 	id := vk_create_image(w, h, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST}, sampler)
 	vk_upload_rows(id, 0, h, pixels)
-	return {id = u32(id), width = w, height = h, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
+	return {id = u32(id), width = w, height = h}
 }
 
 @(private)
-vk_load_data_texture :: proc(data: []f32, w, h: i32) -> rl.Texture2D {
+vk_load_data_texture :: proc(data: []f32, w, h: i32) -> Texture {
 	id := vk_create_image(w, h, .R32G32B32A32_SFLOAT, {.SAMPLED, .TRANSFER_DST}, .Nearest)
 	vk_upload_rows(id, 0, h, slice.to_bytes(data))
-	return {id = u32(id), width = w, height = h, mipmaps = 1, format = .UNCOMPRESSED_R32G32B32A32}
+	return {id = u32(id), width = w, height = h}
 }
 
 @(private)
-vk_update_data_rows :: proc(t: rl.Texture2D, first, count: i32, values: []f32) {
+vk_update_data_rows :: proc(t: Texture, first, count: i32, values: []f32) {
 	vk_upload_rows(i32(t.id), first, count, slice.to_bytes(values))
 }
 
 @(private)
-vk_unload_texture :: proc(t: rl.Texture2D) {
+vk_unload_texture :: proc(t: Texture) {
 	vk_free_image(i32(t.id))
 }
 
 @(private)
-vk_load_target :: proc(w, h: i32, float: bool) -> rl.RenderTexture2D {
+vk_load_target :: proc(w, h: i32, float: bool) -> RenderTarget {
 	format: vk.Format = .R16G16B16A16_SFLOAT if float else .R8G8B8A8_UNORM
 	id := vk_create_image(
 		w,
@@ -1239,18 +1237,16 @@ vk_load_target :: proc(w, h: i32, float: bool) -> rl.RenderTexture2D {
 		{.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST},
 		.Linear_Clamp if float else .Linear,
 	)
-	texture := rl.Texture2D {
-		id      = u32(id),
-		width   = w,
-		height  = h,
-		mipmaps = 1,
-		format  = .UNCOMPRESSED_R16G16B16A16 if float else .UNCOMPRESSED_R8G8B8A8,
+	texture := Texture {
+		id     = u32(id),
+		width  = w,
+		height = h,
 	}
 	return {id = u32(id), texture = texture}
 }
 
 @(private)
-vk_unload_target :: proc(t: rl.RenderTexture2D) {
+vk_unload_target :: proc(t: RenderTarget) {
 	vk_free_image(i32(t.id))
 }
 
@@ -1268,7 +1264,7 @@ vk_begin_target_id :: proc(id: i32) {
 }
 
 @(private)
-vk_begin_target :: proc(t: rl.RenderTexture2D) {
+vk_begin_target :: proc(t: RenderTarget) {
 	vk_begin_target_id(i32(t.id))
 }
 
@@ -1382,9 +1378,9 @@ vk_end_scissor :: proc() {
 }
 
 @(private)
-vk_begin_mode2d :: proc(camera: rl.Camera2D) {
+vk_begin_mode2d :: proc(camera: Camera2D) {
 	vk_flush()
-	vkx.modelview = rl.MatrixToFloatV(rl.GetCameraMatrix2D(camera))
+	vkx.modelview = camera_matrix(camera)
 }
 
 @(private)
@@ -1426,7 +1422,7 @@ vk_end_image_shader :: proc() {
 
 // A rectangle of the screen (x, y from its bottom left corner) into a target of its size
 @(private)
-vk_copy_screen :: proc(to: rl.RenderTexture2D, x, y, w, h: i32) {
+vk_copy_screen :: proc(to: RenderTarget, x, y, w, h: i32) {
 	vk_end_rendering()
 	vk_transition(vkx.screen, .TRANSFER_SRC_OPTIMAL)
 	vk_transition(i32(to.id), .TRANSFER_DST_OPTIMAL)

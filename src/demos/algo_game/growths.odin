@@ -90,11 +90,21 @@ new_growth :: proc(pool: ^Pool, group: GrowthGroup, kind: GrowthKind) {
 	case .Fans_Behind, .Fans_Front:
 		look = fan_look()
 	}
-	id := eng.add_entity(look, {}, {1, 1}, {z_index = growth_layer(group, kind), blend = .Premultiplied})
+	id := eng.add_entity(
+		look,
+		{},
+		{1, 1},
+		{z_index = growth_layer(group, kind), blend = .Premultiplied},
+	)
 	eng.get_entity(id).visible = false
 	append(&pool.ids, id)
 	if kind == .Corals {
-		light := eng.add_entity(light_splats_look("tips", MAX_CORAL_TIPS, .Soft), {}, {1, 1}, {z_index = growth_layer(group, kind), blend = .Premultiplied})
+		light := eng.add_entity(
+			light_splats_look("tips", MAX_CORAL_TIPS, .Soft),
+			{},
+			{1, 1},
+			{z_index = growth_layer(group, kind), blend = .Premultiplied},
+		)
 		eng.get_entity(light).visible = false
 		append(&pool.lights, light)
 	}
@@ -126,9 +136,19 @@ init_growths :: proc() {
 	for k in 0 ..< 2 {
 		field_layer := LAYER_GOO_FIELD + k
 		eng.set_layer_buffer(field_layer)
-		growths.goo_fields[k] = eng.add_entity(goo_field_look(), {}, {1, 1}, {z_index = field_layer, blend = .Premultiplied})
+		growths.goo_fields[k] = eng.add_entity(
+			goo_field_look(),
+			{},
+			{1, 1},
+			{z_index = field_layer, blend = .Premultiplied},
+		)
 		side: f32 = 1 if k == 0 else -1
-		growths.goo[k] = eng.add_entity(goo_look(side, field_layer), {}, {1, 1}, {z_index = LAYER_UPPER_GOO if k == 0 else LAYER_LOWER_GOO})
+		growths.goo[k] = eng.add_entity(
+			goo_look(side, field_layer),
+			{},
+			{1, 1},
+			{z_index = LAYER_UPPER_GOO if k == 0 else LAYER_LOWER_GOO},
+		)
 	}
 	for _ in 0 ..< 4 {
 		append(&growths.droplets.ids, new_droplet())
@@ -212,7 +232,18 @@ sync_growths :: proc(state: ^State, distance, time, s, width_units: f64) -> (lig
 
 	for side, k in ([2]f64{1, -1}) {
 		if has_stage(3) {
-			sync_goo(growths.goo[k], growths.goo_fields[k], state, side, x0, x1, distance, time, s, k)
+			sync_goo(
+				growths.goo[k],
+				growths.goo_fields[k],
+				state,
+				side,
+				x0,
+				x1,
+				distance,
+				time,
+				s,
+				k,
+			)
 		} else {
 			eng.get_entity(growths.goo[k]).visible = false
 			eng.get_entity(growths.goo_fields[k]).visible = false
@@ -299,7 +330,10 @@ sync_droplets :: proc(state: ^State, distance, time, s: f64) {
 	growths.droplets.used, growths.droplet_texts.used = 0, 0
 	visible := math.sqrt(1 - math.sqrt(f64(METABALL_THRESHOLD))) // a lone particle's outline
 	lerp :: proc(a, b: [4]f32, t: f32) -> [4]f32 {return a + (b - a) * t}
-	color :: proc(c: eng.Color) -> [4]f32 {return [4]f32{f32(c.r), f32(c.g), f32(c.b), f32(c.a)} / 255}
+	color :: proc(c: eng.Color) -> [4]f32 {return(
+			[4]f32{f32(c.r), f32(c.g), f32(c.b), f32(c.a)} /
+			255 \
+		)}
 	for &drop in state.droplets {
 		x, y := droplet_position(state, &drop, time, distance) or_continue
 		ax, ay, ahead := droplet_position(state, &drop, time + 0.02, distance)
@@ -381,7 +415,8 @@ sync_coral :: proc(id, light: int, coral: ^Coral, distance, s: f64) {
 			out := growths.segments[k * CORAL_RECORD:]
 			reach := half + 1 // anti-aliasing covers up to half a pixel past the edge
 			out[0], out[1] = (ax + bx) / 2, (ay + by) / 2
-			x_lo, x_hi = math.min(x_lo, ax - reach, bx - reach), math.max(x_hi, ax + reach, bx + reach)
+			x_lo, x_hi =
+				math.min(x_lo, ax - reach, bx - reach), math.max(x_hi, ax + reach, bx + reach)
 			out[2], out[3] = abs(bx - ax) / 2 + reach, abs(by - ay) / 2 + reach
 			out[4], out[5], out[6], out[7] = ax, ay, bx, by
 			out[8], out[9] = half, f32(level)
@@ -409,7 +444,8 @@ sync_coral :: proc(id, light: int, coral: ^Coral, distance, s: f64) {
 			if abs(ra[0] - rb[0]) > ra[2] + rb[2] || abs(ra[1] - rb[1]) > ra[3] + rb[3] {
 				continue
 			}
-			if segment_distance({ra[4], ra[5]}, {ra[6], ra[7]}, {rb[4], rb[5]}, {rb[6], rb[7]}) < ra[8] + rb[8] + 1 {
+			if segment_distance({ra[4], ra[5]}, {ra[6], ra[7]}, {rb[4], rb[5]}, {rb[6], rb[7]}) <
+			   ra[8] + rb[8] + 1 {
 				ra[slot] = f32(b)
 				slot += 1
 			}
@@ -426,7 +462,10 @@ sync_coral :: proc(id, light: int, coral: ^Coral, distance, s: f64) {
 
 // The shortest distance between segments a0-a1 and b0-b1 (0 if they cross)
 segment_distance :: proc(a0, a1, b0, b1: [2]f32) -> f32 {
-	cross :: proc(o, a, b: [2]f32) -> f32 {return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)}
+	cross :: proc(o, a, b: [2]f32) -> f32 {return(
+			(a.x - o.x) * (b.y - o.y) -
+			(a.y - o.y) * (b.x - o.x) \
+		)}
 	if cross(a0, a1, b0) * cross(a0, a1, b1) < 0 && cross(b0, b1, a0) * cross(b0, b1, a1) < 0 {
 		return 0
 	}
@@ -435,7 +474,12 @@ segment_distance :: proc(a0, a1, b0, b1: [2]f32) -> f32 {
 		t := clamp(linalg.dot(p - a, ab) / math.max(linalg.dot(ab, ab), 1e-6), 0, 1)
 		return linalg.length(p - (a + ab * t))
 	}
-	return math.min(to_segment(a0, b0, b1), to_segment(a1, b0, b1), to_segment(b0, a0, a1), to_segment(b1, a0, a1))
+	return math.min(
+		to_segment(a0, b0, b1),
+		to_segment(a1, b0, b1),
+		to_segment(b0, a0, a1),
+		to_segment(b1, a0, a1),
+	)
 }
 
 LEVEL_PARAMS := [FAN_LEVELS]string{"n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7"}
@@ -508,8 +552,31 @@ sync_fan :: proc(id: int, fan: ^SeaFan, distance, s: f64) {
 	}
 	eng.set_param_array(id, "pieces", out[:k])
 	// Strokes are listed as far as they cover, their glow copies as far as the glow reaches
-	eng.set_param_array(id, "bins", growths.bins[:eng.bin_shapes(growths.bins[:], out[:k], .Capsules, 1, BIN_CELL, 0, strokes)])
-	eng.set_param_array(id, "glow_bins", growths.bins[:eng.bin_shapes(growths.bins[:], out[:k], .Capsules, glow_reach + 1, BIN_CELL, strokes)])
+	eng.set_param_array(
+		id,
+		"bins",
+		growths.bins[:eng.bin_shapes(
+			growths.bins[:],
+			out[:k],
+			.Capsules,
+			1,
+			BIN_CELL,
+			0,
+			strokes,
+		)],
+	)
+	eng.set_param_array(
+		id,
+		"glow_bins",
+		growths.bins[:eng.bin_shapes(
+			growths.bins[:],
+			out[:k],
+			.Capsules,
+			glow_reach + 1,
+			BIN_CELL,
+			strokes,
+		)],
+	)
 	eng.set_param(id, "depth", f32(fan.depth))
 	eng.set_param(id, "unit", f32(s))
 	hide_behind_rock(id, fan.tier, 1, bounds.lo.x, bounds.hi.x)

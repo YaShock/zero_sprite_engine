@@ -91,6 +91,57 @@ sphere_corners :: proc(center: Vec3, r: f32) -> [8]Vec3 {
 	return box_corners(center - r, center + r)
 }
 
+// 3D entities: an entity given bounds in the world (set_bounds) is placed by the engine
+// when the frame is drawn, through the camera its layer draws with (as set by then): its
+// quad becomes the screen rectangle of the bounds (screen_quad), it is culled when they
+// are out of view, and, given a point to sort from, its sort key becomes that point's
+// distance from the camera (for set_layer_sorted, farthest first). Culling is separate
+// from Entity.visible, which stays the game's.
+
+MAX_BOUND_POINTS :: 24
+
+@(private)
+Bounds :: struct {
+	points:    [MAX_BOUND_POINTS]Vec3,
+	count:     int,
+	sort_from: Maybe(Vec3),
+}
+
+// Gives the entity 3D bounds: the points what it draws lies within (box_corners,
+// sphere_corners, or up to MAX_BOUND_POINTS of a curved shape), and optionally the point
+// whose distance from the camera is its sort key
+set_bounds :: proc(id: int, points: []Vec3, sort_from: Maybe(Vec3) = nil) {
+	assert(len(points) <= MAX_BOUND_POINTS)
+	assert(id in scene.entities)
+	b := Bounds {
+		count     = len(points),
+		sort_from = sort_from,
+	}
+	copy(b.points[:], points)
+	scene.bounds[id] = b
+}
+
+// Makes the entity a 2D one again, placed by the game
+clear_bounds :: proc(id: int) {
+	delete_key(&scene.bounds, id)
+	if e, ok := &scene.entities[id]; ok {
+		e.culled = false
+	}
+}
+
+@(private)
+place_3d_entities :: proc() {
+	for id, &b in scene.bounds {
+		e := &scene.entities[id]
+		cam := engine.cameras[scene.layers[e.z_index].camera]
+		center, size, ok := screen_quad(cam, b.points[:b.count])
+		e.pos, e.size, e.culled = center, size, !ok
+		if p, sorts := b.sort_from.?; sorts {
+			e.sort_key = linalg.distance(p, cam.pos)
+		}
+	}
+}
+
 // Puts a camera in slot `index` (0 ..< MAX_CAMERAS), for the layers that draw through it
 set_camera :: proc(index: int, c: Camera3D) {
 	engine.cameras[index] = c
