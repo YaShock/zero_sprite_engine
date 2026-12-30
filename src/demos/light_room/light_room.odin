@@ -20,9 +20,13 @@ package main
 // the floor (a second View) into an out-of-focus layer between the room and the objects,
 // each pixel weighted by how much the floor reflects there. Bloom: eng.set_layer_bloom.
 //
-// Objects are drawn instanced, one draw per bucket: the objects between two letters of the
-// logo in depth share a bucket, and the layer is sorted by distance (eng.set_layer_sorted),
-// so nearer things cover farther ones without a depth buffer.
+// Objects are drawn instanced, in one draw per view. The objects' and reflection's layers
+// have depth (eng.set_layer_depth) and are multisampled (eng.set_layer_samples), so what
+// writes depth (objects, letters, cables, corals) comes out right in any order, edges too;
+// the layers are sorted by distance (eng.set_layer_sorted) for what is seen through (the
+// water, the drops, the fans and their glow), drawn after it back to front. Without
+// multisampling (ROOM_SAMPLES=1 or ROOM_DEPTH=off) the objects between two letters of the logo
+// in depth share a bucket, one draw each, so that the sorting orders their edges.
 //
 //   odin run src/demos/light_room                        random room
 //   ROOM_SEED=123 ...                                     a given room
@@ -31,6 +35,7 @@ package main
 //   ROOM_HAZE=on ...                                      with haze in the air (off by default)
 //   ROOM_REFLECTIONS=off ROOM_BLOOM=off ...               without reflections in the floor, bloom
 //   ROOM_DEPTH=off ...                                    without the depth buffer (sorting only)
+//   ROOM_SAMPLES=4 ...                                    samples per pixel of the objects (8; 1 = off)
 //   ROOM_CAMERA=still ...                                 the camera stays put
 //   ROOM_FULLSCREEN=off ROOM_SIZE=1600x900 ...            in a window (default 1280x720) instead of
 //                                                         a borderless one over the whole screen
@@ -348,6 +353,7 @@ Room :: struct {
 	water:         [4]f32, // the param every lit look reads (water_looks.odin)
 	jet:           int,
 	jet_key:       f32, // its distance from the camera, between the drawing buckets
+	multisampled:  bool, // the objects' and reflection's layers are (eng.set_layer_samples): one bucket
 	drops:         [2]int, // the spray behind the jet, in front of it
 	lens:          int,
 	cave:          int, // scene 2's (deep.odin): the room as a cave, the spores in it and out in the sea
@@ -1694,7 +1700,8 @@ update_shadow_bins :: proc() {
 // object, its key placing it between the letters in the sorted layer. The jet divides them
 // too (in the camera's view, while there is one; else its key is far beyond everything), and
 // in the deep the plants (their own entities in the same layer). Only the stretches holding
-// objects take a bucket; past the last one it takes all that is left.
+// objects take a bucket; past the last one it takes all that is left. On multisampled layers
+// nothing divides them: one bucket holds them all, drawn before what doesn't write depth.
 update_buckets :: proc(view: ^View) {
 	eng.profile_scope("buckets")
 	cam := view.camera
@@ -1710,13 +1717,15 @@ update_buckets :: proc(view: ^View) {
 	}
 	slice.sort_by(order[:], proc(a, b: Far) -> bool {return a.distance > b.distance})
 	dividers := make([dynamic]f32, 0, LOGO_LETTERS + 1 + len(plants), context.temp_allocator)
-	for l in room.logo.letters {
-		append(&dividers, linalg.distance(l.center, cam.pos))
-	}
-	append(&dividers, 1e6 if view.mirror else room.jet_key)
-	if in_deep() && !view.mirror {
-		for p in plants {
-			append(&dividers, p.key)
+	if !room.multisampled { 	// else the layer draws them right in any order: one bucket
+		for l in room.logo.letters {
+			append(&dividers, linalg.distance(l.center, cam.pos))
+		}
+		append(&dividers, 1e6 if view.mirror else room.jet_key)
+		if in_deep() && !view.mirror {
+			for p in plants {
+				append(&dividers, p.key)
+			}
 		}
 	}
 	slice.sort(dividers[:])
@@ -2159,6 +2168,13 @@ main :: proc() {
 	depth := os.get_env("ROOM_DEPTH", context.temp_allocator) != "off"
 	eng.set_layer_depth(LAYER_OBJECTS, depth)
 	eng.set_layer_depth(LAYER_REFLECTION, depth)
+	// Multisampled, so that the edges of what writes depth come out right in any order: the
+	// objects need no buckets then (update_buckets)
+	samples := env_int("ROOM_SAMPLES", 8, 1, 8) if depth else 1
+	eng.set_layer_samples(LAYER_OBJECTS, samples)
+	eng.set_layer_samples(LAYER_REFLECTION, samples)
+	room.multisampled =
+		eng.layer_samples(LAYER_OBJECTS) > 1 && eng.layer_samples(LAYER_REFLECTION) > 1
 	init_param_names()
 	build_room()
 	if s, ok := strconv.parse_f64(os.get_env("ROOM_SHOT", context.temp_allocator)); ok {

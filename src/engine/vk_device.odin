@@ -57,6 +57,7 @@ VkImage :: struct {
 	live:    bool,
 	depth:   i32, // a color image's depth image, made when a depth layer first draws into it; 0 = none
 	stale:   bool, // the depth image is to be cleared the next time it's used (the image was cleared)
+	samples: u8, // per pixel: > 1 for a multisampled image (vk_load_target), only resolved, never sampled
 }
 
 @(private)
@@ -1157,6 +1158,7 @@ vk_create_image :: proc(
 	format: vk.Format,
 	usage: vk.ImageUsageFlags,
 	sampler: VkSamplerKind,
+	samples: u8 = 1,
 ) -> i32 {
 	img := VkImage {
 		format  = format,
@@ -1165,6 +1167,7 @@ vk_create_image :: proc(
 		layout  = .UNDEFINED,
 		sampler = sampler,
 		live    = true,
+		samples = samples,
 	}
 	info := vk.ImageCreateInfo {
 		sType         = .IMAGE_CREATE_INFO,
@@ -1173,7 +1176,7 @@ vk_create_image :: proc(
 		extent        = {u32(w), u32(h), 1},
 		mipLevels     = 1,
 		arrayLayers   = 1,
-		samples       = {._1},
+		samples       = transmute(vk.SampleCountFlags)u32(samples),
 		tiling        = .OPTIMAL,
 		usage         = usage,
 		sharingMode   = .EXCLUSIVE,
@@ -1312,21 +1315,63 @@ vk_unload_texture :: proc(t: Texture) {
 }
 
 @(private)
-vk_load_target :: proc(w, h: i32, float: bool) -> RenderTarget {
+vk_load_target :: proc(w, h: i32, float: bool, samples: u8 = 1) -> RenderTarget {
 	format: vk.Format = .R16G16B16A16_SFLOAT if float else .R8G8B8A8_UNORM
-	id := vk_create_image(
-		w,
-		h,
-		format,
-		{.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST},
-		.Linear_Clamp if float else .Linear,
-	)
+	usage: vk.ImageUsageFlags = {.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST}
+	if samples > 1 {
+		usage = {.COLOR_ATTACHMENT, .TRANSFER_SRC} // only drawn into and resolved
+	}
+	id := vk_create_image(w, h, format, usage, .Linear_Clamp if float else .Linear, samples)
 	texture := Texture {
 		id     = u32(id),
 		width  = w,
 		height = h,
 	}
 	return {id = u32(id), texture = texture}
+}
+
+// Resolves a multisampled target into a target of its size and format (each pixel the
+// average of its samples)
+@(private)
+vk_resolve_target :: proc(from, to: RenderTarget) {
+	vk_end_rendering()
+	vk_transition(i32(from.id), .TRANSFER_SRC_OPTIMAL)
+	vk_transition(i32(to.id), .TRANSFER_DST_OPTIMAL)
+	src, dst := &vkx.images[from.id - 1], &vkx.images[to.id - 1]
+	assert(src.format == dst.format && src.width == dst.width && src.height == dst.height)
+	region := vk.ImageResolve {
+		srcSubresource = {aspectMask = {.COLOR}, layerCount = 1},
+		dstSubresource = {aspectMask = {.COLOR}, layerCount = 1},
+		extent = {u32(src.width), u32(src.height), 1},
+	}
+	vk.CmdResolveImage(
+		vk_cmd(),
+		src.image,
+		.TRANSFER_SRC_OPTIMAL,
+		dst.image,
+		.TRANSFER_DST_OPTIMAL,
+		1,
+		&region,
+	)
+}
+
+// The most samples per pixel up to `wanted` that targets of both formats and their depth
+// images support, of 2, 4 and 8 (1 if none). The cover_samples of vfx.depth looks assumes
+// the standard sample positions, so without them it's 1.
+@(private)
+vk_target_samples :: proc(wanted: int) -> u8 {
+	limits := vkx.props.limits
+	if !limits.standardSampleLocations {
+		return 1
+	}
+	counts := transmute(u32)(limits.framebufferColorSampleCounts &
+		limits.framebufferDepthSampleCounts)
+	for n := 8; n >= 2; n /= 2 {
+		if n <= wanted && counts & u32(n) != 0 {
+			return u8(n)
+		}
+	}
+	return 1
 }
 
 @(private)
@@ -1386,15 +1431,16 @@ vk_ensure_rendering :: proc(clear: Maybe([4]f32) = nil) {
 	depth: vk.RenderingAttachmentInfo
 	if vkx.depth {
 		if img.depth == 0 {
-			img.depth = vk_create_image(
+			depth := vk_create_image(
 				img.width,
 				img.height,
 				VK_DEPTH_FORMAT,
 				{.DEPTH_STENCIL_ATTACHMENT},
 				.Nearest,
+				img.samples,
 			)
 			img = &vkx.images[vkx.target - 1] // vk_create_image may have moved it
-			img.stale = true
+			img.depth, img.stale = depth, true
 		}
 		vk_transition(img.depth, .DEPTH_ATTACHMENT_OPTIMAL)
 		depth = {

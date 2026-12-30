@@ -86,12 +86,7 @@ glowing :: proc(c: eng.Color) -> [4]f32 {
 }
 
 // An sRGB color as display light, to add after `finish`
-display :: proc(c: eng.Color) -> [4]f32 {return {
-		f32(c.r) / 255,
-		f32(c.g) / 255,
-		f32(c.b) / 255,
-		0,
-	}}
+display :: proc(c: eng.Color) -> [4]f32 {return{f32(c.r) / 255, f32(c.g) / 255, f32(c.b) / 255, 0}}
 
 // ---------------------------------------------------------------------------------------
 // The cave. The ray leaves the room's box through a face (room_hit), but where the room broke
@@ -378,9 +373,15 @@ coral_look :: proc() -> ^fx.Node {
 		fx.saturate(fx.div(component(hit.info, "x"), CORAL_DEPTH - 1)),
 	)
 	light := fx.mul(color, fx.add(0.7, fx.mul(facing, 0.4)))
-	// No depth: the branches overlap at every joint, where the order of their round ends
-	// would show as specks along the edges (see fx.depth)
-	return finish(fx.gate(hit.coverage, with_water(light, ray, hit.t)), hit.coverage)
+	// Tested at its depth, not written: its branches overlap at every joint, and drawn far
+	// to near they blend there (writing depth, they would cut each other along lines that
+	// depth, one value per pixel, can't smooth)
+	return fx.depth(
+		finish(fx.gate(hit.coverage, with_water(light, ray, hit.t)), hit.coverage),
+		hit.t,
+		hit.coverage,
+		write = false,
+	)
 }
 
 // Where the ray meets the round cone of an instanced record (CORAL_RECORD): how far along the
@@ -464,7 +465,14 @@ fan_look :: proc() -> ^fx.Node {
 		radius,
 	)
 	clear := fx.sub(1, component(near, "w"))
-	return fx.add(near, fx.gate(clear, fx.mul(far, clear)))
+	// Tested at the near side of its cup, not written: its glow and lace show what lies
+	// behind them, drawn first
+	return fx.depth(
+		fx.add(near, fx.gate(clear, fx.mul(far, clear))),
+		fx.div(fx.sub(fx.neg(qb), root_disc), qa),
+		meets,
+		write = false,
+	)
 }
 
 // The fan where the ray meets its cup `t` along it (premultiplied: rgb, coverage)

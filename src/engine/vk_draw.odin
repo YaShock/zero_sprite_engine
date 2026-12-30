@@ -21,6 +21,7 @@ VkPipelineKey :: struct {
 	color_blend: bool,
 	float:       bool, // drawing into a half-float target
 	depth:       VkDepthMode,
+	samples:     u8, // the target's samples per pixel (bind_pipeline sets it)
 }
 
 // How a pipeline uses the target's depth image (vk_set_depth)
@@ -35,7 +36,7 @@ VkDepthMode :: enum u8 {
 VkProgram :: struct {
 	fragment:  vk.ShaderModule,
 	instanced: bool,
-	depth:     bool, // writes gl_FragDepth (vfx.depth)
+	depth:     bool, // writes gl_FragDepth and depth (vfx.depth with write)
 	live:      bool,
 }
 
@@ -194,7 +195,7 @@ pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
 	}
 	multisample := vk.PipelineMultisampleStateCreateInfo {
 		sType                = .PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-		rasterizationSamples = {._1},
+		rasterizationSamples = transmute(vk.SampleCountFlags)u32(max(key.samples, 1)),
 	}
 	// raylib's blend modes, the same factors for color and alpha
 	attachment := vk.PipelineColorBlendAttachmentState {
@@ -217,6 +218,18 @@ pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
 	}
 	attachment.srcColorBlendFactor, attachment.dstColorBlendFactor = src, dst
 	attachment.srcAlphaBlendFactor, attachment.dstAlphaBlendFactor = src, dst
+	if key.samples > 1 {
+		// A multisampled layer's image is laid over the screen premultiplied (see
+		// set_layer_samples), so its alpha must be how much each draw covers: blended
+		// draws add theirs, additive ones none
+		#partial switch key.blend {
+		case .Alpha, .Premultiplied:
+			attachment.srcAlphaBlendFactor, attachment.dstAlphaBlendFactor =
+				.ONE, .ONE_MINUS_SRC_ALPHA
+		case .Additive:
+			attachment.srcAlphaBlendFactor, attachment.dstAlphaBlendFactor = .ZERO, .ONE
+		}
+	}
 	blend := vk.PipelineColorBlendStateCreateInfo {
 		sType           = .PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
 		attachmentCount = 1,
@@ -269,6 +282,8 @@ pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
 
 @(private)
 bind_pipeline :: proc(key: VkPipelineKey) {
+	key := key
+	key.samples = vkx.images[vkx.target - 1].samples
 	p := pipeline(key)
 	if p != vkx.bound {
 		vk.CmdBindPipeline(vk_cmd(), .GRAPHICS, p)
@@ -311,7 +326,8 @@ vk_load_program :: proc(source: string) -> (id: u32, err: string, ok: bool) {
 		VkProgram {
 			fragment = make_module(spirv),
 			instanced = instanced,
-			depth = strings.contains(fragment, "gl_FragDepth"),
+			depth = strings.contains(fragment, "gl_FragDepth") &&
+			!strings.contains(fragment, vfx.DEPTH_TEST_ONLY_MARKER),
 			live = true,
 		},
 	)
@@ -342,7 +358,7 @@ VkLookPush :: struct #packed {
 	px:         f32,
 	time:       f32,
 	stride:     i32,
-	camera:     i32, // the 3D camera slot (u_cameras in the Frame block)
+	draw:       i32, // the 3D camera slot (u_cameras in the Frame block) | the target's samples << 8 | premultiplied << 16
 	instances:  [2]i32,
 }
 
@@ -433,7 +449,9 @@ vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: Draw
 		px         = call.px,
 		time       = f32(engine.time),
 		stride     = i32(entry.stride),
-		camera     = i32(call.camera),
+		draw       = i32(
+			call.camera,
+		) | i32(vkx.images[vkx.target - 1].samples) << 8 | (1 << 16 if vkx.blend == .Premultiplied else 0),
 		instances  = {i32(entry.program.instances[0]), i32(entry.program.instances[1])},
 	}
 	vk.CmdPushConstants(cmd, vkx.layout, {.VERTEX, .FRAGMENT}, 0, size_of(push), &push)

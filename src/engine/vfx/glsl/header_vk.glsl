@@ -17,9 +17,12 @@ layout(push_constant) uniform Push {
 	float u_px;       // virtual units per screen pixel
 	float u_time;     // scene time
 	int u_stride;     // vec4s per instance record
-	int u_camera;     // the 3D camera this draw sees through (see header.glsl)
+	int u_draw;       // the 3D camera this draw sees through (see header.glsl) | target's samples << 8 | premultiplied << 16
 	ivec2 u_instances; // instanced looks: first value and values per record in u_data
 };
+#define u_camera (u_draw & 255)
+#define u_samples ((u_draw >> 8) & 255)
+#define u_premultiplied ((u_draw >> 16) & 1)
 
 // This draw call's instance records (see header.glsl)
 layout(std140, set = 0, binding = 0) uniform Instances {

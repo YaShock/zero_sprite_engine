@@ -816,9 +816,17 @@ mask :: proc(color, coverage: Expr, loc := #caller_location) -> ^Node {return or
 // layer's draws then hide what lies behind them, whatever order they are drawn in. Edges
 // still need back-to-front order: a partly covered edge pixel writes its depth too, so
 // something farther drawn after it is hidden there, and the edge shows what was behind it
-// before (a speck where the order is wrong, e.g. where shapes of one look overlap).
-depth :: proc(color, distance, coverage: Expr, loc := #caller_location) -> ^Node {
-	return origin(new_node(.Depth, .Vec4, color, distance, coverage), loc)
+// before (a speck where the order is wrong, e.g. where shapes of one look overlap). On a
+// multisampled layer (eng.set_layer_samples) they don't: the look covers the samples its
+// coverage reaches and draws them as if it covered the whole pixel (cover_samples in
+// glsl/prelude.glsl), and depth decides per sample. With write = false the look is tested at
+// its depth but doesn't write it, for translucent looks (water, glows): hidden behind what is
+// nearer, they don't hide what is drawn after them. On a sorted multisampled layer the looks
+// that write depth are drawn first, in any order, then the rest back to front.
+depth :: proc(color, distance, coverage: Expr, write := true, loc := #caller_location) -> ^Node {
+	n := new_node(.Depth, .Vec4, color, distance, coverage)
+	n.count[0] = 0 if write else 1
+	return origin(n, loc)
 }
 
 Light :: struct {

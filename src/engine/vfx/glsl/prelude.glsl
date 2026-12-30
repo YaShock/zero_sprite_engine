@@ -19,6 +19,59 @@ float depth_value(float t, float coverage) {
 	return coverage > 0.0 ? t / (t + 1.0) : 1.0;
 }
 
+// Sample s of n's position from the pixel's center (Vulkan's standard sample locations, in
+// framebuffer coordinates: y down, as dFdy)
+vec2 sample_offset(int n, int s) {
+	if (n == 2) {
+		return s == 0 ? vec2(0.25, 0.25) : vec2(-0.25, -0.25);
+	}
+	if (n == 4) {
+		const vec2 at4[4] = vec2[](vec2(0.375, 0.125), vec2(0.875, 0.375), vec2(0.125, 0.625), vec2(0.625, 0.875));
+		return at4[s] - 0.5;
+	}
+	const vec2 at8[8] = vec2[](vec2(0.5625, 0.3125), vec2(0.4375, 0.6875), vec2(0.8125, 0.5625), vec2(0.3125, 0.1875),
+		vec2(0.1875, 0.8125), vec2(0.0625, 0.4375), vec2(0.6875, 0.9375), vec2(0.9375, 0.0625));
+	return at8[s] - 0.5;
+}
+
+// The color of a vfx.depth look. Drawn into a multisampled image (u_samples > 1), the look
+// covers as many samples as its coverage says (rounded), those farthest along the way the
+// coverage grows across the pixel (its derivatives), so an edge covers the samples on its
+// side, two looks meeting along an edge cover the two halves, and a line thinner than a
+// pixel keeps its weight. Those samples get the color as if the look covered the whole
+// pixel (its alpha, and its rgb when premultiplied, divided by the coverage), so resolving
+// the image gives the edge back, and depth decides per sample which look shows: edges come
+// out right in any order. Elsewhere the color stays as it is.
+vec4 cover_samples(vec4 color, float coverage) {
+	int n = u_samples;
+	if (n <= 1) {
+		gl_SampleMask[0] = -1;
+		return color;
+	}
+	float c = clamp(coverage, 0.0, 1.0);
+	vec2 g = vec2(dFdxFine(c), dFdyFine(c)); // before any branch, where its neighbors run too
+	int k = int(c * float(n) + 0.5);
+	if (k <= 0 || k >= n) {
+		// None or all: most pixels of a quad, outside the look or inside it
+		gl_SampleMask[0] = k <= 0 ? 0 : -1;
+		return k <= 0 ? color : u_premultiplied != 0 ? color / max(c, 1e-3) : vec4(color.rgb, color.a / max(c, 1e-3));
+	}
+	int mask = 0;
+	for (int s = 0; s < n; s++) {
+		// Its rank: how many samples lie farther along g (ties by index)
+		float v = dot(g, sample_offset(n, s));
+		int rank = 0;
+		for (int r = 0; r < n; r++) {
+			float w = dot(g, sample_offset(n, r));
+			rank += (w > v || (w == v && r < s)) ? 1 : 0;
+		}
+		mask |= rank < k ? 1 << s : 0;
+	}
+	gl_SampleMask[0] = mask;
+	float scale = 1.0 / max(c, 1e-3);
+	return u_premultiplied != 0 ? color * scale : vec4(color.rgb, color.a * scale);
+}
+
 // The k-th parameter slot (param_array values are read by index), and the four slots from
 // k on (k a multiple of 4).
 float pget(int k) {

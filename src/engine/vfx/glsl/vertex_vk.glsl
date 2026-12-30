@@ -15,7 +15,7 @@ layout(push_constant) uniform Push {
 	float u_px;
 	float u_time;
 	int u_stride; // vec4s per record: 3 + the look's parameter vec4s
-	int u_camera;
+	int u_draw;
 	ivec2 u_instances; // first value and values per record of the instance records in u_data
 };
 layout(std140, set = 0, binding = 0) uniform Instances {

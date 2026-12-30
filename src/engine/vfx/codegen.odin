@@ -24,7 +24,17 @@ Program :: struct {
 	instances: [2]int, // instanced looks: first value and values per record of the instance records in the data texture; {0, 0} = not instanced
 	layer:     int, // the buffer layer the look samples (vfx.layer_sample); -1 = none
 	layer2:    int, // a second one it samples (u_layer2); -1 = none
+	depth:     DepthUse, // how a depth layer's depth sees it (vfx.depth)
 }
+
+DepthUse :: enum u8 {
+	None, // tested at z = 0 on a depth layer (always passes), never written
+	Test, // tested at its depth, not written (vfx.depth with write = false)
+	Write, // tested at its depth and written
+}
+
+// The line a look tested at its depth but not writing it has in its source, for the renderer
+DEPTH_TEST_ONLY_MARKER :: "// depth: tested, not written\n"
 
 @(private)
 Gen :: struct {
@@ -34,7 +44,7 @@ Gen :: struct {
 	animated: bool,
 	layer:    int, // see Program
 	layer2:   int, // see Program
-	depth:    bool, // writes gl_FragDepth (vfx.depth)
+	depth:    DepthUse, // writes gl_FragDepth (vfx.depth), and whether its depth is written
 }
 
 // Inputs of an instanced look, from vertex_instanced.glsl
@@ -105,6 +115,9 @@ compile :: proc(root: Expr, allocator := context.allocator, bake_constants := fa
 	if g.layer2 >= 0 {
 		fmt.sbprintf(&sb, "uniform sampler2D u_layer2; // samples layer %d too\n", g.layer2)
 	}
+	if g.depth == .Test {
+		strings.write_string(&sb, DEPTH_TEST_ONLY_MARKER)
+	}
 	strings.write_string(&sb, PRELUDE)
 	strings.write_string(&sb, strings.to_string(g.funcs))
 	to_rgba := [Type]string {
@@ -123,7 +136,7 @@ compile :: proc(root: Expr, allocator := context.allocator, bake_constants := fa
 `,
 		"v_local" if instanced else "(fragTexCoord - 0.5) * u_extent",
 		// As far as can be wherever the look doesn't say, on every path
-		"\tgl_FragDepth = 1.0;\n" if g.depth else "",
+		"\tgl_FragDepth = 1.0;\n" if g.depth != .None else "",
 		strings.to_string(locals.sb),
 		fmt.tprintf(to_rgba[r.type], value),
 	)
@@ -138,6 +151,7 @@ compile :: proc(root: Expr, allocator := context.allocator, bake_constants := fa
 			w.instances,
 			g.layer,
 			g.layer2,
+			g.depth,
 		},
 		allocator,
 	)
@@ -321,6 +335,7 @@ clone_program :: proc(prog: Program, allocator := context.allocator) -> Program 
 		instances = prog.instances,
 		layer     = prog.layer,
 		layer2    = prog.layer2,
+		depth     = prog.depth,
 	}
 	copy(out.defaults, prog.defaults)
 	for s, i in prog.params {
@@ -660,9 +675,10 @@ node_code :: proc(
 	case .Mask:
 		body = fmt.tprintf("%s * vec4(1.0, 1.0, 1.0, %s)", args[0], args[1])
 	case .Depth:
-		g.depth = true
+		// One look has one root, so one vfx.depth
+		g.depth = .Write if n.count[0] == 0 else .Test
 		fmt.sbprintf(sb, "gl_FragDepth = depth_value(%s, %s); ", args[1], args[2])
-		body = args[0]
+		body = fmt.tprintf("cover_samples(%s, %s)", args[0], args[2])
 	case .Lit:
 		// Surface normal from central differences of the height field.
 		h := c[1]

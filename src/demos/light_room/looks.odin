@@ -765,7 +765,12 @@ finish_object :: proc(
 		if effects.haze {
 			light = fx.mul(light, haze_through(t)) // the air's own light is the room's
 		}
-		return fx.depth(reflected(fx.gate(coverage, light), coverage, ray, loc), t, coverage, loc)
+		return fx.depth(
+			reflected(fx.gate(coverage, light), coverage, ray, loc),
+			t,
+			coverage,
+			loc = loc,
+		)
 	}
 	if effects.haze {
 		light = with_haze(light, ray, t)
@@ -774,7 +779,7 @@ finish_object :: proc(
 		finish(fx.gate(coverage, with_water(light, ray, t)), coverage, loc),
 		t,
 		coverage,
-		loc,
+		loc = loc,
 	)
 }
 

@@ -375,7 +375,8 @@ jet_look :: proc() -> ^fx.Node {
 	)
 	light = fx.add(light, wet_sheen(ray, normal, fx.mul(fx.sub(1, foam), 0.12)))
 	light = with_water(light, ray, t)
-	return fx.depth(finish(fx.gate(coverage, light), alpha), t, coverage)
+	// Tested at its depth, not written: seen through, it hides nothing drawn after it
+	return fx.depth(finish(fx.gate(coverage, light), alpha), t, coverage, write = false)
 }
 
 // Drops of spray, one instanced quad each (records of DROP_RECORD: quad | a.xyz, radius |
@@ -403,7 +404,13 @@ drops_look :: proc() -> ^fx.Node {
 	light := shade(surface, [4]f32{1, 1, 1, 1}, f32(-1), nil)
 	light = fx.sum(light, fx.mul(surface.albedo, WATER_SCATTER), wet_sheen(ray, normal, 0.6))
 	light = with_water(light, ray, t)
-	return finish(fx.gate(coverage, light), fx.mul(coverage, 0.85))
+	// Tested at its depth, not written: seen through, it hides nothing drawn after it
+	return fx.depth(
+		finish(fx.gate(coverage, light), fx.mul(coverage, 0.85)),
+		t,
+		coverage,
+		write = false,
+	)
 }
 
 // ---------------------------------------------------------------------------------------

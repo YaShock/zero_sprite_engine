@@ -83,6 +83,8 @@ Layer :: struct {
 	capture:    RenderTarget, // the bloom's copy of the screen
 	camera:     int, // the 3D camera its looks see through (set_layer_camera)
 	depth:      bool, // its draws test and write depth (set_layer_depth)
+	samples:    int, // > 1: drawn into a multisampled image (`multi`), resolved into `image` (set_layer_samples)
+	multi:      RenderTarget,
 }
 
 @(private)
@@ -155,6 +157,29 @@ load_layer_target :: proc(layer: ^Layer, w, h: i32) -> RenderTarget {
 	return gfx_load_target(w, h, layer.buffer || layer.precise)
 }
 
+// Draws the layer multisampled (`samples` per pixel: 2, 4 or 8, as many as the GPU supports
+// up to it; <= 1 turns it off), for depth layers (set_layer_depth) whose looks end in
+// vfx.depth: each such look covers the samples its coverage reaches, as if it covered the
+// whole pixel there, and depth is tested per sample, so their edges come out right whatever
+// order they're drawn in, and the layer needs no sorting for them. Other looks blend into
+// every sample as before, so translucent ones still go back to front, after what they show.
+// The layer is drawn into an image like an out-of-focus one (set_layer_resolution, whose
+// divisor it can have too): starting transparent, resolved (each pixel the average of its
+// samples) and laid over the scene with premultiplied blending. Its depth is its own.
+set_layer_samples :: proc(z_index: int, samples: int) {
+	layer := &scene.layers[z_index]
+	layer.samples = gfx_target_samples(samples) if samples > 1 else 1
+	if layer.divisor <= 1 {
+		layer.opacity = 1 // laid over as it is (set_layer_resolution sets it otherwise)
+	}
+}
+
+// The samples per pixel a layer is drawn with (set_layer_samples; 1 if it isn't
+// multisampled, or the GPU can't)
+layer_samples :: proc(z_index: int) -> int {
+	return max(scene.layers[z_index].samples, 1)
+}
+
 // Makes a layer a buffer: its entities are drawn into an image (`divisor` times smaller than
 // the screen, half-float color, starting at 0) that is never shown; looks read it with
 // vfx.layer_sample. For values that many draws add up before a look uses them, e.g. a
@@ -193,7 +218,7 @@ layer_texture :: proc(z_index: int) -> Texture {
 @(private)
 render_layer_images :: proc(camera: Camera2D) {
 	for &layer, z in scene.layers {
-		if (layer.divisor <= 1 && !layer.buffer) || layer.bloom {
+		if (layer.divisor <= 1 && layer.samples <= 1 && !layer.buffer) || layer.bloom {
 			continue
 		}
 		// A layer with nothing visible would only add a cleared image
@@ -207,7 +232,7 @@ render_layer_images :: proc(camera: Camera2D) {
 		if layer.empty && (!layer.buffer || layer.cleared) {
 			continue // a buffer that is read must at least be cleared
 		}
-		div := f32(layer.divisor)
+		div := f32(max(layer.divisor, 1))
 		w := i32(math.ceil(engine.width * engine.viewport.scale / div))
 		h := i32(math.ceil(engine.height * engine.viewport.scale / div))
 		if layer.image.id == 0 ||
@@ -218,7 +243,19 @@ render_layer_images :: proc(camera: Camera2D) {
 			}
 			layer.image = load_layer_target(&layer, w, h)
 		}
-		gfx_begin_target(layer.image)
+		target := layer.image
+		if layer.samples > 1 && !layer.empty {
+			if layer.multi.id == 0 ||
+			   layer.multi.texture.width != w ||
+			   layer.multi.texture.height != h {
+				if layer.multi.id != 0 {
+					gfx_unload_target(layer.multi)
+				}
+				layer.multi = gfx_load_target(w, h, layer.buffer || layer.precise, layer.samples)
+			}
+			target = layer.multi
+		}
+		gfx_begin_target(target)
 		gfx_clear({0, 0, 0, 0})
 		layer.cleared = layer.empty
 		if layer.empty {
@@ -238,6 +275,9 @@ render_layer_images :: proc(camera: Camera2D) {
 		engine.px_factor = 1
 		gfx_end_mode2d()
 		gfx_end_target()
+		if target.id != layer.image.id {
+			gfx_resolve_target(target, layer.image)
+		}
 		if layer.soften > 0 {
 			soften_image(&layer)
 		}
@@ -514,7 +554,7 @@ render_entities :: proc(camera: Camera2D) {
 			flush_batches()
 			draw_bloom(&layer, camera)
 			begin_batching(&scene_batcher)
-		case layer.divisor > 1:
+		case layer.divisor > 1 || layer.samples > 1:
 			// Drawn before the frame (render_layer_images); it covers the whole screen, so
 			// nothing drawn after it could join a group before it anyway
 			if layer.image.id != 0 && !layer.empty {
@@ -562,6 +602,14 @@ batch_layer :: proc(b: ^Batcher, z: int) {
 					scene.entities[b].sort_key \
 				)},
 		)
+		if layer.depth && layer.samples > 1 {
+			// The looks that write depth first: their edges come out right in any order
+			// (set_layer_samples), and the rest, back to front, show what lies behind them
+			slice.stable_sort_by(
+				ids,
+				proc(a, b: int) -> bool {return writes_depth(a) && !writes_depth(b)},
+			)
+		}
 	}
 	for id in ids {
 		e := &scene.entities[id]
@@ -571,6 +619,13 @@ batch_layer :: proc(b: ^Batcher, z: int) {
 		assert(e.drawable != nil, "Entity drawable cannot be nil!")
 		batch_entity(b, e)
 	}
+}
+
+// Whether an entity's look writes depth on a depth layer (vfx.depth with write)
+@(private)
+writes_depth :: proc(id: int) -> bool {
+	m, ok := scene.entities[id].drawable.(Material)
+	return ok && shader_cache.entries[m.shader].program.depth == .Write
 }
 
 @(private)

@@ -99,8 +99,21 @@ gfx_color_blend :: proc(on: bool) {
 // A color target of w × h pixels, filtered bilinearly: 8-bit, or half-float with `float`
 // (light that adds up without rounding to 1/255, values beyond 0..1)
 @(private)
-gfx_load_target :: proc(w, h: i32, float: bool) -> RenderTarget {
-	return vk_load_target(w, h, float)
+gfx_load_target :: proc(w, h: i32, float: bool, samples := 1) -> RenderTarget {
+	return vk_load_target(w, h, float, u8(samples))
+}
+
+// Each pixel of a multisampled target, the average of its samples, into a target of its size
+@(private)
+gfx_resolve_target :: proc(from, to: RenderTarget) {
+	vk_resolve_target(from, to)
+}
+
+// The samples per pixel targets get when `wanted` are asked for: the most the GPU supports
+// up to it (2, 4 or 8), 1 if none
+@(private)
+gfx_target_samples :: proc(wanted: int) -> int {
+	return int(vk_target_samples(wanted))
 }
 
 @(private)

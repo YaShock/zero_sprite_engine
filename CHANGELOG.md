@@ -10,7 +10,55 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Send 3D lights once per frame in the frame block
+## Draw depth layers multisampled so their edges need no sorting
+
+A depth layer's edge pixels write depth too, so until now it still needed back-to-front order for its edges, and Light Room split its objects into buckets between the letters, the jet and the plants in depth, one draw each. Depth layers can now be multisampled, which makes edges right in any order:
+
+- `set_layer_samples(z, n)` (`entity.odin`; 2, 4 or 8, as many as the GPU supports, `gfx_target_samples`) draws the layer like a resolution layer of divisor 1 (or its own) into a multisampled image with a multisampled depth image (`Layer.multi`), resolved into the layer's image (`gfx_resolve_target`, `vk_resolve_target`) and laid over the screen premultiplied. Pipelines take the target's sample count (`VkPipelineKey.samples`), with alpha factors that keep the image premultiplied.
+- `vfx.depth`'s color goes through the prelude's `cover_samples`: on a multisampled target it covers `round(coverage · samples)` samples, those farthest along the coverage's derivatives (the standard sample locations), and divides the color by the coverage. The push constants' camera slot became `u_draw` (camera, samples, premultiplied), so the push constants are now full (160 bytes).
+- `vfx.depth(..., write = false)` makes a look tested at its depth without writing it (`Program.depth` is `.Test`, the source carries `DEPTH_TEST_ONLY_MARKER`), for translucent looks. On a sorted multisampled depth layer, `batch_layer` draws the depth writers first, then the rest back to front.
+- Light Room's objects and reflection layers have 8 samples (`ROOM_SAMPLES`; 1 = off), so its objects are one instanced draw per view: 22 draw calls per frame → 17. The water, drops, jet, fans and corals are tested without writing depth (the corals' branches overlap at every joint, and written they showed aliased lines where they cross).
+- Fixed: creating a target's depth image could leave a stale pointer to the target's image (the images array grows), which crashed in Light Room's deep scene once the reflection layer had its own image.
+- Frames: Light Room with `ROOM_SAMPLES=1` is identical to before in its three scenes. With 8 samples, edges are quantized to eighths: pixels differing by more than 2% are 7.5, 0.9 and 23.6 per scene (4 samples: 24, 11 and 61), and at most 25 in the flood at five times. Drawing the objects layer unsorted changed 75, 130 and 15 pixels without multisampling and 0, 27 and 0 with it (the flood's from translucent looks). Crossings inside one pixel are still aliased. The other demos' frames are identical. Validation is clean in Light Room's scenes, `editor --check` passes, and every demo and the editor type-check, also for Windows.
+
+Measured alternately with 54eb4dc in one session, headless on the NVIDIA GPU, three rounds; the tables leave out the first round, since the new code's first run compiled every shader again (the header and prelude changed: 257 ms in Breakout, 356 ms in the stress test, up to 73 ms each), which raised its `render` (stress test 3.77 ms) and startup. The rounds below are old then new, then new then old. The GPU clock hit the new runs in both: every look of Breakout, Galcon and tower defense took 1.5–2× as long, the trivial ones as much as the others, whereas the first round's new run matched the old one (Breakout 0.92 against 0.93 ms, tower defense 0.48 against 0.48). Short runs afterwards with the clock logged (12 s, alternately, twice each; the GPU between P8 at 300–400 MHz and P5 at 750 MHz) agree with the first round: Breakout 0.80 and 0.84 ms against 0.87 and 1.22, tower defense 0.46 and 0.44 against 0.41 and 0.42.
+
+Startup is higher only because the manifests held both versions of the prelude from development, compiled until they drop out (Breakout 72 entries, 36 used).
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 72.2 | 13.99 / 21.96 / 37.10 | 3 | 1.80 | 96% | 39 | 0 (72 from manifest in 12 ms) |
+| Tower defense | 57.3 | 17.21 / 23.29 / 33.18 | 0 | 1.00 | 92% | 53 | 0 (84 from manifest in 15–16 ms) |
+| Galcon | 53.2 | 19.19 / 22.57 / 28.87 | 0 | 2.52 | 93% | 34 | 0 (58 from manifest in 8–9 ms) |
+| AlgoGame | 48.2 | 20.86 / 28.87 / 50.23 | 3 | 3.01 | 96% | 71 | 0 (48 from manifest in 7 ms) |
+| Light Room | 36.8 | 26.37 / 36.13 / 51.18 | 0 | 3.52 | 98% | 220 | 0 (34 from manifest in 17–19 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.94 ms, `brick_look` 0.69 ms; Tower defense: `enemy_look` 0.42 ms, `terrain_look` 0.20 ms; Galcon: `space_look` 1.79 ms, `planet_look` 0.61 ms; AlgoGame: `unless_hidden` 0.63 ms, `jelly_look` 0.57 ms, `light_splats_look` 0.57 ms; Light Room: `object_look` 0.84 ms, `logo_look` 0.72 ms, `cables_look` 0.61 ms.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 71.8 → 72.2 | 0.92 → 1.80 (+95%) | 0.135 → 0.135 | 0.198 → 0.279 (+42%) | 12.55 → 12.43 (-1%) | 32 → 39 (+20%) |
+| Tower defense | 59.3 → 57.3 (-3%) | 0.49 → 1.00 (+107%) | 0.057 → 0.056 (-2%) | 0.314 → 0.350 (+12%) | 14.24 → 15.16 (+6%) | 47 → 53 (+13%) |
+| Galcon | 56.2 → 53.2 (-5%) | 1.13 → 2.52 (+122%) | 0.174 → 0.165 (-6%) | 0.381 → 0.417 (+10%) | 15.25 → 16.45 (+8%) | 31 → 34 (+11%) |
+| Stress test | 36.4 → 35.8 (-2%) | 2.98 → 3.75 (+26%) | 0.357 → 0.339 (-5%) | 2.034 → 2.071 (+2%) | 24.12 → 24.61 (+2%) | 66 → 75 (+15%) |
+| AlgoGame | 47.5 → 48.2 (+2%) | 3.09 → 3.01 (-3%) | 2.040 → 1.998 (-2%) | 0.957 → 0.943 (-1%) | 16.89 → 16.62 (-2%) | 70 → 71 (+1%) |
+| Light Room | 34.4 → 36.8 (+7%) | 4.69 → 3.52 (-25%) | 1.869 → 1.859 (-1%) | 0.714 → 0.516 (-28%) | 25.61 → 23.89 (-7%) | 223 → 220 (-1%) |
+
+Light Room's GPU time per run: 3.19 (old) and 3.41 (new) in the first round, 5.83 and 3.60 in the second, 3.44 (new) and 3.54 (old) in the third, so the multisampled objects cost about what the buckets saved: `object_look` 1.15 → 0.79 ms (7 draws → 2), while `cables_look`, the first look drawn into the multisampled image, went 0.11 → 0.61 ms (the cost of the bigger image and its clear lands there). Its `render` is 18–28% lower with fewer draws to batch. Headless runs with 1, 4 and 8 samples put the objects' multisampling at about 5% of Light Room's GPU time (3.27–3.33, 3.43–3.56 and 3.47–3.86 ms).
+
+Stress test, the average of two runs (54eb4dc in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.7 | 20.9 (21.7) | 25.6 (36.3) |
+| 2. animated | 800 | 12.7 | 26.0 (27.3) | 33.8 (35.5) |
+| 3. movers and lights | 1,160 | 8.4 | 29.6 (28.9) | 35.7 (35.7) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 30.5 (27.6) | 34.6 (34.7) |
+| 5. double load | 1,860 | 19.6 | 34.7 (32.1) | 47.8 (40.8) |
+
+Over the whole run: draw calls per frame 599 → 591; GPU 2.98 → 3.75 ms (the GPU's clock, as above; 2.46 against 2.51 ms in the first round).
+
+## 54eb4dc — Send 3D lights once per frame in the frame block
 
 Light Room's 24 lights (192 values) were a parameter array that the game copied into every lit entity every frame, so each lit look's instance record carried them (48 vec4s).
 
