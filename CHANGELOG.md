@@ -10,7 +10,52 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Preview 3D looks in the editor through an orbit camera
+## Color 3D surfaces with 2D looks
+
+Any 2D look can now be the material of a 3D surface (phase 2 of `docs/3D_TRANSITION.md`, "2D looks as surface materials").
+
+- `vfx.surface(look, p, pixel)` evaluates a 2D look at `p`, the surface's coordinates, as `at` does, with its anti-aliasing made for pixels `pixel` look units wide: the prelude's `fill_aa` (and so `fill`, `stroke`, `glow`), `px()` and `shatter`'s edges read a macro, `LOOK_PX`, which the prelude defines as `u_px`. A look with a `surface` defines it first as `u_px * px_scale`, with a global `px_scale` set around each call (and saved and restored by a surface inside another's look), so other looks compile to the same code. The camera nodes keep the screen's `u_px`.
+- `vfx.surface_pixel(distance, normal, dir)` gives the width of a screen pixel on a surface hit at `distance` along the camera ray, wider where the ray grazes it (at most 4 times), and `vfx.triplanar(look, pos, normal, scale, pixel, sharpness)` projects a look along the three axes of a shape's own space and blends the projections by the normal, each computed only where its weight (weights under 5% dropped) isn't 0, so a face pays for one look and an edge for two. All three are in the look scripts' builtins.
+- The looks of `at` and `surface` are now functions `look_<k>(vec2 p)` of straight-line locals like `main` (`emit_look`), called with a position computed as a local, instead of `n<id>` functions in which every use of a shared node calls it again. So a look seen through `at` computes its shared parts once (tower defense's golems mirror their figure this way: `enemy_look` takes 0.023–0.032 ms instead of 0.088, with identical frames), and `at` and `surface` work inside a shape (a 2D look displacing a 3D surface).
+- The editor's new preset `textured_3d` puts running-bond bricks on a rounded block with a dome melted onto it, through `triplanar` and `surface_pixel`.
+- Frames are identical in every demo (Light Room's three scenes and the stress test outside their text). `editor --check` passes with the new preset, a scratch look with a surface inside a shape, a surface inside a surface's look and an `at` inside `lit` draws as expected, and every demo and the editor type-check, also for Windows.
+
+Measured alternately with efd94c7 in one session, headless on the NVIDIA GPU, in the order old, new, new, old.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 73.8 | 13.09 / 21.93 / 32.98 | 8 | 0.67 | 95% | 53 | 0 (108 from manifest in 20–22 ms) |
+| Tower defense | 55.3 | 17.33 / 29.85 / 42.55 | 5 | 0.16 | 94% | 78 | 0 (126 from manifest in 27–30 ms) |
+| Galcon | 55.8 | 17.30 / 28.29 / 38.32 | 3 | 0.70 | 94% | 50 | 0 (87 from manifest in 16 ms) |
+| AlgoGame | 48.0 | 20.49 / 26.81 / 47.53 | 2 | 1.62 | 95% | 102 | 0 (72 from manifest in 14–16 ms) |
+| Light Room | 34.8 | 28.27 / 39.34 / 85.84 | 1 | 2.21 | 98% | 291 | 0 (68 from manifest in 46–51 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.36 ms, `brick_look` 0.25 ms; Tower defense: `tree_look` 0.04 ms, `boulder_look` 0.03 ms; Galcon: `space_look` 0.50 ms, `planet_look` 0.17 ms; AlgoGame: `unless_hidden` 0.40 ms, `light_splats_look` 0.31 ms, `jelly_look` 0.27 ms; Light Room: `object_look` 0.57 ms, `logo_look` 0.45 ms, `room_look` 0.37 ms.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 75.2 → 73.8 (-2%) | 0.69 → 0.67 (-2%) | 0.158 → 0.162 (+3%) | 0.180 → 0.185 (+3%) | 11.85 → 12.03 (+2%) | 36 → 53 (+45%) |
+| Tower defense | 57.6 → 55.3 (-4%) | 0.23 → 0.16 (-30%) | 0.068 → 0.075 (+10%) | 0.252 → 0.265 (+5%) | 15.23 → 16.06 (+5%) | 55 → 78 (+41%) |
+| Galcon | 56.8 → 55.8 (-2%) | 0.74 → 0.70 (-5%) | 0.199 → 0.199 | 0.306 → 0.319 (+4%) | 15.61 → 15.96 (+2%) | 37 → 50 (+35%) |
+| Stress test | 34.9 → 34.9 | 1.88 → 1.78 (-5%) | 0.426 → 0.420 (-1%) | 2.236 → 2.254 (+1%) | 24.98 → 24.98 | 81 → 125 (+54%) |
+| AlgoGame | 47.4 → 48.0 (+1%) | 1.60 → 1.62 (+1%) | 2.282 → 2.288 | 0.735 → 0.745 (+1%) | 16.70 → 16.38 (-2%) | 87 → 102 (+17%) |
+| Light Room | 34.9 → 34.8 | 2.46 → 2.21 (-10%) | 2.072 → 2.064 | 0.524 → 0.534 (+2%) | 25.02 → 25.10 | 270 → 291 (+8%) |
+
+Tower defense's GPU time fell with its golems (`enemy_look`, see above); its other looks moved with the clock. Light Room's shaders changed only in the macro's name, and its unchanged looks dropped as much as the rest (`logo_look` 0.50 → 0.45 ms on average), so its 10% is the clock. Startup is higher because every shader's source changed (the prelude did): the worktree of efd94c7 started with an empty manifest, which holds only the sources it uses, while this tree's manifests keep two earlier versions of each source, compiled at startup, until they go unused for five runs (tower defense 126 entries, 42 used).
+
+Stress test, the average of two runs (efd94c7 in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 19.0 | 24.7 (24.8) | 30.2 (35.0) |
+| 2. animated | 800 | 14.3 | 26.9 (27.1) | 33.3 (39.5) |
+| 3. movers and lights | 1,160 | 9.5 | 29.0 (28.8) | 43.1 (39.0) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 29.7 (29.1) | 36.3 (34.2) |
+| 5. double load | 1,860 | 21.5 | 32.5 (32.1) | 48.9 (45.0) |
+
+Over the whole run: draw calls per frame 605 → 604; GPU 1.88 → 1.78 ms.
+
+## efd94c7 — Preview 3D looks in the editor through an orbit camera
 
 - Look scripts read the camera: `camera_origin`, `camera_dir` and `camera_pixel` are in `BUILTINS`.
 - The editor treats a look whose shader reads the camera (`u_cameras`) as a 3D look and shows it through an orbit camera around the origin, which it puts in camera slot 0 every frame (`set_preview_camera`), centered on the preview and seeing 58° over the look's height: drag in the preview to turn it, ctrl+wheel to move it nearer or farther (3.2 m to start), right-click to put it back. The preview's info line shows the camera's distance and the controls.

@@ -52,7 +52,7 @@ The engine provides the building blocks (ray-cast nodes, parameter arrays, buffe
 
 10. **Threads and large worlds.** There is one global scene and no job system, so generating chunks in the background has nowhere to run. Positions are f32, so large worlds would need the origin shifted from time to time.
 
-11. **Tools and text.** The editor previews 2D looks only: no 3D viewport or orbit camera. Text is raylib's bitmap font, with no world-space text.
+11. **Tools and text.** The editor previews 2D looks only: no 3D viewport or orbit camera. Text is raylib's bitmap font, with no world-space text. *Done in phase 2:* the editor shows looks that read the camera through an orbit camera (see "Progress on phase 2").
 
 ### Design decisions to make first
 
@@ -180,9 +180,10 @@ Phase 2 gives the look language a 3D domain. Done:
 
 - **A 3D preview in the editor** (`src/tools/editor/editor.odin`). The look scripts read the camera (`camera_origin`, `camera_dir`, `camera_pixel`), and a look that does is seen through an orbit camera around the origin, which the editor puts in camera slot 0 every frame, centered on the preview: drag to turn it, ctrl+wheel to move it nearer or farther, right-click to put it back. The `shapes_3d` preset no longer builds its own ray. The editor also opens a script given on the command line.
 
+- **2D looks as surface materials** (`vfx.surface`, `triplanar`, `surface_pixel`), the "mixing the two" step above. `surface(look, p, pixel)` evaluates any 2D look at a surface's coordinates and anti-aliases it for the size of a screen pixel there, so bricks far away or seen edge-on blur instead of shimmering; `triplanar` projects a look along the three axes of a shape's own space and blends by its normal, computing a projection only where it shows; `surface_pixel` gives a pixel's width from the march's distance and the angle the ray meets the surface. The prelude's anti-aliasing reads a macro, `LOOK_PX`, which stays the screen pixel in every look without a surface, so 2D looks compile to the same code. The looks of `at` and `surface` are now straight-line functions with their position computed by the caller, so a look used through `at` no longer computes its shared parts several times, and a 2D look can displace a shape (a surface inside the shape). The editor's `textured_3d` preset puts the brick wall on a rounded block with a dome. Coordinates from the primitives themselves (a sphere's latitude and longitude, a cylinder's angle and height) are left for when a game needs them; triplanar covers any shape.
+
 Next:
 
-- **2D looks as surface materials**: a shape's surface given a uv (planar, triplanar or from the primitive) so that any 2D look colors it, the "mixing the two" step above.
 - **Shadows and occlusion from the shapes themselves**: soft shadows marched against a shape (`shape_at` along the ray to the light) where Light Room now uses capsules.
 - **Light culling** (from phase 1). A light buffer in a storage buffer, with the lights culled per screen tile or cluster, for more lights than a uniform block holds and looks that loop only over the lights near them (Light Room's light masks per object do this by hand). It waits for scenes with many lights: Light Room's first scene has five that each reach the whole room, and the deep scene nine short-range ones.
 

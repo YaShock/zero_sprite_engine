@@ -48,6 +48,8 @@ Gen :: struct {
 	shapes:   map[^Node]^ShapeFunction, // the shapes evaluated by march, shape_normal, shape_at
 	varies:   map[^Node]bool, // whether a node depends on point3() (see varies_with_point)
 	in_shape: bool, // emitting a shape's function: point3() is its parameter q
+	surface:  bool, // has a surface node: LOOK_PX scales with px_scale (see compile)
+	looks:    map[^Node]int, // looks evaluated elsewhere by at and surface: look_<id>(vec2 p)
 }
 
 // A shape's GLSL function `float shape_<id>(vec3 q, ...)`, and its march and normal (see
@@ -132,6 +134,11 @@ compile :: proc(root: Expr, allocator := context.allocator, bake_constants := fa
 	}
 	if g.depth == .Test {
 		strings.write_string(&sb, DEPTH_TEST_ONLY_MARKER)
+	}
+	if g.surface {
+		// The pixel size the prelude's anti-aliasing uses, changed while a surface's look is
+		// computed (other looks keep the prelude's LOOK_PX, u_px)
+		strings.write_string(&sb, "float px_scale = 1.0;\n#define LOOK_PX (u_px * px_scale)\n")
 	}
 	strings.write_string(&sb, PRELUDE)
 	strings.write_string(&sb, strings.to_string(g.funcs))
@@ -424,8 +431,9 @@ literal :: proc(value: [4]f32, type: Type) -> string {
 }
 
 // Emits the GLSL function for `n` (after its children) and returns its index: `T n<id>(vec2 p)`,
-// for the subtrees that are evaluated at other positions (`at`, `lit`, `shatter`). Inside
-// a function, a child used twice is called twice; main avoids that (see emit_local).
+// for the subtrees that are evaluated at other positions (`lit`, `shatter`). Inside a
+// function, a child used twice is called twice; main avoids that (see emit_local), and so do
+// the looks of `at` and `surface` (emit_look).
 @(private)
 emit :: proc(g: ^Gen, n: ^Node) -> int {
 	if id, ok := g.ids[n]; ok {
@@ -460,6 +468,10 @@ emit :: proc(g: ^Gen, n: ^Node) -> int {
 		return id
 	}
 	for i in 0 ..< n.nargs {
+		if i == 0 && (n.op == .At || n.op == .Surface) {
+			c[0] = emit_look(g, n.args[0]) // look_<id>, straight-line
+			continue
+		}
 		c[i] = emit(g, n.args[i])
 		args[i] = fmt.tprintf("n%d(p)", c[i])
 	}
@@ -483,7 +495,8 @@ emit :: proc(g: ^Gen, n: ^Node) -> int {
 // Straight-line evaluation at p, for main: every node is computed once into a local
 // (t<k>), however many parents use it. A gate's value is computed inside its `if`, and the
 // locals made there are forgotten after it. Nodes that evaluate a child at other positions
-// call their function (see emit).
+// call their function (see emit; emit_look for at and surface, whose position is a local).
+// The same form makes the functions of shapes (emit_shape) and of looks (emit_look).
 @(private)
 Locals :: struct {
 	sb:    strings.Builder,
@@ -500,8 +513,31 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 	type := GLSL_TYPE[n.type]
 	name: string
 	#partial switch n.op {
-	case .At, .Lit, .LitScene, .Shatter:
-		assert(!g.in_shape, "vfx: at, lit, lit_scene and shatter can't depend on a shape's point")
+	case .At, .Surface:
+		// The look is a function of its position, which is a local like any other value
+		look := emit_look(g, n.args[0])
+		pos := emit_local(g, l, n.args[1])
+		if n.op == .At {
+			name = fmt.tprintf("t%d", l.count)
+			fmt.sbprintf(&l.sb, "\t%s %s = look_%d(%s);\n", type, name, look, pos)
+		} else {
+			pixel := emit_local(g, l, n.args[2])
+			name = fmt.tprintf("t%d", l.count)
+			g.surface = true
+			// Back to 1 after, for the rest of main (a surface inside the look's function
+			// saves and restores it, see node_code)
+			fmt.sbprintf(
+				&l.sb,
+				"\tpx_scale = %s / u_px;\n\t%s %s = look_%d(%s);\n\tpx_scale = 1.0;\n",
+				pixel,
+				type,
+				name,
+				look,
+				pos,
+			)
+		}
+	case .Lit, .LitScene, .Shatter:
+		assert(!g.in_shape, "vfx: lit, lit_scene and shatter can't depend on a shape's point")
 		id := emit(g, n)
 		name = fmt.tprintf("t%d", l.count)
 		fmt.sbprintf(&l.sb, "\t%s %s = n%d(p);\n", type, name, id)
@@ -578,6 +614,33 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 	l.names[n] = name
 	append(&l.made, n)
 	return name
+}
+
+// A look evaluated at other positions by at and surface, as a function `T look_<id>(vec2 p)`
+// (written once) of straight-line locals like main's, so the parts it uses several times are
+// computed once
+@(private)
+emit_look :: proc(g: ^Gen, look: ^Node) -> int {
+	if id, ok := g.looks[look]; ok {
+		return id
+	}
+	l: Locals
+	strings.builder_init(&l.sb)
+	was := g.in_shape
+	g.in_shape = false // the look is a 2D function of p, even when a shape's point moves it
+	value := emit_local(g, &l, look)
+	g.in_shape = was
+	id := len(g.looks)
+	g.looks[look] = id
+	fmt.sbprintf(
+		&g.funcs,
+		"%s look_%d(vec2 p) {{\n%s\treturn %s;\n}}\n",
+		GLSL_TYPE[look.type],
+		id,
+		strings.to_string(l.sb),
+		value,
+	)
+	return id
 }
 
 // One case of a choose in main: its value into `name`, its locals forgotten after it (as a
@@ -805,7 +868,7 @@ node_code :: proc(
 		body = "u_age"
 		g.animated = true
 	case .Px:
-		body = "u_px"
+		body = "LOOK_PX"
 	case .Camera:
 		// See CameraValue; u_cameras[4c].w is 1 / the focal length in virtual units
 		switch CameraValue(n.count[0]) {
@@ -887,7 +950,19 @@ node_code :: proc(
 	case .BrickId:
 		body = fmt.tprintf("brick_id(%s, vec2(%s), %s)", args[0], args[1], args[2])
 	case .At:
-		body = fmt.tprintf("n%d(%s)", c[0], args[1])
+		body = fmt.tprintf("look_%d(%s)", c[0], args[1])
+	case .Surface:
+		// The position and pixel first, at the caller's pixel size
+		g.surface = true
+		fmt.sbprintf(
+			sb,
+			"vec2 sp = %s; float sk = %s / u_px; float ss = px_scale; px_scale = sk; %s sv = look_%d(sp); px_scale = ss; ",
+			args[1],
+			args[2],
+			GLSL_TYPE[n.type],
+			c[0],
+		)
+		body = "sv"
 	case .Hash:
 		if n.args[0].type == .Float {
 			body = fmt.tprintf("hash11(%s)", args[0])
@@ -1476,7 +1551,7 @@ emit_shatter :: proc(sb: ^strings.Builder, n: ^Node, c: [MAX_ARGS]int) {
 		vec4 col = n%d(q);
 		if (col.a < 0.01) continue;
 		col.rgb *= mix(0.55, 1.0, smoothstep(0.0, 2.5, edge));
-		col.a *= clamp(edge / u_px + step(t, 0.0), 0.0, 1.0);
+		col.a *= clamp(edge / LOOK_PX + step(t, 0.0), 0.0, 1.0);
 		return col;
 	}}
 	return vec4(0.0);

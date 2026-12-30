@@ -1,0 +1,39 @@
+// Surfaces in 3D: a 2D look (running-bond bricks) as the material of a 3D shape, projected
+// along the three axes and blended by the shape's normal (triplanar). Its edges are
+// anti-aliased for the size of a screen pixel on the surface (surface_pixel), so bricks far
+// away or seen at a grazing angle blur instead of shimmering.
+size 320 320
+param spin = 0.4 in [0, 3]
+param brick = [64, 28] in [16, 120]
+param mortar = 3 in [0.5, 8]
+param scale = 110 in [30, 400]
+param sharpness = 6 in [1, 16]
+
+// The material: a 2D look of coord, in look units (scale of them per meter)
+let q = coord
+let d = sd_box(brick_local(q, brick), brick * 0.5 - mortar, 3)
+let tone = hash(brick_id(q, brick))
+let bricks = shade(mix(#7a3a2c, #b8603f, tone), 0.65 + fbm(q * 0.03) * 0.6)
+let joints = shade(#9a9488, 0.75 + noise(q * 0.4) * 0.25)
+let wall = mix(joints, bricks, fill(d))
+
+// The shape: a rounded block with a dome melted onto it, turning
+let origin = camera_origin
+let dir = camera_dir
+let p = rotate_y(point3, time * spin)
+let block = sd_box3(p, [0.6, 0.5, 0.6, 0], 0.06)
+let dome = sd_sphere(p - [0, 0.5, 0, 0], 0.48)
+let shape = smooth_union(block, dome, 0.12)
+let hit = march(shape, origin, dir, 1.5, camera_pixel, 60)
+let pos = origin + dir * hit.x
+let n = shape_normal(shape, pos)
+
+// The bricks follow the shape: its point and normal in its own space
+let local = rotate_y(pos, time * spin)
+let local_n = rotate_y(n, time * spin)
+let color = triplanar(wall, local, local_n, scale, surface_pixel(hit.x, n, dir), sharpness)
+
+let light = [0.55, 0.65, -0.52, 0]
+let diffuse = saturate(dot(n, light))
+let occlusion = saturate(shape_at(shape, pos + n * 0.1) / 0.1)
+mask(shade(color, (0.2 + 0.8 * diffuse) * (0.4 + 0.6 * occlusion)), hit.y)

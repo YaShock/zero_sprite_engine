@@ -68,6 +68,7 @@ Op :: enum u8 {
 	BrickLocal,
 	BrickId,
 	At,
+	Surface,
 	// Patterns
 	Hash,
 	Noise,
@@ -494,6 +495,71 @@ brick_id :: proc(
 at :: proc(e, p: Expr, loc := #caller_location) -> ^Node {
 	ne := to_node(e)
 	return origin(new_node(.At, ne.type, ne, p), loc)
+}
+
+// A 2D look as the material of a surface: `e` evaluated at `p` (the surface's coordinates,
+// in the look's units) as `at` does, with its anti-aliasing (fill, stroke, glow, px(), shatter)
+// made for pixels `pixel` look units wide instead of the screen's. A 3D look gives the size of
+// a screen pixel on the surface, so a look seen far away or at a grazing angle blurs its edges
+// instead of flickering (see surface_pixel and triplanar).
+surface :: proc(e, p, pixel: Expr, loc := #caller_location) -> ^Node {
+	ne := to_node(e)
+	return origin(new_node(.Surface, ne.type, ne, p, pixel), loc)
+}
+
+// The width, in the scene's units, of a screen pixel on a surface `distance` along the camera
+// ray `dir` whose normal is `normal` (3D vec4s): wider far away and where the ray grazes the
+// surface (up to 4 times, past which it would blur too much). `pixel` is the angle of one
+// pixel, camera_pixel() if not given.
+surface_pixel :: proc(
+	distance, normal, dir: Expr,
+	pixel: Expr = nil,
+	loc := #caller_location,
+) -> ^Node {
+	facing := max(abs(dot(normal, dir)), f32(0.25))
+	return origin(div(mul(distance, or_else_expr(pixel, camera_pixel())), facing), loc)
+}
+
+// A 2D look projected onto a 3D surface from the three axes and blended by how much the surface
+// faces each (triplanar mapping): `pos` and `normal` are the surface's point and unit normal
+// (3D vec4s, in the shape's own space so the pattern moves with it), `scale` the look's units
+// per scene unit, `pixel` the size of a screen pixel on the surface in scene units
+// (surface_pixel; if not given, the look is anti-aliased for the screen's pixels as by `at`),
+// `sharpness` how quickly the blend turns from one axis to the next. Walls facing x or z see
+// the look upright (its y down is the scene's down); floors and ceilings see its x along x and
+// its y along z. Each projection is computed only where its weight isn't 0, so a surface
+// facing an axis pays for one look and an edge between two faces for two.
+triplanar :: proc(
+	look, pos, normal: Expr,
+	scale: Expr = f32(1),
+	pixel: Expr = nil,
+	sharpness: Expr = f32(4),
+	loc := #caller_location,
+) -> ^Node {
+	k := pow(abs(normal), sharpness)
+	kx, ky, kz := swizzle(k, "x"), swizzle(k, "y"), swizzle(k, "z")
+	total := sum(kx, ky, kz)
+	// Weights under 5% are dropped (and the rest renormalized), so most pixels skip two looks
+	wx := max(sub(div(kx, total), f32(0.05)), f32(0))
+	wy := max(sub(div(ky, total), f32(0.05)), f32(0))
+	wz := max(sub(div(kz, total), f32(0.05)), f32(0))
+	kept := sum(wx, wy, wz)
+	x, y, z := swizzle(pos, "x"), swizzle(pos, "y"), swizzle(pos, "z")
+	ln, sn := to_node(look), to_node(scale) // one node each, used three times
+	px: ^Node = mul(pixel, sn) if pixel != nil else nil
+	project :: proc(look, uv, scale, px, weight, kept: ^Node) -> ^Node {
+		at_uv := mul(uv, scale)
+		value := surface(look, at_uv, px) if px != nil else at(look, at_uv)
+		return gate(weight, mul(value, div(weight, kept)))
+	}
+	return origin(
+		sum(
+			project(ln, vec2(z, neg(y)), sn, px, wx, kept),
+			project(ln, vec2(x, z), sn, px, wy, kept),
+			project(ln, vec2(x, neg(y)), sn, px, wz, kept),
+		),
+		loc,
+	)
 }
 
 // ---------------------------------------------------------------------------------------

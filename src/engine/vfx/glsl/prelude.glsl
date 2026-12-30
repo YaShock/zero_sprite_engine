@@ -1,6 +1,12 @@
 // Helper functions available to every generated look shader (see codegen.odin, which
 // calls them by name). Relies on the uniforms declared in header.glsl.
 
+// The pixel size anti-aliasing uses: the screen's, unless the look colors a surface, whose
+// generated code defines it before this (see vfx.surface)
+#ifndef LOOK_PX
+#define LOOK_PX u_px
+#endif
+
 vec2 rot2(vec2 v, float a) {
 	float c = cos(a), s = sin(a);
 	return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
@@ -260,9 +266,10 @@ float sd_segment(vec2 p, vec2 a, vec2 b) {
 	return length(pa - ba * h);
 }
 
-// One screen pixel of anti-aliasing regardless of window scale.
+// One screen pixel of anti-aliasing regardless of window scale (or one pixel of the surface a
+// look colors, see vfx.surface).
 float fill_aa(float d) {
-	return clamp(0.5 - d / u_px, 0.0, 1.0);
+	return clamp(0.5 - d / LOOK_PX, 0.0, 1.0);
 }
 
 vec4 over(vec4 top, vec4 bottom) {

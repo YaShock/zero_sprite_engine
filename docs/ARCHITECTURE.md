@@ -55,11 +55,12 @@ vec4 t5 = t0 * vec4(1.0, 1.0, 1.0, t4);
 finalColor = t5;
 ```
 
-- Every node is computed once, into a local. Only subtrees evaluated at other positions (`at`, `lit`, `lit_scene`, `shatter`) become GLSL functions `n<id>(vec2 p)` that can be called more than once.
+- Every node is computed once, into a local. Only subtrees evaluated at other positions (`lit`, `lit_scene`, `shatter`) become GLSL functions `n<id>(vec2 p)` that can be called more than once. The look that `at` or `surface` evaluates elsewhere becomes a function `look_<k>(vec2 p)` of straight-line locals like `main`'s, called with a position computed in `main`.
 - Every number is a parameter slot, packed four to a `vec4` and read with `u_p(i)`. Only the structure of the tree is compiled into the shader. With `InitOptions.bake_constants` (AlgoGame, Light Room), plain constants are written as literals instead: faster shaders, but looks differing in a constant no longer share one.
 - `walk` in `codegen.odin` hashes the tree and assigns the slots in one pass, which both `layout` and `compile` use, so the key and the generated code always agree. Anything that changes the generated code must also go into that hash.
 - `gate(condition, value)` computes `value` only inside an `if`, so an expensive subtree costs nothing where it isn't needed, and `choose(index, cases...)` computes only the case `index` picks.
 - 3D shapes are distances written in terms of `point3()`, the point in the shape's own space: primitives (`sd_sphere`, `sd_box3`, ...) take a point, and the point can be moved, turned, bent or repeated before it reaches them (`sub`, `rotate_y`, `repeat3`, 3D `noise` and `fbm`), the distances combined with `min`, `smooth_union`, `smooth_subtract` and so on. `march(shape, ...)`, `shape_normal` and `shape_at` evaluate a shape at points of their own, so the shape becomes a function `float shape_<k>(vec3 q, ...)`, straight-line like `main`, with `march_<k>` and `normal_<k>` written for it from `glsl/shape.glsl`. Whatever in the shape doesn't depend on the point (instance records, params, the camera, but not constants) is computed once in `main` and passed in, so a march step only computes what changes along the ray.
+- Any 2D look can color a 3D surface: `surface(look, p, pixel)` evaluates it at the surface's coordinates with its anti-aliasing made for the size of a screen pixel there (`surface_pixel`), so it blurs with distance and at grazing angles instead of shimmering. The prelude's anti-aliasing reads the macro `LOOK_PX`, which is `u_px` in every other look; a look with a `surface` defines it as `u_px * px_scale` and sets `px_scale` around each call. `triplanar(look, pos, normal, scale, pixel)` projects a look along the three axes and blends the projections by the normal, computing each only where its weight isn't zero.
 - The generated code calls helpers from `glsl/prelude.glsl` by name (noise, distance functions, lighting, particles) and reads its inputs as declared in `glsl/header.glsl`.
 
 Some looks need more than a few numbers:
@@ -138,7 +139,7 @@ The renderer (`vk_window.odin`, `vk_device.odin`, `vk_draw.odin`, `vk_shaderc.od
 | Step | Code | What to look for |
 |---|---|---|
 | Building looks | `vfx/node.odin`, `vfx/script.odin` | One constructor per node; look scripts map onto them through `BUILTINS` |
-| Key and slots | `vfx/codegen.odin` | `walk` hashes the tree and assigns slots; `emit_local` writes the straight-line `main`, `emit_shape` each 3D shape's function |
+| Key and slots | `vfx/codegen.odin` | `walk` hashes the tree and assigns slots; `emit_local` writes the straight-line `main`, `emit_shape` each 3D shape's function, `emit_look` the looks of `at` and `surface` |
 | Shader cache | `material.odin` | `try_make_material`, `load_look_shader`, `call_program` |
 | Reusing programs | `shader_manifest.odin`, `vk_shaderc.odin`, `vk_draw.odin` | Startup compiles from the manifest; SPIR-V and the pipeline cache on disk |
 | Batching | `batching.odin`, `entity.odin` | Groups by shader, blend and camera with a 32 × 32 overlap grid; special layers in `render_entities` |

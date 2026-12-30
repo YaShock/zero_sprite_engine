@@ -1463,6 +1463,18 @@ BUILTINS := [?]Builtin {
 			return at(to_expr(a[0]), to_expr(a[1])), true
 		},
 	},
+	{
+		"surface",
+		{"look", "p", "pixel"},
+		3,
+		false,
+		"a look at p (surface coordinates) anti-aliased for pixels `pixel` look units wide",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[1], "p", V2) or_return
+			need(c, a[2], "pixel", NUM) or_return
+			return surface(to_expr(a[0]), to_expr(a[1]), to_expr(a[2])), true
+		},
+	},
 	// Patterns
 	{
 		"hash",
@@ -1927,6 +1939,43 @@ BUILTINS := [?]Builtin {
 			need(c, a[0], "shape", NUM) or_return
 			need(c, a[1], "at", COLOR) or_return
 			return shape_at(to_expr(a[0]), to_expr(a[1])), true
+		},
+	},
+	{
+		"surface_pixel",
+		{"distance", "normal", "dir", "pixel"},
+		3,
+		false,
+		"width of a screen pixel on a surface hit at distance along dir (pixel: camera_pixel)",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "distance", NUM) or_return
+			need(c, a[1], "normal", COLOR) or_return
+			need(c, a[2], "dir", COLOR) or_return
+			need(c, a[3], "pixel", NUM) or_return
+			return surface_pixel(to_expr(a[0]), to_expr(a[1]), to_expr(a[2]), to_expr(a[3])), true
+		},
+	},
+	{
+		"triplanar",
+		{"look", "pos", "normal", "scale", "pixel", "sharpness"},
+		3,
+		false,
+		"a 2D look projected onto a 3D surface along the three axes, blended by its normal",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[1], "pos", COLOR) or_return
+			need(c, a[2], "normal", COLOR) or_return
+			need(c, a[3], "scale", NUM) or_return
+			need(c, a[4], "pixel", NUM) or_return
+			need(c, a[5], "sharpness", NUM) or_return
+			return triplanar(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					to_expr(a[2]),
+					to_expr(a[3]) if a[3] != nil else f32(1),
+					to_expr(a[4]),
+					to_expr(a[5]) if a[5] != nil else f32(4),
+				),
+				true
 		},
 	},
 	// Color
