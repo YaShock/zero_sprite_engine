@@ -10,7 +10,49 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Make Vulkan the only renderer and place 3D entities from their bounds
+## Add depth layers and draw Light Room's objects with depth
+
+Third step of phase 1 of `docs/3D_TRANSITION.md`: layers can have a depth buffer, so that surfaces that cross each other are cut where they meet, whatever order they are drawn in.
+
+- `vfx.depth(color, distance, coverage)`, as a look's root, writes the distance along the camera ray as depth (`gl_FragDepth`, mapped to t / (t + 1) by the prelude's `depth_value`) wherever the look covers the pixel; where it doesn't (coverage 0), the pixel fails the depth test and nothing is drawn there, which drops nothing that would show. Such shaders start `main` with `gl_FragDepth = 1.0`.
+- `set_layer_depth(z, on)`: the layer's draws test against a depth image (32-bit float) beside the image they draw into (the screen, or the layer's own image if it is drawn small), made the first time a depth layer draws into it and cleared whenever that image is cleared. Looks with `vfx.depth` test and write it; every other draw is tested at z = 0, which always passes, so 2D looks and glows draw as before.
+- Batching and draw calls keep depth and non-depth draws apart, as they do cameras. `submit_draws` sets the depth state per step (`vk_set_depth`), which restarts dynamic rendering with or without the depth image; pipelines have a depth mode (none, test, test and write).
+- Edges still need back-to-front order: a partly covered edge pixel writes its depth too, so something farther drawn after it is hidden there. Writing depth only where a pixel is fully covered would drop every edge drawn over something farther (a pixel that fails the test loses its color), and a depth-only pre-pass would run every look twice.
+- Light Room: the objects layer and the reflection layer have depth (`ROOM_DEPTH=off` turns it off). The objects, letters, cables, pipe letters and the jet write it. The bolts at the back of the hatch's lid now show (the lid's plate, sorted by its center, covered them), the cables pass behind the letters' bodies instead of over them, and the lamp's bulb is cut where it sits in its shade. The corals don't write depth: their branches overlap at every joint, where the order of their round ends showed as dark specks along the edges.
+- Frames: with `ROOM_DEPTH=off`, identical to 24cdc43 in Light Room's scene 1, flood and deep. With depth, 160 pixels change in scene 1 and 70 in the flood, all where things meet as above; the deep is unchanged. The other demos' frames are identical. Validation is clean, and the editor's `--check` and every demo (also for Windows) pass.
+
+Measured alternately with 24cdc43 in one session, two rounds of every demo, with this commit's Light Room also run with `ROOM_DEPTH=off` in each round, then two more rounds of the stress test alone. The GPU slowed down after the first run (Light Room's median frame 27.4 ms in 24cdc43's first run, 31.3 ms in every run after it), so the first round is uneven; the comparisons below use the second round where it matters.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 77.3 | 13.09 / 16.99 / 32.79 | 4 | 1.65 | 96% | 34 | 0 (72 from manifest in 10–11 ms) |
+| Tower defense | 59.7 | 16.73 / 18.94 / 28.15 | 0 | 1.04 | 91% | 48 | 0 (84 from manifest in 14 ms) |
+| Galcon | 55.2 | 18.42 / 21.03 / 27.43 | 0 | 2.54 | 93% | 30 | 0 (58 from manifest in 7 ms) |
+| AlgoGame | 48.6 | 21.49 / 24.96 / 33.50 | 0 | 3.57 | 97% | 66 | 0 (48 from manifest in 6 ms) |
+| Light Room | 34.2 | 31.32 / 36.40 / 43.78 | 0 | 5.48 | 98% | 238 | 0 (66–68 from manifest in 28–29 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.86 ms, `brick_look` 0.63 ms; Tower defense: `enemy_look` 0.44 ms, `terrain_look` 0.20 ms; Galcon: `space_look` 1.80 ms, `planet_look` 0.61 ms; AlgoGame: `unless_hidden` 0.73 ms, `jelly_look` 0.73 ms, `light_splats_look` 0.64 ms; Light Room: `object_look` 1.47 ms, `logo_look` 1.39 ms, `room_look` 0.99 ms.
+
+Compared with 24cdc43:
+
+- Light Room: depth costs nothing measurable. With and without it in this commit: GPU 5.52 → 5.48 ms, `render` 0.762 → 0.764 ms, FPS 34.4 → 34.2. Against 24cdc43 in the second round: GPU 5.63 → 5.59 ms, `render` 0.769 → 0.764 ms, FPS 33.9 → 34.1.
+- The 2D demos: GPU time and FPS within noise (second round: Breakout 2.18 → 2.13 ms, Galcon 2.49 → 2.58, AlgoGame 3.62 → 3.55). `render` is 0.00–0.04 ms higher (tower defense 0.319 → 0.336 ms, Galcon 0.392 → 0.408, the stress test 1.956 → 1.992 over four rounds), at the edge of the spread between runs: a depth check per draw call and in batching.
+- Stress test: the first round's run of 24cdc43 was the cool one (GPU 2.94 ms against 4.97). The second round matched (GPU 4.73 and 4.74 ms), and so did two more alternating rounds of the stress test alone (stage 5 at 27.9 and 28.3 ms before, 28.1 and 28.7 ms after; GPU 2.46 and 2.52 ms before, 2.53 and 2.46 ms after). The table below averages all four rounds, the cool first run included.
+- Startup is 5–70 ms longer here only because the main checkout's shader manifest still held the old version of every shader (each one's source includes the prelude, which changed), and compiled both: 72 entries instead of 36 for Breakout. The old entries are dropped after five runs that don't use them.
+
+Stress test, the average of four runs (24cdc43 in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.5 | 20.1 (19.9) | 23.0 (22.7) |
+| 2. animated | 800 | 11.8 | 25.0 (25.5) | 29.2 (32.2) |
+| 3. movers and lights | 1,160 | 8.3 | 28.2 (27.2) | 32.3 (31.7) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 30.0 (28.1) | 37.1 (36.6) |
+| 5. double load | 1,860 | 18.8 | 32.0 (29.6) | 39.2 (36.9) |
+
+Over the whole run: draw calls per frame 597 → 594; GPU 3.16 → 3.68 ms (the first round's cool run of 24cdc43 included).
+
+## 24cdc43 — Make Vulkan the only renderer and place 3D entities from their bounds
 
 The OpenGL renderer and raylib are gone; Vulkan, until now behind `ZSE_BACKEND=vulkan`, draws everything. Then the second step of phase 1 of `docs/3D_TRANSITION.md`: the engine places, culls and sorts entities that have 3D bounds, which Light Room did itself for each one every frame.
 

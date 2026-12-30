@@ -86,6 +86,7 @@ Op :: enum u8 {
 	Over,
 	Shade,
 	Mask,
+	Depth,
 	Lit,
 	LitScene,
 	// Effects
@@ -807,6 +808,18 @@ mask :: proc(color, coverage: Expr, loc := #caller_location) -> ^Node {return or
 		new_node(.Mask, .Vec4, color, coverage),
 		loc,
 	)}
+
+// The color, with the depth of what it shows for a depth layer (eng.set_layer_depth):
+// `distance` from the camera along the ray through the pixel (camera_dir, a unit vector).
+// It is written wherever `coverage` > 0; where it is 0 the look draws nothing (the pixel
+// fails the depth test). Use it as a look's root, where every pixel computes it: the depth
+// layer's draws then hide what lies behind them, whatever order they are drawn in. Edges
+// still need back-to-front order: a partly covered edge pixel writes its depth too, so
+// something farther drawn after it is hidden there, and the edge shows what was behind it
+// before (a speck where the order is wrong, e.g. where shapes of one look overlap).
+depth :: proc(color, distance, coverage: Expr, loc := #caller_location) -> ^Node {
+	return origin(new_node(.Depth, .Vec4, color, distance, coverage), loc)
+}
 
 Light :: struct {
 	strength:  Expr, // how strongly height changes bend the surface normal

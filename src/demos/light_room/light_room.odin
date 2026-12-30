@@ -30,6 +30,7 @@ package main
 //   ROOM_SHADOWS=off ROOM_AO=off ...                      without some of the effects
 //   ROOM_HAZE=on ...                                      with haze in the air (off by default)
 //   ROOM_REFLECTIONS=off ROOM_BLOOM=off ...               without reflections in the floor, bloom
+//   ROOM_DEPTH=off ...                                    without the depth buffer (sorting only)
 //   ROOM_CAMERA=still ...                                 the camera stays put
 //   ROOM_FULLSCREEN=off ROOM_SIZE=1600x900 ...            in a window (default 1280x720) instead of
 //                                                         a borderless one over the whole screen
@@ -2156,6 +2157,11 @@ main :: proc() {
 	eng.set_layer_resolution(LAYER_REFLECTION, REFLECTION_DIVISOR, 1, REFLECTION_BLUR)
 	eng.set_layer_sorted(LAYER_REFLECTION, true)
 	eng.set_layer_camera(LAYER_REFLECTION, CAMERA_MIRROR)
+	// Depth, so that what crosses (the jet and the objects, the plants and the letters) is
+	// cut where it meets; the sorting still orders the blended edges
+	depth := os.get_env("ROOM_DEPTH", context.temp_allocator) != "off"
+	eng.set_layer_depth(LAYER_OBJECTS, depth)
+	eng.set_layer_depth(LAYER_REFLECTION, depth)
 	init_param_names()
 	build_room()
 	if s, ok := strconv.parse_f64(os.get_env("ROOM_SHOT", context.temp_allocator)); ok {

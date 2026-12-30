@@ -7,7 +7,8 @@ package engine
 // of overlapping quads is visible. Overlaps are looked up in a grid over the virtual screen
 // that holds the quads placed so far. An entity joins a group only if the group's 3D camera
 // (set_layer_camera) is its layer's, since a draw call sees through one camera; a layer of
-// another camera starts new groups, which then become the newest.
+// another camera starts new groups, which then become the newest. The same goes for depth
+// testing (set_layer_depth), which a draw call does for all its instances or none.
 
 import "core:math"
 
@@ -19,6 +20,7 @@ DrawGroup :: struct {
 	shader:  int, // -1 for something raylib draws (text, a cached look): a group of one
 	blend:   BlendMode,
 	camera:  int, // the 3D camera of its members' layers
+	depth:   bool, // its members' layers test depth
 	head:    int, // first member, the rest linked through Batcher.next
 	tail:    int,
 	created: int, // members placed before the group was created
@@ -40,6 +42,7 @@ Batcher :: struct {
 	newest:   [dynamic]int, // per shader and blend mode: the newest group drawing it, -1 if none
 	cells:    [BATCH_GRID * BATCH_GRID]int, // per cell: the newest entry, -1 if none
 	camera:   int, // the 3D camera of the layer being batched (batch_layer)
+	depth:    bool, // whether that layer tests depth
 	entries:  [dynamic]GridEntry,
 }
 
@@ -102,6 +105,7 @@ batch_entity :: proc(b: ^Batcher, e: ^Entity) {
 		newest := b.newest[key]
 		if newest >= 0 &&
 		   b.groups[newest].camera == camera &&
+		   b.groups[newest].depth == b.depth &&
 		   (newest == len(b.groups) - 1 || !overlaps_since(b, newest + 1, lo, hi)) {
 			group = newest
 		}
@@ -114,6 +118,7 @@ batch_entity :: proc(b: ^Batcher, e: ^Entity) {
 				shader = shader,
 				blend = e.blend,
 				camera = camera,
+				depth = b.depth,
 				head = member,
 				tail = member,
 				created = member,
@@ -187,10 +192,11 @@ emit_batches :: proc(b: ^Batcher, list: ^DrawList) {
 	px := engine.px_factor / engine.viewport.scale
 	for g in b.groups {
 		if g.shader < 0 {
-			append(&list.steps, RaylibDraw{b.members[g.head].id})
+			append(&list.steps, RaylibDraw{b.members[g.head].id, g.depth})
 			continue
 		}
 		list.camera = g.camera
+		list.depth = g.depth
 		for m := g.head; m >= 0; m = b.next[m] {
 			e := b.members[m]
 			add_instance(

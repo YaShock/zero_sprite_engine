@@ -82,6 +82,7 @@ Layer :: struct {
 	threshold:  f32, // the bloom's: how bright a part must be
 	capture:    RenderTarget, // the bloom's copy of the screen
 	camera:     int, // the 3D camera its looks see through (set_layer_camera)
+	depth:      bool, // its draws test and write depth (set_layer_depth)
 }
 
 @(private)
@@ -110,6 +111,16 @@ set_layer_y_sorted :: proc(z_index: int, y_sorted: bool) {
 // distance from a 3D camera, so that nearer things cover farther ones.
 set_layer_sorted :: proc(z_index: int, sorted: bool) {
 	scene.layers[z_index].sorted = sorted
+}
+
+// Draws the layer with a depth buffer: a look built with vfx.depth writes the distance of
+// what it shows, and every draw of the layer shows only where nothing nearer was drawn
+// before it, so surfaces that cross each other are cut where they meet. Its depth is shared
+// by every depth layer drawn into the same image (the screen, or the layer's own image if
+// it is drawn small), cleared with it every frame. Blended edges still need back-to-front
+// order (set_layer_sorted): an edge drawn first hides what is drawn behind it later.
+set_layer_depth :: proc(z_index: int, on: bool) {
+	scene.layers[z_index].depth = on
 }
 
 set_sort_key :: proc(id: int, key: f32) {
@@ -532,6 +543,7 @@ batch_layer :: proc(b: ^Batcher, z: int) {
 	profile_scope("batch")
 	layer := &scene.layers[z]
 	b.camera = layer.camera
+	b.depth = layer.depth
 	ids := layer.entity_ids[:]
 	if layer.y_sorted {
 		ids = slice.clone(ids, context.temp_allocator)

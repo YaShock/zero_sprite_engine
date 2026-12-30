@@ -497,12 +497,12 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 		if effects.haze {
 			light = fx.mul(light, haze_through(t)) // the air's own light is the room's
 		}
-		return reflected(fx.gate(coverage, light), coverage, ray)
+		return fx.depth(reflected(fx.gate(coverage, light), coverage, ray), t, coverage)
 	}
 	if effects.haze {
 		light = with_haze(light, ray, t)
 	}
-	return finish(fx.gate(coverage, with_water(light, ray, t)), coverage)
+	return fx.depth(finish(fx.gate(coverage, with_water(light, ray, t)), coverage), t, coverage)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -765,12 +765,17 @@ finish_object :: proc(
 		if effects.haze {
 			light = fx.mul(light, haze_through(t)) // the air's own light is the room's
 		}
-		return reflected(fx.gate(coverage, light), coverage, ray, loc)
+		return fx.depth(reflected(fx.gate(coverage, light), coverage, ray, loc), t, coverage, loc)
 	}
 	if effects.haze {
 		light = with_haze(light, ray, t)
 	}
-	return finish(fx.gate(coverage, with_water(light, ray, t)), coverage, loc)
+	return fx.depth(
+		finish(fx.gate(coverage, with_water(light, ray, t)), coverage, loc),
+		t,
+		coverage,
+		loc,
+	)
 }
 
 // ---------------------------------------------------------------------------------------

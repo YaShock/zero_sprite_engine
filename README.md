@@ -19,6 +19,27 @@ How it works, with diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
     - The tools lets the user set parameters and see animations if some parameters are variables (between certain set intervals)
     - Give a few presets like fire/terrain/brick that already give a composition of functions describing the entity with tweakable parameters
 
+### Choosing the GPU for benchmarks
+
+`benchmark.py` passes your environment through to the demos, so you choose the GPU the same way as for any run:
+
+```
+ZSE_GPU=nvidia python3 src/tools/benchmark.py run my-label                    # headless
+ZSE_GPU=intel  python3 src/tools/benchmark.py run my-label --display window   # real display
+```
+- `ZSE_GPU` matches any part of the GPU's name, ignoring case: `nvidia`, `intel`, `llvmpipe`. Without it, the engine takes the first GPU in the Vulkan loader's order that can present to the window.
+- **Headless (Xvfb, the default on Linux):** the Intel GPU can't present there, so you always get the NVIDIA one.
+- `--display window`: runs on the real display, where both GPUs can present and Intel comes first.
+- **Checking which GPU ran:** each report records it in its `gpu` field, for example `profiles/bench/<label>/breakout.json`. `ZSE_VERBOSE=on` also prints the chosen GPU at startup.
+- **Older commits on OpenGL** (`--backend opengl` with `--root` pointing at a checkout from before this commit) ignore `ZSE_GPU`. They need GLVND's variables instead:
+```
+__NV_PRIME_RENDER_OFFLOAD=1 \
+__EGL_VENDOR_LIBRARY_FILENAMES=/run/opengl-driver/share/glvnd/egl_vendor.d/10_nvidia.json \
+  python3 src/tools/benchmark.py run old-nv --backend opengl --root <worktree> --display window
+```
+
+On X11, use `__GLX_VENDOR_LIBRARY_NAME=nvidia` in place of the EGL variable.
+
 ## First demos to accomplish
 
 - Breakout

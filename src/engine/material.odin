@@ -371,6 +371,7 @@ DrawList :: struct {
 	records: [dynamic][4]f32, // instance records, see vfx/glsl/vertex.glsl
 	steps:   [dynamic]DrawStep,
 	camera:  int, // the 3D camera slot of the instances add_instance adds next (set_layer_camera)
+	depth:   bool, // whether they test depth (set_layer_depth)
 }
 
 @(private)
@@ -388,6 +389,7 @@ DrawCall :: struct {
 	blend:     BlendMode,
 	px:        f32,
 	camera:    int, // the 3D camera its looks see through (set_layer_camera)
+	depth:     bool, // tests depth, and writes it if the look has vfx.depth (set_layer_depth)
 	first:     int,
 	count:     int,
 	pixels:    f32, // screen pixels covered, for the profiler
@@ -398,6 +400,7 @@ DrawCall :: struct {
 @(private)
 RaylibDraw :: struct {
 	entity: int,
+	depth:  bool, // in a depth layer: tested against its depth
 }
 
 @(private)
@@ -448,7 +451,7 @@ add_instance :: proc(
 	blend: BlendMode,
 	origin: Vector2,
 ) {
-	camera := list.camera
+	camera, depth := list.camera, list.depth
 	entry := &shader_cache.entries[m.shader]
 	instanced := entry.program.instances[1] > 0
 	if instanced && m.instances == 0 {
@@ -464,6 +467,7 @@ add_instance :: proc(
 		   last.blend == blend &&
 		   last.px == px &&
 		   last.camera == camera &&
+		   last.depth == depth &&
 		   last.texture == m.texture.id &&
 		   len(list.records) - last.first + stride <= INSTANCE_VEC4S {
 			call = last
@@ -480,6 +484,7 @@ add_instance :: proc(
 				blend = blend,
 				px = px,
 				camera = camera,
+				depth = depth,
 				first = len(list.records),
 				texture = m.texture.id,
 				instanced = instanced,
@@ -573,12 +578,14 @@ submit_draws :: proc(list: ^DrawList) {
 			program := call_program(entry, s)
 			gpu_stamp_pending()
 			gfx_flush() // the batched 2D draws come first
+			gfx_set_depth(s.depth)
 			gfx_begin_blend(s.blend)
 			draw_instances(entry, program, s)
 			gfx_end_blend(s.blend)
 			gpu_stamp(s.shader, s.pixels)
 			profiler.frame_draws += 1
 		case RaylibDraw:
+			gfx_set_depth(s.depth)
 			e := get_entity(s.entity)
 			switch &d in e.drawable {
 			case Material:
@@ -588,6 +595,7 @@ submit_draws :: proc(list: ^DrawList) {
 			}
 		}
 	}
+	gfx_set_depth(false)
 	clear(&list.records)
 	clear(&list.steps)
 }

@@ -20,12 +20,22 @@ VkPipelineKey :: struct {
 	blend:       BlendMode,
 	color_blend: bool,
 	float:       bool, // drawing into a half-float target
+	depth:       VkDepthMode,
+}
+
+// How a pipeline uses the target's depth image (vk_set_depth)
+@(private)
+VkDepthMode :: enum u8 {
+	None, // the rendering has no depth image
+	Test, // drawn where nothing nearer was drawn; z is 0, so for looks without vfx.depth: always
+	Write, // a look with vfx.depth: tested at its depth, and writes it
 }
 
 @(private)
 VkProgram :: struct {
 	fragment:  vk.ShaderModule,
 	instanced: bool,
+	depth:     bool, // writes gl_FragDepth (vfx.depth)
 	live:      bool,
 }
 
@@ -224,6 +234,15 @@ pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
 		colorAttachmentCount    = 1,
 		pColorAttachmentFormats = &format,
 	}
+	depth := vk.PipelineDepthStencilStateCreateInfo {
+		sType            = .PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+		depthTestEnable  = key.depth != .None,
+		depthWriteEnable = key.depth == .Write,
+		depthCompareOp   = .LESS,
+	}
+	if key.depth != .None {
+		rendering.depthAttachmentFormat = VK_DEPTH_FORMAT
+	}
 	info := vk.GraphicsPipelineCreateInfo {
 		sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
 		pNext               = &rendering,
@@ -234,6 +253,7 @@ pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
 		pViewportState      = &viewport,
 		pRasterizationState = &raster,
 		pMultisampleState   = &multisample,
+		pDepthStencilState  = &depth,
 		pColorBlendState    = &blend,
 		pDynamicState       = &dynamic_state,
 		layout              = vkx.layout,
@@ -288,7 +308,12 @@ vk_load_program :: proc(source: string) -> (id: u32, err: string, ok: bool) {
 	}
 	append(
 		&vkx.programs,
-		VkProgram{fragment = make_module(spirv), instanced = instanced, live = true},
+		VkProgram {
+			fragment = make_module(spirv),
+			instanced = instanced,
+			depth = strings.contains(fragment, "gl_FragDepth"),
+			live = true,
+		},
 	)
 	return u32(len(vkx.programs)), "", true
 }
@@ -385,12 +410,17 @@ vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: Draw
 	vk_flush()
 	vk_ensure_rendering()
 	block := frame_block()
+	depth := VkDepthMode.None
+	if vkx.depth_on {
+		depth = .Write if vkx.programs[program.shader.id - 1].depth else .Test
+	}
 	bind_pipeline(
 		{
 			program = program.shader.id,
 			blend = vkx.blend,
 			color_blend = vkx.color_blend,
 			float = target_is_float(),
+			depth = depth,
 		},
 	)
 	cmd := vk_cmd()
@@ -562,6 +592,7 @@ batch_vertices :: proc(texture: i32, lines: bool, n: int) -> []VkSpriteVertex {
 		blend       = vkx.blend,
 		color_blend = vkx.color_blend,
 		float       = target_is_float(),
+		depth       = .Test if vkx.depth_on else .None,
 	}
 	b := &vkx.batch
 	if b.count > 0 && (b.texture != texture || b.key != key) {

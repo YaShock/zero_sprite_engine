@@ -34,6 +34,7 @@ Gen :: struct {
 	animated: bool,
 	layer:    int, // see Program
 	layer2:   int, // see Program
+	depth:    bool, // writes gl_FragDepth (vfx.depth)
 }
 
 // Inputs of an instanced look, from vertex_instanced.glsl
@@ -117,10 +118,12 @@ compile :: proc(root: Expr, allocator := context.allocator, bake_constants := fa
 	u_size = v_shape.xy; u_rot = v_shape.z; u_age = v_shape.w;
 	u_extent = v_frame.xy; u_origin = v_frame.zw;
 	vec2 p = %s;
-%s	finalColor = %s;
+%s%s	finalColor = %s;
 }}
 `,
 		"v_local" if instanced else "(fragTexCoord - 0.5) * u_extent",
+		// As far as can be wherever the look doesn't say, on every path
+		"\tgl_FragDepth = 1.0;\n" if g.depth else "",
 		strings.to_string(locals.sb),
 		fmt.tprintf(to_rgba[r.type], value),
 	)
@@ -653,6 +656,10 @@ node_code :: proc(
 		)
 	case .Mask:
 		body = fmt.tprintf("%s * vec4(1.0, 1.0, 1.0, %s)", args[0], args[1])
+	case .Depth:
+		g.depth = true
+		fmt.sbprintf(sb, "gl_FragDepth = depth_value(%s, %s); ", args[1], args[2])
+		body = args[0]
 	case .Lit:
 		// Surface normal from central differences of the height field.
 		h := c[1]

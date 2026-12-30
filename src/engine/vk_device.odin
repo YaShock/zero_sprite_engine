@@ -55,7 +55,12 @@ VkImage :: struct {
 	layout:  vk.ImageLayout,
 	sampler: VkSamplerKind,
 	live:    bool,
+	depth:   i32, // a color image's depth image, made when a depth layer first draws into it; 0 = none
+	stale:   bool, // the depth image is to be cleared the next time it's used (the image was cleared)
 }
+
+@(private)
+VK_DEPTH_FORMAT :: vk.Format.D32_SFLOAT
 
 // A host-visible buffer of a frame's ring
 @(private)
@@ -144,6 +149,8 @@ VkState :: struct {
 	// Recording
 	target:          i32, // the texture id drawn into
 	rendering:       bool,
+	depth:           bool, // rendering with the target's depth image (vk_set_depth)
+	depth_on:        bool, // the rendering under way has it
 	scissor:         Maybe([4]i32), // x, y, w, h in the target's rows (bottom-up, as GL's)
 	modelview:       [16]f32,
 	projection:      [16]f32,
@@ -1117,7 +1124,7 @@ vk_create_image :: proc(
 		image = img.image,
 		viewType = .D2,
 		format = format,
-		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+		subresourceRange = {aspectMask = image_aspect(format), levelCount = 1, layerCount = 1},
 	}
 	vk_check(vk.CreateImageView(vkx.device, &view, nil, &img.view), "vkCreateImageView")
 	if n := len(vkx.free_images); n > 0 {
@@ -1136,13 +1143,25 @@ vk_free_image :: proc(id: i32) {
 		return
 	}
 	img := &vkx.images[id - 1]
+	depth := img.depth
 	vk_discard({image = img.image, view = img.view, memory = img.memory})
 	img^ = {}
 	append(&vkx.free_images, int(id - 1))
+	vk_free_image(depth)
 }
 
 @(private)
-image_barrier :: proc(cmd: vk.CommandBuffer, image: vk.Image, from, to: vk.ImageLayout) {
+image_aspect :: proc(format: vk.Format) -> vk.ImageAspectFlags {
+	return {.DEPTH} if format == VK_DEPTH_FORMAT else {.COLOR}
+}
+
+@(private)
+image_barrier :: proc(
+	cmd: vk.CommandBuffer,
+	image: vk.Image,
+	from, to: vk.ImageLayout,
+	aspect: vk.ImageAspectFlags = {.COLOR},
+) {
 	b := vk.ImageMemoryBarrier2 {
 		sType = .IMAGE_MEMORY_BARRIER_2,
 		srcStageMask = {.ALL_COMMANDS},
@@ -1154,7 +1173,7 @@ image_barrier :: proc(cmd: vk.CommandBuffer, image: vk.Image, from, to: vk.Image
 		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
 		dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
 		image = image,
-		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+		subresourceRange = {aspectMask = aspect, levelCount = 1, layerCount = 1},
 	}
 	vk.CmdPipelineBarrier2(
 		cmd,
@@ -1174,7 +1193,7 @@ vk_transition :: proc(id: i32, layout: vk.ImageLayout) {
 		return
 	}
 	vk_end_rendering()
-	image_barrier(vk_cmd(), img.image, img.layout, layout)
+	image_barrier(vk_cmd(), img.image, img.layout, layout, image_aspect(img.format))
 	img.layout = layout
 }
 
@@ -1299,8 +1318,34 @@ vk_ensure_rendering :: proc(clear: Maybe([4]f32) = nil) {
 		colorAttachmentCount = 1,
 		pColorAttachments = &attachment,
 	}
+	depth: vk.RenderingAttachmentInfo
+	if vkx.depth {
+		if img.depth == 0 {
+			img.depth = vk_create_image(
+				img.width,
+				img.height,
+				VK_DEPTH_FORMAT,
+				{.DEPTH_STENCIL_ATTACHMENT},
+				.Nearest,
+			)
+			img = &vkx.images[vkx.target - 1] // vk_create_image may have moved it
+			img.stale = true
+		}
+		vk_transition(img.depth, .DEPTH_ATTACHMENT_OPTIMAL)
+		depth = {
+			sType       = .RENDERING_ATTACHMENT_INFO,
+			imageView   = vkx.images[img.depth - 1].view,
+			imageLayout = .DEPTH_ATTACHMENT_OPTIMAL,
+			loadOp      = .CLEAR if img.stale else .LOAD,
+			storeOp     = .STORE,
+		}
+		depth.clearValue.depthStencil.depth = 1
+		img.stale = false
+		info.pDepthAttachment = &depth
+	}
 	cmd := vk_cmd()
 	vk.CmdBeginRendering(cmd, &info)
+	vkx.depth_on = vkx.depth
 	viewport := vk.Viewport{0, 0, f32(img.width), f32(img.height), 0, 1}
 	vk.CmdSetViewport(cmd, 0, 1, &viewport)
 	vkx.rendering = true
@@ -1330,11 +1375,25 @@ vk_end_rendering :: proc() {
 	vk_flush()
 	vk.CmdEndRendering(vk_cmd())
 	vkx.rendering = false
+	vkx.depth_on = false
+}
+
+// Draws from here on test against (and the looks that write it, write) the target's depth
+// image, which a clear of the target clears too
+@(private)
+vk_set_depth :: proc(on: bool) {
+	if on != vkx.depth {
+		vk_end_rendering()
+		vkx.depth = on
+	}
 }
 
 @(private)
 vk_clear :: proc(color: Color) {
 	c := [4]f32{f32(color.r), f32(color.g), f32(color.b), f32(color.a)} / 255
+	if vkx.scissor == nil {
+		vkx.images[vkx.target - 1].stale = true
+	}
 	if !vkx.rendering && vkx.scissor == nil {
 		vk_ensure_rendering(c)
 		return
@@ -1350,12 +1409,19 @@ vk_clear :: proc(color: Color) {
 	if s, ok := vkx.scissor.?; ok {
 		rect.rect = {{max(s[0], 0), max(s[1], 0)}, {u32(max(s[2], 0)), u32(max(s[3], 0))}}
 	}
-	attachment := vk.ClearAttachment {
-		aspectMask      = {.COLOR},
-		colorAttachment = 0,
+	attachments := [2]vk.ClearAttachment{{aspectMask = {.COLOR}, colorAttachment = 0}, {}}
+	attachments[0].clearValue.color.float32 = c
+	count: u32 = 1
+	if vkx.depth_on && vkx.scissor == nil {
+		// The depth image is attached already: cleared with the image, as the next rendering would
+		attachments[1] = {
+			aspectMask = {.DEPTH},
+		}
+		attachments[1].clearValue.depthStencil.depth = 1
+		count = 2
+		img.stale = false
 	}
-	attachment.clearValue.color.float32 = c
-	vk.CmdClearAttachments(vk_cmd(), 1, &attachment, 1, &rect)
+	vk.CmdClearAttachments(vk_cmd(), count, &attachments[0], 1, &rect)
 }
 
 // raylib's BeginScissorMode: x, y from the top left corner, turned into the target's rows

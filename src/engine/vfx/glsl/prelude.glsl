@@ -10,6 +10,15 @@ float angle2(vec2 v) {
 	return atan(v.y, v.x);
 }
 
+// The depth buffer's value for a distance t from the camera (vfx.depth): 0 at the eye, rising
+// towards 1 far away, any order-keeping function would do since only values along one
+// ray are compared. 1, the cleared value, where the look doesn't cover the pixel: it fails
+// the test there, which drops nothing that would show.
+float depth_value(float t, float coverage) {
+	t = max(t, 0.0);
+	return coverage > 0.0 ? t / (t + 1.0) : 1.0;
+}
+
 // The k-th parameter slot (param_array values are read by index), and the four slots from
 // k on (k a multiple of 4).
 float pget(int k) {

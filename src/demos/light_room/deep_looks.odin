@@ -378,6 +378,8 @@ coral_look :: proc() -> ^fx.Node {
 		fx.saturate(fx.div(component(hit.info, "x"), CORAL_DEPTH - 1)),
 	)
 	light := fx.mul(color, fx.add(0.7, fx.mul(facing, 0.4)))
+	// No depth: the branches overlap at every joint, where the order of their round ends
+	// would show as specks along the edges (see fx.depth)
 	return finish(fx.gate(hit.coverage, with_water(light, ray, hit.t)), hit.coverage)
 }
 
@@ -738,7 +740,11 @@ pipe_letter_look :: proc(capsules: []Capsule) -> ^fx.Node {
 		shininess = 18,
 	}
 	light := shade(surface, [4]f32{1, 1, 1, 1}, fx.param("mask", f32(-1)), nil)
-	return finish(fx.gate(coverage, with_water(light, ray, shade_t)), coverage)
+	return fx.depth(
+		finish(fx.gate(coverage, with_water(light, ray, shade_t)), coverage),
+		shade_t,
+		coverage,
+	)
 }
 
 // ---------------------------------------------------------------------------------------

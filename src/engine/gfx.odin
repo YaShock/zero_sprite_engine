@@ -192,6 +192,12 @@ gfx_draw_text_simple :: proc(text: string, x, y, font_size: i32, color: Color) {
 // ---------------------------------------------------------------------------------------
 // Blending and the engine's own image shaders
 
+// Depth testing for the draws that follow (see set_layer_depth)
+@(private)
+gfx_set_depth :: proc(on: bool) {
+	vk_set_depth(on)
+}
+
 @(private)
 gfx_begin_blend :: proc(blend: BlendMode) {
 	vk_begin_blend(blend)

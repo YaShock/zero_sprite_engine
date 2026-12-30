@@ -375,7 +375,7 @@ jet_look :: proc() -> ^fx.Node {
 	)
 	light = fx.add(light, wet_sheen(ray, normal, fx.mul(fx.sub(1, foam), 0.12)))
 	light = with_water(light, ray, t)
-	return finish(fx.gate(coverage, light), alpha)
+	return fx.depth(finish(fx.gate(coverage, light), alpha), t, coverage)
 }
 
 // Drops of spray, one instanced quad each (records of DROP_RECORD: quad | a.xyz, radius |
