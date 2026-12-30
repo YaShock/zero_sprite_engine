@@ -55,6 +55,17 @@ uniform int u_premultiplied;
 const int MAX_LIGHTS_3D = 32;
 uniform vec4 u_lights3d[MAX_LIGHTS_3D * 2];
 
+// The 3D scene (engine.set_scene_3d, read by vfx.scene_shape through glsl/scene.glsl): its
+// grid and its objects' spheres and records, four values a texel; scene_vec4 reads the four
+// from a multiple of 4
+uniform samplerBuffer u_scene;
+float scene_value(int i) {
+	return texelFetch(u_scene, i >> 2)[i & 3];
+}
+vec4 scene_vec4(int i) {
+	return texelFetch(u_scene, i >> 2);
+}
+
 uniform sampler2D u_data;  // the material's data_array values (unbound if it has none)
 uniform sampler2D u_layer; // the buffer layer the look samples (vfx.layer_sample)
 uniform vec2 u_screen;     // virtual screen size, for sampling a layer at a world position

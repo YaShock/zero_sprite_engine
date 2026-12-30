@@ -3,8 +3,8 @@
 // evaluates (codegen.odin's emit_shape): the generator replaces the upper-case names with the
 // shape's number, the parameters its function takes besides the point (the parts of the shape
 // that don't depend on it) and the arguments passing them on. Each part (the march, then the
-// one after each line `// normal`, `// shadow` and `// occlusion`, in that order) is written
-// only for shapes that use it.
+// one after each line `// normal`, `// shadow`, `// shadows` and `// occlusion`, in that
+// order) is written only for shapes that use it (`// shadows` with `// shadow`).
 
 // Sphere tracing along a ray (unit d) from o, within a sphere of radius `bound` around the
 // origin, at most `steps` steps. x = distance to the hit, or to the closest pass on a miss;
@@ -61,6 +61,24 @@ float shadow_SHAPE(vec3 o, vec3 d, float dist, float size, float reach, int step
 		if (t > t_end) break;
 	}
 	return smoothstep(-1.0, 1.0, least);
+}
+// shadows
+// shadow_SHAPE for up to four lights (position and range each) from o, just off a surface
+// with the unit normal n, one per channel, in a loop, so that the trace's code is written
+// once: a light behind the surface or out of range is not traced (1), its shadow doesn't
+// matter there
+vec4 shadows_SHAPE(vec3 o, vec3 n, vec4 l0, vec4 l1, vec4 l2, vec4 l3, float size, int steps SHAPE_PARAMS) {
+	vec4 result = vec4(1.0);
+	for (int j = 0; j < 4; j++) {
+		vec4 l = j == 0 ? l0 : j == 1 ? l1 : j == 2 ? l2 : l3;
+		vec3 to = l.xyz - o;
+		float dist = length(to);
+		vec3 d = to / max(dist, 1e-6);
+		if (dot(n, d) < 0.0 || dist > l.w) continue;
+		float s = shadow_SHAPE(o, d, dist, size, dist, steps SHAPE_ARGS);
+		result = mix(result, vec4(s), equal(ivec4(0, 1, 2, 3), ivec4(j)));
+	}
+	return result;
 }
 // occlusion
 // What of the sky reaches p, on the surface with unit normal n, past the shape itself: at

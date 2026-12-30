@@ -28,6 +28,10 @@ SHAPE_TEMPLATE :: #load("glsl/shape.glsl", string)
 @(private)
 INSTANCED_MARKER :: "// instanced look\n"
 
+// The distance to a 3D scene written for each scene shape a look evaluates (emit_scene).
+@(private)
+SCENE_TEMPLATE :: #load("glsl/scene.glsl", string)
+
 // The vertex shader a generated fragment shader is linked with.
 vertex_shader_of :: proc(fragment_source: string) -> string {
 	if len(fragment_source) > len(FRAGMENT_HEADER) &&
@@ -59,7 +63,8 @@ batched_source :: proc(source: string, allocator := context.allocator) -> string
 }
 
 // A complete shader that only declares the inputs and helpers, plus the shape template for
-// one shape, for checking the library on its own (see engine.check_glsl_library).
+// one shape and the scene template for one scene, for checking the library on its own (see
+// engine.check_glsl_library).
 library_test_source :: proc(allocator := context.temp_allocator) -> string {
 	parts := shape_template_parts()
 	params := ", float a0"
@@ -71,10 +76,14 @@ library_test_source :: proc(allocator := context.temp_allocator) -> string {
 			instantiate_shape_template(parts[.March], 0, params, 1),
 			instantiate_shape_template(parts[.Normal], 0, params, 1),
 			instantiate_shape_template(parts[.Shadow], 0, params, 1),
+			instantiate_shape_template(parts[.Shadows], 0, params, 1),
 			instantiate_shape_template(parts[.Occlusion], 0, params, 1),
+			"float object_0(vec3 q, int o, float a0) { return sd3_sphere(q, scene_vec4(o).x + a0); }\n",
+			instantiate_scene_template(0, params, 1),
 			"\nvoid main() { finalColor = march_0(vec3(0.0), vec3(0.0, 0.0, 1.0), 1.0, 0.01, 8, 0.5) + " +
 			"vec4(normal_0(vec3(1.0), 0.5), 0.0) + shadow_0(vec3(1.0), vec3(0.0, 1.0, 0.0), 3.0, 0.3, 2.0, 16, 0.5) + " +
-			"occlusion_0(vec3(1.0), vec3(0.0, 1.0, 0.0), 0.2, 5, 0.5); }\n",
+			"occlusion_0(vec3(1.0), vec3(0.0, 1.0, 0.0), 0.2, 5, 0.5) + scene_0(vec3(1.0), -1, 0.5) + " +
+			"shadows_0(vec3(1.0), vec3(0.0, 1.0, 0.0), vec4(2.0), vec4(3.0), vec4(0.0), vec4(0.0), 0.3, 16, 0.5); }\n",
 		},
 		allocator,
 	)

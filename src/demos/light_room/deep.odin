@@ -609,6 +609,7 @@ update_deep :: proc(t: f32) {
 	room.occluder_n = n + len(room.logo.proxies)
 	update_logo(t, still = true)
 	update_plants(t)
+	update_scene() // after the plants' lights
 	update_buckets(&room.views[0])
 	update_pipe_letters()
 	update_jellies(t)

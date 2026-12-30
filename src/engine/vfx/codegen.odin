@@ -38,18 +38,20 @@ DEPTH_TEST_ONLY_MARKER :: "// depth: tested, not written\n"
 
 @(private)
 Gen :: struct {
-	w:        ^Walker, // the tree's slots, assigned before anything is emitted (see walk)
-	funcs:    strings.Builder,
-	ids:      map[^Node]int, // nodes emitted as functions
-	animated: bool,
-	layer:    int, // see Program
-	layer2:   int, // see Program
-	depth:    DepthUse, // writes gl_FragDepth (vfx.depth), and whether its depth is written
-	shapes:   map[^Node]^ShapeFunction, // the shapes evaluated by march, shape_normal, shape_at
-	varies:   map[^Node]bool, // whether a node depends on point3() (see varies_with_point)
-	in_shape: bool, // emitting a shape's function: point3() is its parameter q
-	surface:  bool, // has a surface node: LOOK_PX scales with px_scale (see compile)
-	looks:    map[^Node]int, // looks evaluated elsewhere by at and surface: look_<id>(vec2 p)
+	w:         ^Walker, // the tree's slots, assigned before anything is emitted (see walk)
+	funcs:     strings.Builder,
+	ids:       map[^Node]int, // nodes emitted as functions
+	animated:  bool,
+	layer:     int, // see Program
+	layer2:    int, // see Program
+	depth:     DepthUse, // writes gl_FragDepth (vfx.depth), and whether its depth is written
+	shapes:    map[^Node]^ShapeFunction, // the shapes evaluated by march, shape_normal, shape_at
+	varies:    map[^Node]bool, // whether a node depends on point3() (see varies_with_point)
+	in_shape:  bool, // emitting a shape's function: point3() is its parameter q
+	scenes:    map[^Node]^ShapeFunction, // the objects of scene shapes: object_<id>, scene_<id>
+	in_object: bool, // emitting a scene object's function: its record starts at `o`
+	surface:   bool, // has a surface node: LOOK_PX scales with px_scale (see compile)
+	looks:     map[^Node]int, // looks evaluated elsewhere by at and surface: look_<id>(vec2 p)
 }
 
 // A shape's GLSL function `float shape_<id>(vec3 q, ...)`, and its march and normal (see
@@ -69,6 +71,7 @@ ShapePart :: enum {
 	March,
 	Normal,
 	Shadow,
+	Shadows,
 	Occlusion,
 }
 
@@ -581,7 +584,27 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 		strings.write_string(&l.sb, "\t} else {\n" if n.nargs > 2 else "\t{\n")
 		choose_case(g, l, name, n.args[1])
 		strings.write_string(&l.sb, "\t}\n")
-	case .March, .ShapeNormal, .ShapeAt, .ShapeShadow, .ShapeOcclusion:
+	case .SceneShape:
+		// The scene at the shape's own point, its object's hoisted parts passed on (they are
+		// the shape's hoisted parts too, so they are names here)
+		assert(g.in_shape && !g.in_object, "vfx: scene_shape is only defined inside a shape")
+		fn := emit_scene(g, n.args[0])
+		skip := emit_local(g, l, n.args[1])
+		hoisted := strings.builder_make(context.temp_allocator)
+		for h in fn.hoisted {
+			fmt.sbprintf(&hoisted, ", %s", emit_local(g, l, h))
+		}
+		name = fmt.tprintf("t%d", l.count)
+		fmt.sbprintf(
+			&l.sb,
+			"\tfloat %s = scene_%d(q, int(%s)%s);\n",
+			name,
+			fn.id,
+			skip,
+			strings.to_string(hoisted),
+		)
+		g.animated = true // the scene changes from frame to frame
+	case .March, .ShapeNormal, .ShapeAt, .ShapeShadow, .ShapeShadows, .ShapeOcclusion:
 		fn := emit_shape(g, n.args[0], n.op)
 		args: [MAX_ARGS]string
 		for i in 1 ..< n.nargs {
@@ -672,6 +695,7 @@ is_shape_use :: proc(op: Op) -> bool {
 		op == .ShapeNormal ||
 		op == .ShapeAt ||
 		op == .ShapeShadow ||
+		op == .ShapeShadows ||
 		op == .ShapeOcclusion \
 	)
 }
@@ -718,20 +742,85 @@ emit_shape :: proc(g: ^Gen, shape: ^Node, use: Op) -> ^ShapeFunction {
 		part = .Normal
 	case .ShapeShadow:
 		part = .Shadow
+	case .ShapeShadows:
+		part = .Shadows
 	case .ShapeOcclusion:
 		part = .Occlusion
 	case:
 		return fn // shape_at calls the shape's function itself
 	}
-	if part not_in fn.written {
-		fn.written += {part}
-		parts := shape_template_parts()
-		strings.write_string(
-			&g.funcs,
-			instantiate_shape_template(parts[part], fn.id, fn.params, len(fn.hoisted)),
-		)
+	needs := bit_set[ShapePart]{part}
+	if part == .Shadows {
+		needs += {.Shadow} // which it calls, so written first
+	}
+	parts := shape_template_parts()
+	for p in ShapePart {
+		if p in needs && p not_in fn.written {
+			fn.written += {p}
+			strings.write_string(
+				&g.funcs,
+				instantiate_shape_template(parts[p], fn.id, fn.params, len(fn.hoisted)),
+			)
+		}
 	}
 	return fn
+}
+
+// Writes the functions of a scene shape (once): its object's distance, `float object_<id>(vec3
+// q, int o, ...)` with the object's record from scene_value(o), and the scene's distance,
+// `float scene_<id>(vec3 q, ...)`, from glsl/scene.glsl. The object's parts that depend
+// neither on the point nor on the record are found first (hoisted) and passed in by the
+// scene's caller.
+@(private)
+emit_scene :: proc(g: ^Gen, object: ^Node) -> ^ShapeFunction {
+	if fn, ok := g.scenes[object]; ok {
+		return fn
+	}
+	fn := new(ShapeFunction)
+	fn.id = len(g.scenes)
+	g.scenes[object] = fn
+	seen: map[^Node]bool
+	collect_hoisted(g, object, &fn.hoisted, &seen)
+	l: Locals
+	strings.builder_init(&l.sb)
+	params := strings.builder_make()
+	for h, i in fn.hoisted {
+		name := fmt.tprintf("a%d", i)
+		l.names[h] = name
+		fmt.sbprintf(&params, ", %s %s", GLSL_TYPE[h.type], name)
+	}
+	fn.params = strings.to_string(params)
+	was_shape, was_object := g.in_shape, g.in_object
+	g.in_shape, g.in_object = true, true
+	value := emit_local(g, &l, object)
+	g.in_shape, g.in_object = was_shape, was_object
+	fmt.sbprintf(
+		&g.funcs,
+		"float object_%d(vec3 q, int o%s) {{\n%s\treturn %s;\n}}\n",
+		fn.id,
+		fn.params,
+		strings.to_string(l.sb),
+		value,
+	)
+	strings.write_string(&g.funcs, instantiate_scene_template(fn.id, fn.params, len(fn.hoisted)))
+	return fn
+}
+
+// glsl/scene.glsl (from its function on) for scene shape `id`, whose object's function takes
+// `count` hoisted values (declared by `params`) besides the point and the record
+@(private)
+instantiate_scene_template :: proc(id: int, params: string, count: int) -> string {
+	template := SCENE_TEMPLATE
+	start := strings.index(template, "float scene_SCENE")
+	assert(start >= 0, "vfx: glsl/scene.glsl lost its function")
+	args := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< count {
+		fmt.sbprintf(&args, ", a%d", i)
+	}
+	t, _ := strings.replace_all(template[start:], "SCENE_PARAMS", params, context.temp_allocator)
+	t, _ = strings.replace_all(t, "SCENE_ARGS", strings.to_string(args), context.temp_allocator)
+	t, _ = strings.replace_all(t, "SCENE", fmt.tprint(id), context.temp_allocator)
+	return t
 }
 
 // The parts of glsl/shape.glsl: the march from `// Sphere tracing` on, then each part from
@@ -742,6 +831,7 @@ shape_template_parts :: proc() -> (parts: [ShapePart]string) {
 		.March     = "// Sphere tracing",
 		.Normal    = "// normal\n",
 		.Shadow    = "// shadow\n",
+		.Shadows   = "// shadows\n",
 		.Occlusion = "// occlusion\n",
 	}
 	t := SHAPE_TEMPLATE
@@ -820,6 +910,20 @@ shape_call :: proc(
 			n.count[0],
 			strings.to_string(extra),
 		)
+	case .ShapeShadows:
+		return fmt.tprintf(
+			"shadows_%d((%s).xyz, (%s).xyz, %s, %s, %s, %s, %s, %d%s)",
+			fn.id,
+			args[1],
+			args[2],
+			args[3],
+			args[4],
+			args[5],
+			args[6],
+			args[7],
+			n.count[0],
+			strings.to_string(extra),
+		)
 	case .ShapeOcclusion:
 		return fmt.tprintf(
 			"occlusion_%d((%s).xyz, (%s).xyz, %s, %d%s)",
@@ -841,7 +945,7 @@ varies_with_point :: proc(g: ^Gen, n: ^Node) -> bool {
 	if v, ok := g.varies[n]; ok {
 		return v
 	}
-	v := n.op == .Point3
+	v := n.op == .Point3 || n.op == .SceneObject // a scene object's record changes per object
 	for i in (1 if is_shape_use(n.op) else 0) ..< n.nargs {
 		if varies_with_point(g, n.args[i]) {
 			v = true
@@ -1442,6 +1546,24 @@ node_code :: proc(
 			"vfx: point3() is only defined inside a shape (march, shape_normal, shape_at)",
 		)
 		body = "vec4(q, 0.0)"
+	case .SceneObject:
+		assert(g.in_object, "vfx: scene_object is only defined inside a scene_shape's object")
+		k := n.count[0]
+		if n.type == .Float {
+			body = fmt.tprintf("scene_value(o + %d)", k)
+		} else if k % 4 == 0 {
+			body = fmt.tprintf("scene_vec4(o + %d)", k) // records start at a multiple of 4
+		} else {
+			body = fmt.tprintf(
+				"vec4(scene_value(o + %d), scene_value(o + %d), scene_value(o + %d), scene_value(o + %d))",
+				k,
+				k + 1,
+				k + 2,
+				k + 3,
+			)
+		}
+	case .SceneShape:
+		panic("vfx: scene_shape is only defined inside a shape")
 	case .Primitive3:
 		switch Primitive3(n.count[0]) {
 		case .Sphere:
@@ -1488,7 +1610,7 @@ node_code :: proc(
 			fmt.sbprintf(sb, "if (k == %d) return %s; ", i - 1, args[i])
 		}
 		body = args[1]
-	case .March, .ShapeNormal, .ShapeAt, .ShapeShadow, .ShapeOcclusion:
+	case .March, .ShapeNormal, .ShapeAt, .ShapeShadow, .ShapeShadows, .ShapeOcclusion:
 		unreachable() // emit and emit_local call shape_call
 	}
 	return

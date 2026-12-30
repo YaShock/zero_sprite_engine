@@ -10,7 +10,52 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Draw Light Room in linear light, tone mapped by the engine
+## Trace Light Room's shadows through a global 3D scene
+
+The engine has a 3D scene that any pixel can query, and Light Room's shadows are traced through it (phase 3 of `docs/3D_TRANSITION.md`, "A global scene"; blocker 3).
+
+- `set_scene_3d(records, stride, spheres, margin, cell)` (`scene3d.odin`) sets the frame's objects, a bounding sphere and a record of the game's own values each. The engine bins them into a grid (each object listed in every cell its sphere grown by `margin` touches; each empty cell holds how many rings of empty cells surround it, up to 4, `free_rings`, grown with each row of cells as a 64-bit mask), and the header, cells, index and records go to the GPU once per frame in a storage buffer, binding 5 of the pipeline layout (`scene_block` in `vk_draw.odin`), which every look draw binds. `clear_scene_3d` empties it.
+- `vfx.scene_shape(object, skip)` makes the scene a shape: `object` is one object's distance in terms of `point3()` and its record (`scene_object`, `scene_object4`). Codegen writes `object_<k>` and `scene_<k>` from the new template `glsl/scene.glsl` (`emit_scene`): the point's cell is looked up and its objects visited, those whose sphere is farther than the nearest so far skipped, and object number `skip` left out. The distance is capped at the margin plus the distance to the cell's walls and its empty rings: a lower bound everywhere, so sphere tracing and soft shadows work on it as on any shape. Looks that read it count as animated.
+- `vfx.shape_shadows(shape, at, normal, lights, size, steps)` traces a shape towards four lights in one loop (`shadows_<k>` in `glsl/shape.glsl`, so the trace's code is written once), skipping those behind the surface or out of range.
+- Light Room's objects (all but the smallest) and the logo's capsules are its scene (`update_scene`, `room_scene`), and the room (in its shadow buffer layer) and every object trace their shadows for lights 0..3 through it, 16 steps each (`scene_shadows`): the shadows have the objects' exact shapes instead of the capsules the CPU picked per object and per light, and the objects shadow each other and, where concave, themselves. A convex object leaves itself out of its own trace (`skip`), and per object a mask of the lights that have something in the way (found on the CPU from the spheres) keeps the other lights from being traced. The shadow bins (`update_shadow_bins`, the polygon clipping, `room_faces`) and the shadow buffer's occluder params are gone. Occlusion is unchanged (the neighbors' capsules, the objects' own shapes).
+- Frames: Light Room's scene 1 differs from e2fd379 by 1.6 channel values on average, where the shadows changed: a cylinder's shadow on the wall is a cylinder's, the letters' and the objects' shadows on the floor follow their outlines and are a little lighter where the capsules' overlapping shadows multiplied. The flood differs by 0.09 and the deep by 0.01. The other demos draw identical frames (the stress test only roughly, as always); no validation messages; `editor --check` passes, and every demo and the editor type-check, also for Windows.
+
+Measured alternately with e2fd379 in one session, headless on the NVIDIA GPU, in the order old, new, new, old.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 70.9 | 13.67 / 22.45 / 30.19 | 9 | 0.76 | 95% | 47 | 0 (36 from manifest in 12–14 ms) |
+| Tower defense | 56.5 | 16.99 / 27.67 / 37.87 | 2 | 0.18 | 94% | 69 | 0 (42 from manifest in 18 ms) |
+| Galcon | 54.7 | 17.89 / 26.24 / 40.36 | 2 | 0.77 | 95% | 48 | 0 (29 from manifest in 8–13 ms) |
+| AlgoGame | 50.2 | 19.65 / 28.33 / 39.49 | 2 | 1.48 | 95% | 88 | 0 (24 from manifest in 6–10 ms) |
+| Light Room | 34.9 | 27.91 / 40.08 / 83.50 | 5 | 3.17 | 98% | 319 | 0 (34 from manifest in 32–40 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.40 ms, `brick_look` 0.29 ms; Tower defense: `tree_look` 0.04 ms, `boulder_look` 0.04 ms; Galcon: `space_look` 0.55 ms, `planet_look` 0.19 ms; AlgoGame: `unless_hidden` 0.30 ms, `light_splats_look` 0.27 ms, `jelly_look` 0.26 ms; Light Room: `object_look` 1.03 ms, `scene_shadows` 0.60 ms, `room_look` 0.43 ms.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 76.0 → 70.9 (-7%) | 0.71 → 0.76 (+8%) | 0.157 → 0.170 (+8%) | 0.189 → 0.194 (+3%) | 11.70 → 12.59 (+8%) | 56 → 47 (-16%) |
+| Tower defense | 58.5 → 56.5 (-3%) | 0.27 → 0.18 (-31%) | 0.061 → 0.071 (+15%) | 0.269 → 0.272 (+1%) | 14.33 → 15.82 (+10%) | 68 → 69 (+2%) |
+| Galcon | 55.9 → 54.7 (-2%) | 0.70 → 0.77 (+9%) | 0.198 → 0.204 (+3%) | 0.308 → 0.328 (+6%) | 15.60 → 16.30 (+5%) | 42 → 48 (+16%) |
+| Stress test | 35.3 → 32.9 (-7%) | 1.68 → 2.10 (+24%) | 0.419 → 0.438 (+4%) | 2.244 → 2.364 (+5%) | 24.65 → 26.51 (+8%) | 96 → 100 (+4%) |
+| AlgoGame | 49.0 → 50.2 (+3%) | 1.47 → 1.48 | 2.256 → 2.212 (-2%) | 0.722 → 0.719 | 16.16 → 15.75 (-2%) | 94 → 88 (-7%) |
+| Light Room | 34.5 → 34.9 (+1%) | 2.64 → 3.17 (+20%) | 2.083 → 1.044 (-50%) | 0.556 → 0.558 | 25.38 → 26.03 (+3%) | 267 → 319 (+19%) |
+
+Light Room's `update` halves: the shadow bins took 1.26–1.36 ms, the scene (`scene` zone: the records, the grid, the light masks) takes 0.25 ms. Its GPU time rises: the shadows took `object_look` 0.83/0.65 ms plus `shadow_buffer_look` 0.22/0.20 before and take `object_look` 1.24/0.83 ms plus `scene_shadows` 0.73/0.47 now, with the GPU's clock moving everything (the looks this change leaves alone, room, logo and cables, took 1.30/1.13 ms before and 1.45/0.81 after). Against those, the shadows cost 0.75–0.81 times as much before and 1.36–1.60 times after: about 0.8 ms more at the clock of the old runs. Still-camera runs (scene 1, 12 s) agree: about +0.7 ms of GPU. Most of it is the scene's traversal (with every object a sphere it costs nearly as much); the step count, the margin and the light masks change little. Its startup took about 50 ms longer in both new runs (317 and 322 ms against 276 and 259): the shaders from the manifest 12 ms more (larger shaders to make pipelines of), the rest elsewhere before the first frame, not looked into. The other demos' differences are the clock and noise (the stress test's GPU time ranged from 1.46 to 2.52 ms in the old runs alone).
+
+Stress test, the average of two runs (e2fd379 in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 16.5 | 26.4 (25.9) | 40.2 (36.9) |
+| 2. animated | 800 | 12.7 | 28.0 (26.1) | 35.7 (33.0) |
+| 3. movers and lights | 1,160 | 9.4 | 30.4 (28.1) | 42.3 (33.6) |
+| 4. spawn churn | 1,160 | 0 | 32.3 (28.9) | 45.5 (34.6) |
+| 5. double load | 1,860 | 21.2 | 34.7 (31.7) | 46.6 (38.1) |
+
+Over the whole run: draw calls per frame 607 → 604; GPU 1.68 → 2.10 ms.
+
+## e2fd379 — Draw Light Room in linear light, tone mapped by the engine
 
 The engine can tone-map a scene drawn in linear light (phase 3 of `docs/3D_TRANSITION.md`, "HDR and a tone map").
 

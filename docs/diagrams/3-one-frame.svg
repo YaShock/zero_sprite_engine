@@ -97,8 +97,8 @@
   <rect class="box" x="780" y="40" width="200" height="100" rx="8"/>
   <text class="t-title" x="794" y="64">submit_draws</text>
   <text class="t-sub" x="794" y="86">per call: pick the variant,</text>
-  <text class="t-sub" x="794" y="104">bind its records, set time,</text>
-  <text class="t-sub" x="794" y="122">px, camera, lights, textures</text>
+  <text class="t-sub" x="794" y="104">bind records, scene, textures,</text>
+  <text class="t-sub" x="794" y="122">set time, px, camera, lights</text>
 
   <line class="ln" x1="180" y1="90" x2="206" y2="90" marker-end="url(#f3-a)"/>
   <line class="ln" x1="370" y1="90" x2="396" y2="90" marker-end="url(#f3-a)"/>

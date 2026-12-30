@@ -393,22 +393,11 @@ air_buffer_look :: proc(effects: Effects) -> ^fx.Node {
 }
 
 // What reaches each point of the room from the first four lights past all occluders, one
-// light per channel, drawn into the half-resolution buffer layer the room look reads
-// (premultiplied blending writes the values as they are). A pixel tests only the occluders
-// whose shadow can reach it (update_shadow_bins).
+// light per channel (scene_shadows), drawn into the half-resolution buffer layer the room
+// look reads (premultiplied blending writes the values as they are)
 shadow_buffer_look :: proc() -> ^fx.Node {
 	hit := room_hit(camera_ray())
-	pos := fx.add(hit.pos, fx.mul(hit.normal, 0.002))
-	bins := fx.data_array("shadow_bins", MAX_BINS)
-	return fx.capsule_shadows(
-		pos,
-		lights_list(),
-		occluders_list(),
-		0,
-		occluder_count(),
-		LIGHT_SIZE,
-		bins,
-	)
+	return scene_shadows(fx.add(hit.pos, fx.mul(hit.normal, 0.002)), hit.normal)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -435,8 +424,8 @@ Pattern :: enum {
 // is drawn by one shader, and only the kind's case is computed (fx.choose). `march` is for
 // tracing (the twisted box's distance scaled down so that no step passes its surface), `exact`
 // for occlusion, which compares distances and takes no steps; they share every other case.
-solid_shape :: proc(kind, size: ^fx.Node) -> (march, exact: ^fx.Node) {
-	q := fx.point3()
+// `q` is the point in the object's own space.
+solid_shape :: proc(kind, size, q: ^fx.Node) -> (march, exact: ^fx.Node) {
 	x, y, z, w :=
 		component(size, "x"), component(size, "y"), component(size, "z"), component(size, "w")
 	box := fx.sd_box3(q, size, w)
@@ -501,6 +490,51 @@ solid_shape :: proc(kind, size: ^fx.Node) -> (march, exact: ^fx.Node) {
 	return
 }
 
+// The point v (a direction or an offset from the center) in the space of an object whose
+// rotation from room space has the rows r0..r2 (their w is data)
+to_object :: proc(r0, r1, r2: ^fx.Node, v: fx.Expr) -> ^fx.Node {
+	return fx.rgba(fx.dot(xyz(r0), v), fx.dot(xyz(r1), v), fx.dot(xyz(r2), v), 0)
+}
+
+// Every occluder of the room as one shape, the engine's 3D scene (update_scene), in room
+// space: the objects' solids (the marching shape, with `exact` the exact one) and the
+// logo's proxies, capsules. A record (SCENE_RECORD): center (xyz) and kind | rows of the
+// rotation | size; a capsule's first row is half its axis and its size's x its radius.
+// Occluder number `skip` is left out (-1: none).
+room_scene :: proc(exact := false, skip: fx.Expr = -1) -> ^fx.Node {
+	c := fx.scene_object4(0)
+	r0, r1, r2 := fx.scene_object4(4), fx.scene_object4(8), fx.scene_object4(12)
+	size := fx.scene_object4(16)
+	kind := component(c, "w")
+	q := fx.sub(fx.point3(), xyz(c))
+	march, exact_shape := solid_shape(kind, size, to_object(r0, r1, r2, q))
+	along := fx.max(fx.min(fx.div(fx.dot(q, r0), fx.dot(r0, r0)), 1), -1)
+	capsule := fx.sub(fx.length(fx.sub(q, fx.mul(r0, along))), component(size, "x"))
+	solid := exact_shape if exact else march
+	return fx.scene_shape(fx.choose(fx.step(SCENE_SEGMENT - 0.5, kind), solid, capsule), skip)
+}
+
+// What of lights 0..3 reaches `pos` (just off a surface with the unit `normal`) past the
+// room's occluders, one light per channel: each traced through the scene (room_scene) to the
+// light, only where the light can reach (fx.shape_shadows) and, with a `mask` (bits 0..3),
+// for the lights it holds; occluder number `skip` is left out (-1: none)
+scene_shadows :: proc(pos, normal: fx.Expr, mask: ^fx.Node = nil, skip: fx.Expr = -1) -> ^fx.Node {
+	lights := lights_list()
+	l: [4]fx.Expr
+	for &v, j in l {
+		v = fx.array4(lights, f32(j * fx.LIGHT_STRIDE))
+		if mask != nil {
+			// The light's range 0 where its bit is off: not traced
+			bit := fx.step(
+				0.25,
+				fx.fract(fx.mul(fx.floor(fx.div(mask, f32(int(1) << uint(j)))), 0.5)),
+			)
+			v = fx.mul(v, fx.rgba(1, 1, 1, bit))
+		}
+	}
+	return fx.shape_shadows(room_scene(skip = skip), pos, normal, l, LIGHT_SIZE, SHADOW_STEPS)
+}
+
 object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	records := fx.instances("objects", OBJECT_RECORD, MAX_OBJECTS)
 	ray := camera_ray()
@@ -512,16 +546,13 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	mat := fx.instance4(records, 32)
 	kind := component(r0, "w")
 
-	// The ray in the object's space (r0..r2 rows of the rotation; their w is data)
-	to_object :: proc(r0, r1, r2: ^fx.Node, v: fx.Expr) -> ^fx.Node {
-		return fx.rgba(fx.dot(xyz(r0), v), fx.dot(xyz(r1), v), fx.dot(xyz(r2), v), 0)
-	}
+	// The ray in the object's space
 	from_center := fx.sub(ray.origin, xyz(c))
 	local_origin := to_object(r0, r1, r2, from_center)
 	local_dir := to_object(r0, r1, r2, ray.dir)
 	// The bound grown by two pixels at its distance, for the anti-aliased outline
 	bound := fx.add(component(c, "w"), fx.mul(fx.mul(fx.length(from_center), pix), 2))
-	shape, exact_shape := solid_shape(kind, size)
+	shape, exact_shape := solid_shape(kind, size, fx.point3())
 	march := fx.march(shape, local_origin, local_dir, bound, pix, MARCH_STEPS)
 	t := component(march, "x")
 
@@ -598,45 +629,14 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	)
 	shadow: fx.Expr = [4]f32{1, 1, 1, 1}
 	if effects.shadows {
-		// The neighbors' capsules, and the object's own shape for each of lights 0..3, traced
-		// from just off the hit (by the march's precision, a share of a pixel) towards the light
-		// within the object's bounds. Only where the light can reach: lights behind the surface
-		// or out of range add nothing, so their shadow doesn't matter there.
-		lights := lights_list()
-		off := fx.add(local, fx.mul(n, fx.add(0.002, fx.mul(fx.mul(t, pix), 2))))
-		own: [4]^fx.Node
-		for &s, j in own {
-			light := fx.array4(lights, f32(j * fx.LIGHT_STRIDE))
-			to := fx.sub(xyz(light), pos)
-			dist := fx.length(to)
-			dir := fx.div(to, dist)
-			reached := fx.mul(
-				fx.step(0, fx.dot(normal, dir)),
-				fx.step(dist, component(light, "w")),
-			)
-			s = fx.sub(
-				1,
-				fx.gate(
-					fx.mul(reached, concave),
-					fx.sub(
-						1,
-						fx.shape_shadow(
-							shape,
-							off,
-							to_object(r0, r1, r2, dir),
-							dist,
-							LIGHT_SIZE,
-							fx.mul(component(c, "w"), 2),
-							SHADOW_STEPS,
-						),
-					),
-				),
-			)
-		}
-		shadow = fx.mul(
-			fx.capsule_shadows(pos, lights, neighbors, first, NEIGHBORS, LIGHT_SIZE),
-			fx.rgba(own[0], own[1], own[2], own[3]),
-		)
+		// Every occluder's, traced through the scene from just off the hit (by the march's
+		// precision, a share of a pixel), for the lights update_scene found something in the
+		// way of; a convex object leaves itself out (record: mask + 16 · (number + 1))
+		off := fx.add(pos, fx.mul(normal, fx.add(0.002, fx.mul(fx.mul(t, pix), 2))))
+		shading := component(mat, "w")
+		place := fx.floor(fx.div(shading, 16))
+		mask := fx.sub(shading, fx.mul(place, 16))
+		shadow = scene_shadows(off, normal, mask, fx.sub(place, 1))
 	}
 	occlusion: ^fx.Node
 	if effects.occlusion {

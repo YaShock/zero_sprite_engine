@@ -165,6 +165,9 @@ VkState :: struct {
 	instances:       VkBufferRange, // the records last uploaded (upload_instances)
 	frame_block:     VkBufferRange,
 	frame_block_of:  int, // the engine frame frame_block was written in
+	scene:           VkBufferRange, // the 3D scene's values (set_scene_3d), and their size
+	scene_size:      int,
+	scene_of:        int, // the engine frame they were written in
 }
 
 @(private)
@@ -652,8 +655,9 @@ create_samplers :: proc() {
 }
 
 // One pipeline layout for every shader: binding 0 the instance records, 1 the frame block,
-// 2..4 textures (a look's data, layer and second layer; a 2D draw's texture at 2), and
-// 160 bytes of push constants (VkLookPush, VkSpritePush).
+// 2..4 textures (a look's data, layer and second layer; a 2D draw's texture at 2), 5 the 3D
+// scene (a storage buffer, set_scene_3d), and 160 bytes of push constants (VkLookPush,
+// VkSpritePush).
 @(private)
 create_layouts :: proc() {
 	stages: vk.ShaderStageFlags = {.VERTEX, .FRAGMENT}
@@ -678,6 +682,7 @@ create_layouts :: proc() {
 			descriptorCount = 1,
 			stageFlags = stages,
 		},
+		{binding = 5, descriptorType = .STORAGE_BUFFER, descriptorCount = 1, stageFlags = stages},
 	}
 	vk_check(
 		vk.CreateDescriptorSetLayout(
@@ -996,6 +1001,7 @@ vk_start_frame :: proc() {
 	vkx.rendering = false
 	vkx.bound = 0
 	vkx.frame_block_of = -1
+	vkx.scene_of = -1
 }
 
 // Submits what has been recorded and waits for it, then goes on recording (for reading back)
@@ -1121,6 +1127,7 @@ ring_alloc :: proc(size, align: int) -> (buffer: vk.Buffer, offset: int, data: [
 		c.size = chunk_size
 		usage: vk.BufferUsageFlags = {
 			.UNIFORM_BUFFER,
+			.STORAGE_BUFFER,
 			.VERTEX_BUFFER,
 			.TRANSFER_SRC,
 			.TRANSFER_DST,

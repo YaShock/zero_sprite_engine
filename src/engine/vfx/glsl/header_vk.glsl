@@ -50,5 +50,16 @@ layout(std140, set = 0, binding = 1) uniform Frame {
 	vec4 u_lights3d[MAX_LIGHTS_3D * 2];
 };
 
+// The 3D scene (see header.glsl), in a storage buffer
+layout(std430, set = 0, binding = 5) readonly buffer Scene {
+	vec4 u_scene[];
+};
+float scene_value(int i) {
+	return u_scene[i >> 2][i & 3];
+}
+vec4 scene_vec4(int i) {
+	return u_scene[i >> 2];
+}
+
 layout(set = 0, binding = 2) uniform sampler2D u_data;  // the material's data_array values
 layout(set = 0, binding = 3) uniform sampler2D u_layer; // the buffer layer the look samples

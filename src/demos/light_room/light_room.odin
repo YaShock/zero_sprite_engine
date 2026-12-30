@@ -124,7 +124,6 @@ GLOW_RADIUS :: 0.35 // of a light's drawn halo, meters
 GLOW_FLOOR :: [4]f32{0.3, 0.3, 0.3, 0} // the floor's display color under a light's reflection (light_glow_look)
 BENCH_SEED :: 12345
 MARCH_STEPS :: 40 // sphere tracing steps per object pixel at most
-SHADOW_STEPS :: 16 // steps of an object's shadow on itself, per light, at most
 OBJECT_RECORD :: 36 // values per instance record (object_look)
 MAX_BUCKETS :: 12 // instanced object draws per view (update_buckets)
 
@@ -133,8 +132,16 @@ MAX_BUCKETS :: 12 // instanced object draws per view (update_buckets)
 LIGHT_SIZE :: 0.3
 NEIGHBORS :: 6
 SHADOW_BUFFER_DIVISOR :: 2
+// The engine's 3D scene (update_scene, room_scene), which the shadows are traced through: a
+// record per object, cells this wide, and what it sees around each point (at least the
+// lights' size, for their penumbra)
+SCENE_RECORD :: 20 // center (xyz), kind | rows of the rotation (as OBJECT_RECORD's) | size
+SCENE_SEGMENT :: f32(len(Solid)) // a kind past the solids: a capsule (the logo's proxies)
+SCENE_CELL :: 0.35
+SCENE_MARGIN :: LIGHT_SIZE + 0.05
+SCENE_LEAST :: 0.1 // objects with smaller bounds (bolts, the cables' weights) cast no shadow worth tracing
+SHADOW_STEPS :: 16 // steps of a shadow traced through it, per light, at most
 AIR_BUFFER_DIVISOR :: 4 // the room's occlusion and haze (air_buffer_look)
-SHADOW_FAN :: 8 // sides of the pyramid standing in for a shadow cone when binning shadows
 far_away := [fx.CAPSULE3_STRIDE]f32{0, -1000, 0, 0, 0, -1000, 0, 0} // an empty occluder slot: far below the floor
 
 // Ambient occlusion
@@ -270,6 +277,8 @@ Object :: struct {
 	pos:          Vec3,
 	rows:         [3]Vec3, // rotation from room to object space
 	mask:         u32, // lights in reach
+	shadowed:     u32, // lights 0..3 (bits) something in the scene may shadow it from (update_scene)
+	skip:         int, // its number in the scene if it is convex (leaving itself out of its shadows), else -1
 }
 
 // Which scenes an object is in: before the deep (scene 1, the flood), always, only in the deep
@@ -400,8 +409,6 @@ Room :: struct {
 	light_values:  [MAX_LIGHTS * fx.LIGHT_STRIDE]f32,
 	reach:         [MAX_OCCLUDERS * fx.GLOW_STRIDE]f32,
 	bins:          [MAX_BINS]f32,
-	shadow_rects:  [MAX_OCCLUDERS * fx.CAPSULE_STRIDE]f32,
-	shadow_bins:   [MAX_BINS]f32,
 }
 
 room: Room
@@ -1552,9 +1559,6 @@ update_occluders :: proc() {
 		copy(room.occluders[(n + k) * fx.CAPSULE3_STRIDE:], capsule[:])
 	}
 	room.occluder_n = n + len(room.logo.proxies)
-	if room.effects.shadows {
-		update_shadow_bins()
-	}
 	if !room.effects.occlusion {
 		return
 	}
@@ -1582,141 +1586,86 @@ update_occluders :: proc() {
 	eng.set_param_array(room.air_buffer, "occlusion_bins", room.bins[:used])
 }
 
-// A convex polygon, clipped plane by plane (each clip adds at most one corner)
-Polygon :: struct {
-	points: [24]Vec3,
-	n:      int,
-}
-
-// The part of a polygon where dot(normal, p) <= d
-clip_polygon :: proc(poly: Polygon, normal: Vec3, d: f32) -> (out: Polygon) {
-	for i in 0 ..< poly.n {
-		a, b := poly.points[i], poly.points[(i + 1) % poly.n]
-		da, db := linalg.dot(normal, a) - d, linalg.dot(normal, b) - d
-		if da <= 0 {
-			out.points[out.n] = a
-			out.n += 1
-		}
-		if (da <= 0) != (db <= 0) {
-			out.points[out.n] = a + (b - a) * (da / (da - db))
-			out.n += 1
-		}
+// The engine's 3D scene, for the shadows (room_scene): the occluders that are in the scene
+// now (as update_objects and update_occluders leave them: not the lamp's parts while it casts
+// shadows, nothing hidden), the objects as their solids and the logo's proxies as capsules
+update_scene :: proc() {
+	eng.profile_scope("scene")
+	if !room.effects.shadows {
+		eng.clear_scene_3d()
+		return
 	}
-	return
-}
-
-// The room's six faces, as polygons
-room_faces :: proc() -> (faces: [6]Polygon) {
-	lo := Vec3{-ROOM_HALF_WIDTH, 0, 0}
-	hi := Vec3{ROOM_HALF_WIDTH, ROOM_HEIGHT, ROOM_DEPTH}
-	for axis in 0 ..< 3 {
-		u, v := (axis + 1) % 3, (axis + 2) % 3
-		for side in 0 ..< 2 {
-			f := &faces[2 * axis + side]
-			f.n = 4
-			for k in 0 ..< 4 {
-				p := lo
-				p[axis] = lo[axis] if side == 0 else hi[axis]
-				p[u] = hi[u] if k == 1 || k == 2 else lo[u]
-				p[v] = hi[v] if k >= 2 else lo[v]
-				f.points[k] = p
-			}
-		}
+	records := make([dynamic]f32, 0, room.occluder_n * SCENE_RECORD, context.temp_allocator)
+	spheres := make([dynamic]eng.Sphere, 0, room.occluder_n, context.temp_allocator)
+	n := len(room.objects)
+	for &o in room.objects {
+		o.skip = -1
 	}
-	return
-}
-
-// Where on screen the room can be in the shadow of a sphere (c, radius) from a light at l:
-// each face clipped to the shadow (a pyramid of SHADOW_FAN sides around the cone from the
-// light over the sphere, from the sphere's near side on) and to the front of the camera.
-// `everywhere` if the light is inside the sphere.
-shadow_extent :: proc(
-	faces: []Polygon,
-	l, c: Vec3,
-	radius: f32,
-) -> (
-	lo, hi: [2]f32,
-	any, everywhere: bool,
-) {
-	to := c - l
-	d := linalg.length(to)
-	if d <= radius * 1.01 {
-		return {}, {}, true, true
-	}
-	w := to / d
-	sin_a := radius / d
-	cos_a := math.sqrt(1 - sin_a * sin_a)
-	u := linalg.normalize(linalg.cross(w, Vec3{0, 1, 0} if abs(w.y) < 0.9 else Vec3{1, 0, 0}))
-	v := linalg.cross(w, u)
-	cam := room.camera
-	// The camera's near plane (first: it drops whole faces), the sphere's near side, then
-	// the planes touching the cone along SHADOW_FAN sides (the cone inside them)
-	normals: [SHADOW_FAN + 2]Vec3
-	limits: [SHADOW_FAN + 2]f32
-	normals[0], limits[0] = -cam.fwd, -(linalg.dot(cam.fwd, cam.pos) + 0.05)
-	normals[1], limits[1] = -w, -(linalg.dot(w, l) + d - radius)
-	for k in 0 ..< SHADOW_FAN {
-		angle := f32(k) * math.TAU / SHADOW_FAN
-		normals[k + 2] = -sin_a * w + cos_a * (math.cos(angle) * u + math.sin(angle) * v)
-		limits[k + 2] = linalg.dot(normals[k + 2], l)
-	}
-	lo, hi = {math.F32_MAX, math.F32_MAX}, {-math.F32_MAX, -math.F32_MAX}
-	for face in faces {
-		poly := face
-		for k in 0 ..< len(normals) {
-			if poly.n == 0 {
-				break
-			}
-			poly = clip_polygon(poly, normals[k], limits[k])
-		}
-		for p in poly.points[:poly.n] {
-			s, _ := eng.project(cam, p)
-			lo = linalg.min(lo, s)
-			hi = linalg.max(hi, s)
-			any = true
-		}
-	}
-	return
-}
-
-// The shadow buffer's bins: per occluder, the screen rectangle around where it can shade
-// the room from any of lights 0..3 (fx.capsule_shadows: within its bounding sphere grown
-// by LIGHT_SIZE of the line to the light)
-update_shadow_bins :: proc() {
-	eng.profile_scope("shadow bins")
-	screen := eng.screen_size()
-	faces := room_faces()
 	for k in 0 ..< room.occluder_n {
-		s := room.occluders[k * fx.CAPSULE3_STRIDE:]
-		a, b := Vec3{s[0], s[1], s[2]}, Vec3{s[4], s[5], s[6]}
-		radius := s[3] + linalg.distance(a, b) / 2 + LIGHT_SIZE
-		lo, hi := [2]f32{math.F32_MAX, math.F32_MAX}, [2]f32{-math.F32_MAX, -math.F32_MAX}
-		for k in 0 ..< min(room.lit + 1, 4) { 	// with the lamp, when it comes among the first four
-			l := room.lights[k].pos if k < room.lit else room.lamp.pos
-			l_lo, l_hi, any, everywhere := shadow_extent(faces[:], l, (a + b) / 2, radius)
-			if everywhere {
-				lo, hi = {0, 0}, screen
-				break
-			}
-			if any {
-				lo, hi = linalg.min(lo, l_lo), linalg.max(hi, l_hi)
-			}
+		s := room.occluders[k * fx.CAPSULE3_STRIDE:][:fx.CAPSULE3_STRIDE]
+		if s[1] == far_away[1] && s[5] == far_away[5] {
+			continue // not in the scene now
 		}
-		lo, hi = linalg.clamp(lo, 0, screen), linalg.clamp(hi, 0, screen)
-		if lo.x > hi.x || lo.y > hi.y {
-			lo, hi = {}, {} // no shadow on screen: listed in the corner cell only
+		rec: [SCENE_RECORD]f32
+		if k < n {
+			o := room.objects[k]
+			if o.bound < SCENE_LEAST {
+				continue
+			}
+			if !(o.kind == .Torus || o.kind >= .Blob) {
+				room.objects[k].skip = len(spheres) // convex: its own shadows leave it out
+			}
+			rec[0], rec[1], rec[2], rec[3] = o.pos.x, o.pos.y, o.pos.z, f32(o.kind)
+			for r, j in o.rows {
+				rec[4 + 4 * j], rec[5 + 4 * j], rec[6 + 4 * j] = r.x, r.y, r.z
+			}
+			copy(rec[16:20], o.size[:])
+			append(&spheres, eng.Sphere{o.pos, o.bound})
+		} else {
+			a, b := Vec3{s[0], s[1], s[2]}, Vec3{s[4], s[5], s[6]}
+			mid, half := (a + b) / 2, (b - a) / 2
+			rec[0], rec[1], rec[2], rec[3] = mid.x, mid.y, mid.z, SCENE_SEGMENT
+			rec[4], rec[5], rec[6] = half.x, half.y, half.z
+			rec[16] = s[3]
+			append(&spheres, eng.Sphere{mid, linalg.length(half) + s[3]})
 		}
-		rect := [fx.CAPSULE_STRIDE]f32{lo.x, lo.y, hi.x, hi.y, 0, 0, 0, 0}
-		copy(room.shadow_rects[k * fx.CAPSULE_STRIDE:], rect[:])
+		append(&records, ..rec[:])
 	}
-	used := eng.bin_shapes(
-		room.shadow_bins[:],
-		room.shadow_rects[:room.occluder_n * fx.CAPSULE_STRIDE],
-		.Capsules,
-		2,
-		BIN_CELL,
-	)
-	eng.set_param_array(room.shadow_buffer, "shadow_bins", room.shadow_bins[:used])
+	eng.set_scene_3d(records[:], SCENE_RECORD, spheres[:], SCENE_MARGIN, SCENE_CELL)
+	// Per object, the lights of 0..3 that something may shadow it from, so that the others
+	// aren't traced (object_look): the object itself, if it isn't convex, or anything in the
+	// scene that comes nearer the line from its center to the light than both bounds and the
+	// light's size
+	for &o in room.objects {
+		o.shadowed = 0
+		if !shown(o) {
+			continue
+		}
+		concave := o.kind == .Torus || o.kind >= .Blob
+		for j in 0 ..< 4 {
+			l := room.light_values[j * fx.LIGHT_STRIDE:]
+			light, range := Vec3{l[0], l[1], l[2]}, l[3]
+			to := light - o.pos
+			if range <= 0 || linalg.length(to) > range + o.bound {
+				continue // out of its reach
+			}
+			hit := concave
+			for sp in spheres {
+				if hit {
+					break
+				}
+				if sp.center == o.pos && sp.radius == o.bound {
+					continue // itself
+				}
+				along := math.clamp(linalg.dot(sp.center - o.pos, to) / linalg.dot(to, to), 0, 1)
+				gap := linalg.distance(sp.center, o.pos + to * along)
+				hit = gap < sp.radius + o.bound + LIGHT_SIZE
+			}
+			if hit {
+				o.shadowed |= 1 << u32(j)
+			}
+		}
+	}
 }
 
 // The objects into a view's buckets: those beyond the farthest letter, those between it and
@@ -1784,7 +1733,8 @@ update_buckets :: proc(view: ^View) {
 			rec[20], rec[21], rec[22], rec[23] = o.size[0], o.size[1], o.size[2], o.size[3]
 			rec[24], rec[25], rec[26], rec[27] = o.col_a.x, o.col_a.y, o.col_a.z, o.scale
 			rec[28], rec[29], rec[30], rec[31] = o.col_b.x, o.col_b.y, o.col_b.z, o.seed
-			rec[32], rec[33], rec[34], rec[35] = o.specular, o.shininess, o.emission, 0
+			rec[32], rec[33], rec[34], rec[35] =
+				o.specular, o.shininess, o.emission, f32(o.shadowed) + 16 * f32(o.skip + 1)
 			for nb, j in o.neighbors {
 				slot := neighbors[(k * NEIGHBORS + j) * fx.CAPSULE3_STRIDE:][:fx.CAPSULE3_STRIDE]
 				if nb >= 0 {
@@ -1915,12 +1865,6 @@ update_room :: proc() {
 	if room.shadow_buffer >= 0 {
 		b := eng.get_entity(room.shadow_buffer)
 		b.pos, b.size, b.visible = screen / 2, screen, true
-		eng.set_param_array(
-			room.shadow_buffer,
-			"occluders",
-			room.occluders[:room.occluder_n * fx.CAPSULE3_STRIDE],
-		)
-		eng.set_param(room.shadow_buffer, "occluder_count", f32(room.occluder_n))
 	}
 }
 
@@ -2083,6 +2027,7 @@ on_update :: proc(dt: f32) {
 	update_lights(t)
 	update_flood()
 	update_occluders()
+	update_scene()
 	for &view in room.views {
 		if view.on {
 			update_buckets(&view)

@@ -411,6 +411,25 @@ frame_block :: proc() -> VkBufferRange {
 	return vkx.frame_block
 }
 
+// The 3D scene's values (scene3d.odin, glsl/scene.glsl), written at the first look draw of
+// the frame
+@(private)
+scene_block :: proc() -> VkBufferRange {
+	if vkx.scene_of != engine.frame {
+		values := scene_3d_values()
+		size := len(values) * size_of(f32)
+		buffer, offset, data := ring_alloc(
+			size,
+			int(vkx.props.limits.minStorageBufferOffsetAlignment),
+		)
+		copy(data[:size], ([^]u8)(raw_data(values))[:size])
+		vkx.scene = {buffer, offset}
+		vkx.scene_size = size
+		vkx.scene_of = engine.frame
+	}
+	return vkx.scene
+}
+
 @(private)
 vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: DrawCall) {
 	data := i32(call.texture) if call.texture != 0 else i32(vkx.white.id)
@@ -428,6 +447,7 @@ vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: Draw
 	vk_flush()
 	vk_ensure_rendering()
 	block := frame_block()
+	scene := scene_block()
 	depth := VkDepthMode.None
 	if vkx.depth_on {
 		depth = .Write if vkx.programs[program.shader.id - 1].depth else .Test
@@ -455,16 +475,21 @@ vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: Draw
 		instances  = {i32(entry.program.instances[0]), i32(entry.program.instances[1])},
 	}
 	vk.CmdPushConstants(cmd, vkx.layout, {.VERTEX, .FRAGMENT}, 0, size_of(push), &push)
-	buffers := [2]vk.DescriptorBufferInfo {
+	buffers := [3]vk.DescriptorBufferInfo {
 		{
 			buffer = vkx.instances.buffer,
 			offset = vk.DeviceSize(vkx.instances.offset + call.first * size_of([4]f32)),
 			range = VK_INSTANCE_WINDOW,
 		},
 		{buffer = block.buffer, offset = vk.DeviceSize(block.offset), range = VK_FRAME_BLOCK},
+		{
+			buffer = scene.buffer,
+			offset = vk.DeviceSize(scene.offset),
+			range = vk.DeviceSize(vkx.scene_size),
+		},
 	}
 	images := [3]vk.DescriptorImageInfo{image_info(data), image_info(layer), image_info(layer2)}
-	writes := [5]vk.WriteDescriptorSet {
+	writes := [6]vk.WriteDescriptorSet {
 		{
 			sType = .WRITE_DESCRIPTOR_SET,
 			dstBinding = 0,
@@ -499,6 +524,13 @@ vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: Draw
 			descriptorCount = 1,
 			descriptorType = .COMBINED_IMAGE_SAMPLER,
 			pImageInfo = &images[2],
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 5,
+			descriptorCount = 1,
+			descriptorType = .STORAGE_BUFFER,
+			pBufferInfo = &buffers[2],
 		},
 	}
 	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vkx.layout, 0, len(writes), &writes[0])

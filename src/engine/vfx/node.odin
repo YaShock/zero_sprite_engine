@@ -127,8 +127,11 @@ Op :: enum u8 {
 	ShapeNormal,
 	ShapeAt,
 	ShapeShadow, // count[0]: steps
+	ShapeShadows, // count[0]: steps
 	ShapeOcclusion, // count[0]: samples
 	Array4,
+	SceneShape, // the 3D scene (engine.set_scene_3d) as a shape: args[0] one object's distance
+	SceneObject, // count[0]: the offset in the scene object's record
 }
 
 MAX_ARGS :: 10
@@ -1449,6 +1452,74 @@ shape_shadow :: proc(
 	assert(type_of_expr(shape) == .Float, "vfx: a shape is a float (distance)")
 	d := to_node(distance)
 	n := new_node(.ShapeShadow, .Float, shape, at, toward, d, light_size, or_else_expr(reach, d))
+	n.count = {steps, 0}
+	return origin(n, loc)
+}
+
+// The 3D scene the game sets (engine.set_scene_3d) as a shape: the distance from the shape's
+// point to the nearest of its objects, e.g. for shadows (shape_shadow) and occlusion
+// (shape_occlusion) cast by every object on every other. `object` is one object's distance:
+// a shape of point3() (the same point, in the scene's space, which is the world's) and of the
+// object's record, read with scene_object and scene_object4, e.g. a choose over kinds with
+// the point moved into the object's own space. It is evaluated only for the objects listed
+// in the grid cell of the point whose bounding spheres are nearer than the rest, and the
+// distance is at most the scene's margin plus the empty space around the point's cell, so
+// the margin should be at least as wide as what the shape's users need to see (a light's
+// size, for the penumbra of shape_shadow). It can be
+// part of a larger shape (min with a floor); used anywhere else it is an error. Looks that
+// read the scene count as animated. `skip` is the number of an object to leave out (its
+// place among set_scene_3d's records; -1: none), e.g. the convex object a shadow is traced
+// from, which the ray to a light it faces never meets again: without it, the trace's steps
+// stay short while it leaves the object's surface.
+scene_shape :: proc(object: Expr, skip: Expr = -1, loc := #caller_location) -> ^Node {
+	assert(type_of_expr(object) == .Float, "vfx: a scene's object is a shape (distance)")
+	assert(type_of_expr(skip) == .Float, "vfx: a scene's skip is a number")
+	return origin(new_node(.SceneShape, .Float, object, skip), loc)
+}
+
+// The value at `offset` in the record of the scene object being evaluated, only inside a
+// scene_shape's object.
+scene_object :: proc(offset: int, loc := #caller_location) -> ^Node {
+	n := new_node(.SceneObject, .Float)
+	n.count = {offset, 0}
+	return origin(n, loc)
+}
+
+// The four values from `offset` in the record of the scene object being evaluated, only
+// inside a scene_shape's object.
+scene_object4 :: proc(offset: int, loc := #caller_location) -> ^Node {
+	n := new_node(.SceneObject, .Vec4)
+	n.count = {offset, 0}
+	return origin(n, loc)
+}
+
+// shape_shadow for up to four lights at once, one per channel (vec4): each light a vec4 of
+// its position and range (e.g. array4 of lights_3d), traced from `at` (just off a surface
+// with the unit `normal`) to the light, in one loop, so that a shape's trace is written into
+// the shader once instead of once per light (a large shape traced four times makes a large
+// shader, which can slow down all of the look). A light behind the surface or out of range
+// isn't traced and gives 1 (its shadow doesn't matter there); for fewer lights, pass one
+// with range 0.
+shape_shadows :: proc(
+	shape, at, normal: Expr,
+	lights: [4]Expr,
+	light_size: Expr = f32(0.3),
+	steps := 24,
+	loc := #caller_location,
+) -> ^Node {
+	assert(type_of_expr(shape) == .Float, "vfx: a shape is a float (distance)")
+	n := new_node(
+		.ShapeShadows,
+		.Vec4,
+		shape,
+		at,
+		normal,
+		lights[0],
+		lights[1],
+		lights[2],
+		lights[3],
+		light_size,
+	)
 	n.count = {steps, 0}
 	return origin(n, loc)
 }
