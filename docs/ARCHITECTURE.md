@@ -11,7 +11,7 @@ This document follows that path from game code to the GPU. The diagrams are SVG 
 | `src/engine/vfx` | The look language: node constructors (`node.odin`), the look-script parser (`script.odin`), code generation (`codegen.odin`) and the GLSL library (`glsl/`). It knows nothing about entities or windows. |
 | `src/engine` | The runtime: frame loop (`engine.odin`), entities and layers (`entity.odin`), materials and the shader cache (`material.odin`), batching (`batching.odin`), scene lights, the shader manifest and the profiler; the renderer boundary (`gfx.odin`, `gpu.odin`), plain 2D drawing for tools (`draw2d.odin`) and input (`window.odin`), carried out with Vulkan (`vk_*.odin`), see section 5; its basic types and color helpers (`types.odin`). |
 | `src/demos/*` | Games. Each is a `package main` with its colors, its looks (compositions of `fx.*` calls) and its game logic. |
-| `src/tools/editor` | Entity editor: look scripts with a live preview and parameter sliders. |
+| `src/tools/editor` | Entity editor: look scripts with a live preview and parameter sliders, and an orbit camera for looks that read the camera. |
 
 The engine keeps one global scene: `add_entity`, `set_param`, `run` and the rest act on it.
 

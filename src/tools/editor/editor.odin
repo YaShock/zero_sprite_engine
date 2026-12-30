@@ -2,13 +2,18 @@ package main
 
 // Entity editor: write a look script on the left, see it rendered live on the right, and
 // tweak its params with sliders. Params declared with `animate` swing between their bounds.
+// A look that reads the camera (camera_origin, camera_dir, camera_pixel) is seen through an
+// orbit camera around the origin: drag in the preview to turn it, ctrl+wheel to move it
+// nearer or farther, right-click to put it back.
 //
-//     odin run src/tools/editor            open the editor
-//     odin run src/tools/editor -- --check compile every preset and exit (non-zero on errors)
+//     odin run src/tools/editor                  open the editor (on the first preset)
+//     odin run src/tools/editor -- FILE.look     open the editor on a look script
+//     odin run src/tools/editor -- --check       compile every preset and exit (non-zero on errors)
 
 import eng "../../engine"
 import fx "../../engine/vfx"
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
@@ -17,6 +22,10 @@ import "core:time"
 
 PRESET_DIR :: #directory + "/presets"
 RECOMPILE_DELAY :: 0.25 // seconds without typing before the script is recompiled
+// The orbit camera of 3D looks: its field of view (degrees, over the look's height) and where
+// it starts, in meters from the origin (looking along +z from in front)
+PREVIEW_FOV :: 58
+PREVIEW_DISTANCE :: 3.2
 
 TOOLBAR_H :: 48
 SIDEBAR_W :: 170
@@ -59,6 +68,13 @@ App :: struct {
 	spawn_time:   f32,
 	paused:       bool,
 	zoom:         f32,
+	// The orbit camera, for looks that read the camera (is_3d): around y and up (radians),
+	// and the distance from the origin
+	is_3d:        bool,
+	orbit:        [2]f32,
+	distance:     f32,
+	dragging:     bool,
+	drag_from:    eng.Vector2,
 	view:         View,
 	scroll:       f32,
 	status:       string, // owned
@@ -84,12 +100,21 @@ main :: proc() {
 		},
 	)
 	app.zoom = 1
+	app.distance = PREVIEW_DISTANCE
 	app.pending_open = -1
 	load_preset_list()
 	if check {
 		os.exit(0 if check_presets() else 1)
 	}
-	if len(app.presets) > 0 {
+	file := ""
+	for arg in os.args[1:] {
+		if !strings.has_prefix(arg, "--") {
+			file = arg
+		}
+	}
+	if file != "" {
+		open_file(file)
+	} else if len(app.presets) > 0 {
 		open_file(app.presets[0])
 	} else {
 		new_file()
@@ -182,6 +207,7 @@ open_file :: proc(path: string) {
 	app.modified = false
 	app.pending_open = -1
 	app.zoom = 1
+	app.orbit, app.distance = {}, PREVIEW_DISTANCE
 	recompile()
 	restart()
 }
@@ -248,6 +274,7 @@ recompile :: proc() {
 	app.look_size, app.pad, app.lifetime = script.size, script.pad, script.lifetime
 	app.nodes = len(script.params) + script.nodes
 	set_owned(&app.glsl, eng.material_source(m))
+	app.is_3d = strings.contains(app.glsl, "u_cameras")
 
 	// Keep slider positions for params that didn't change in the script.
 	next := make([dynamic]ParamState)
@@ -337,6 +364,25 @@ update :: proc(dt: f32) {
 		animate_params()
 		apply_params()
 	}
+	set_preview_camera()
+}
+
+// The orbit camera in slot 0, which the preview draws with: looking at the origin from
+// `distance` away, centered on the look (the preview's world origin) and seeing PREVIEW_FOV
+// degrees over its height
+set_preview_camera :: proc() {
+	yaw, pitch := app.orbit.x, app.orbit.y
+	pos :=
+		app.distance *
+		eng.Vec3 {
+				math.cos(pitch) * math.sin(yaw),
+				math.sin(pitch),
+				-math.cos(pitch) * math.cos(yaw),
+			}
+	c := eng.camera_looking(pos, {0, 0, 0}, PREVIEW_FOV)
+	c.center = {0, 0}
+	c.focal = max(app.look_size.y, 1) / 2 / math.tan(f32(PREVIEW_FOV * math.RAD_PER_DEG / 2))
+	eng.set_camera(0, c)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -442,11 +488,32 @@ draw_preview :: proc(r: eng.Rectangle) {
 		}
 	}
 	center := eng.Vector2{r.x + r.width / 2, r.y + r.height / 2}
+	ctrl := eng.key_down(.LEFT_CONTROL) || eng.key_down(.RIGHT_CONTROL)
 	if hovered(r) {
 		wheel := eng.mouse_wheel()
-		if wheel != 0 {
-			app.zoom = clamp(app.zoom * (1.1 if wheel > 0 else 1 / 1.1), 0.1, 8)
+		step: f32 = 1.1 if wheel > 0 else 1 / 1.1
+		switch {
+		case wheel == 0:
+		case app.is_3d && ctrl:
+			app.distance = clamp(app.distance / step, 0.5, 50)
+		case:
+			app.zoom = clamp(app.zoom * step, 0.1, 8)
 		}
+		if app.is_3d && eng.mouse_pressed(.LEFT) {
+			app.dragging, app.drag_from = true, eng.mouse_position()
+		}
+		if app.is_3d && eng.mouse_pressed(.RIGHT) {
+			app.orbit, app.distance = {}, PREVIEW_DISTANCE
+		}
+	}
+	if app.dragging {
+		// Dragging right turns the camera to the right of the shape, dragging down raises it
+		mouse := eng.mouse_position()
+		d := mouse - app.drag_from
+		app.drag_from = mouse
+		app.orbit.x -= d.x * 0.01
+		app.orbit.y = clamp(app.orbit.y + d.y * 0.01, -1.5, 1.5)
+		app.dragging = eng.mouse_down(.LEFT)
 	}
 	if app.has_look {
 		eng.draw_material_at(
@@ -478,6 +545,17 @@ draw_preview :: proc(r: eng.Rectangle) {
 		r.y + r.height - LINE - 4,
 		DIM,
 	)
+	if app.is_3d {
+		label(
+			fmt.tprintf(
+				"camera %.1f m (ctrl+wheel)   drag: orbit   right-click: reset",
+				app.distance,
+			),
+			r.x + 10,
+			r.y + r.height - 2 * LINE - 8,
+			DIM,
+		)
+	}
 	eng.draw_rect_lines(r, 1, PANEL_EDGE)
 }
 

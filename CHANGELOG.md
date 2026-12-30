@@ -10,7 +10,17 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Add composable 3D shapes and a march node
+## Preview 3D looks in the editor through an orbit camera
+
+- Look scripts read the camera: `camera_origin`, `camera_dir` and `camera_pixel` are in `BUILTINS`.
+- The editor treats a look whose shader reads the camera (`u_cameras`) as a 3D look and shows it through an orbit camera around the origin, which it puts in camera slot 0 every frame (`set_preview_camera`), centered on the preview and seeing 58° over the look's height: drag in the preview to turn it, ctrl+wheel to move it nearer or farther (3.2 m to start), right-click to put it back. The preview's info line shows the camera's distance and the controls.
+- The `shapes_3d` preset uses the camera instead of a ray of its own.
+- The editor opens a look script given on the command line (`odin run src/tools/editor -- FILE.look`).
+- Checked with screenshots of the editor on `shapes_3d` from the start and from another orbit (from above, turned by 1 radian); `editor --check` passes, and every demo and the editor type-check, also for Windows.
+
+No measurements: nothing a demo runs changed (no demo parses look scripts, and the engine's only change is three entries in the scripts' builtin table).
+
+## 6f4400c — Add composable 3D shapes and a march node
 
 The look language gets a 3D domain (phase 2 of `docs/3D_TRANSITION.md`). Until now, solids were a fixed list of nine kinds (`vfx.Solid`) hard-coded in the prelude's `sd_solid`, so a new shape meant editing the GLSL library.
 

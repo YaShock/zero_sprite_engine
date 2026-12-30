@@ -1,6 +1,6 @@
 // Shapes in 3D: a twisted, perforated column with a ring melted onto it, bumpy, sphere
-// traced per pixel (march) through a fixed camera; its normal and occlusion come from the
-// same shape, which is a distance in terms of point3.
+// traced per pixel (march) along the camera's rays (in the editor, its orbit camera: drag to
+// turn it); its normal and occlusion come from the same shape, a distance in terms of point3.
 size 320 320
 param spin = 0.6 in [0, 3]
 param twist = 1.5 in [0, 4]
@@ -10,11 +10,9 @@ param bumps = 0.06 in [0, 0.2]
 param base = #d08a48
 param vein = #3a6ad0
 
-let c = coord / 160
-let origin = [0, 0, -3.2, 0]
-let ray = [c.x, -c.y, 1.8, 0]
-let dir = ray / length(ray)
-let pix = px / 160 / 1.8
+let origin = camera_origin
+let dir = camera_dir
+let pix = camera_pixel
 
 // The shape, in its own space, turning
 let p = rotate_y(point3, time * spin)

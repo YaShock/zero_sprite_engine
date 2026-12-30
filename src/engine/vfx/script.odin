@@ -1664,6 +1664,37 @@ BUILTINS := [?]Builtin {
 			return gate(to_expr(a[0]), to_expr(a[1])), true
 		},
 	},
+	// 3D: the camera (in the editor, the preview's orbit camera)
+	{
+		"camera_origin",
+		{},
+		0,
+		false,
+		"where the camera's ray through this pixel starts (a 3D point)",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {
+			return camera_origin(), true
+		},
+	},
+	{
+		"camera_dir",
+		{},
+		0,
+		false,
+		"the unit direction of the camera's ray through this pixel",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {
+			return camera_dir(), true
+		},
+	},
+	{
+		"camera_pixel",
+		{},
+		0,
+		false,
+		"the angle one pixel spans: a pixel is t * camera_pixel wide at distance t",
+		proc(c: ^Call, a: []Value) -> (result: Value, ok: bool) {
+			return camera_pixel(), true
+		},
+	},
 	// 3D shapes: distances as functions of point3, 3D points as [x, y, z, 0]
 	{
 		"point3",
