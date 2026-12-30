@@ -394,8 +394,10 @@ Pattern :: enum {
 
 // The shape of an object of any kind (a Solid as a float, from its record) and size, as a
 // function of the point in its own space: one shape for all the kinds, so that every object
-// is drawn by one shader, and only the kind's case is computed (fx.choose)
-solid_shape :: proc(kind, size: ^fx.Node) -> ^fx.Node {
+// is drawn by one shader, and only the kind's case is computed (fx.choose). `march` is for
+// tracing (the twisted box's distance scaled down so that no step passes its surface), `exact`
+// for occlusion, which compares distances and takes no steps; they share every other case.
+solid_shape :: proc(kind, size: ^fx.Node) -> (march, exact: ^fx.Node) {
 	q := fx.point3()
 	x, y, z, w :=
 		component(size, "x"), component(size, "y"), component(size, "z"), component(size, "w")
@@ -420,7 +422,7 @@ solid_shape :: proc(kind, size: ^fx.Node) -> ^fx.Node {
 	// stretches distances, so the step is shortened (enough for boxes at least 1.5 times as
 	// tall as wide).
 	turn := fx.div(fx.mul(component(q, "y"), 1.2), y)
-	twisted := fx.mul(fx.sd_box3(fx.rotate_y(q, turn), size, w), 0.6)
+	twisted := fx.sd_box3(fx.rotate_y(q, turn), size, w)
 
 	// Carved: the box with three round tunnels through its middle, along x, y and z, their
 	// rims rounded
@@ -431,18 +433,34 @@ solid_shape :: proc(kind, size: ^fx.Node) -> ^fx.Node {
 	holes := fx.sub(tunnels, fx.mul(0.55, fx.min(x, fx.min(y, z))))
 	carved := fx.smooth_subtract(box, holes, 0.04)
 
-	return fx.choose(
+	sphere, cylinder := fx.sd_sphere(q, x), fx.sd_cylinder(q, x, y, w)
+	ellipsoid, torus, capsule :=
+		fx.sd_ellipsoid(q, size), fx.sd_torus(q, x, y), fx.sd_capsule3(q, x, y)
+	march = fx.choose(
 		kind,
-		fx.sd_sphere(q, x),
+		sphere,
 		box,
-		fx.sd_cylinder(q, x, y, w),
-		fx.sd_ellipsoid(q, size),
-		fx.sd_torus(q, x, y),
-		fx.sd_capsule3(q, x, y),
+		cylinder,
+		ellipsoid,
+		torus,
+		capsule,
+		blob,
+		fx.mul(twisted, 0.6),
+		carved,
+	)
+	exact = fx.choose(
+		kind,
+		sphere,
+		box,
+		cylinder,
+		ellipsoid,
+		torus,
+		capsule,
 		blob,
 		twisted,
 		carved,
 	)
+	return
 }
 
 object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
@@ -465,7 +483,7 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	local_dir := to_object(r0, r1, r2, ray.dir)
 	// The bound grown by two pixels at its distance, for the anti-aliased outline
 	bound := fx.add(component(c, "w"), fx.mul(fx.mul(fx.length(from_center), pix), 2))
-	shape := solid_shape(kind, size)
+	shape, exact_shape := solid_shape(kind, size)
 	march := fx.march(shape, local_origin, local_dir, bound, pix, MARCH_STEPS)
 	t := component(march, "x")
 
@@ -534,15 +552,78 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 	}
 	neighbors := fx.data_array("neighbors", MAX_OBJECTS * NEIGHBORS * fx.CAPSULE3_STRIDE)
 	first := fx.mul(fx.instance_index(), NEIGHBORS)
+	// Only the kinds that aren't convex can shadow or occlude themselves (the torus, blob,
+	// twisted and carved ones): the others skip it, whole objects at a time
+	concave := fx.max(
+		fx.sub(fx.step(f32(Solid.Torus) - 0.5, kind), fx.step(f32(Solid.Torus) + 0.5, kind)),
+		fx.step(f32(Solid.Blob) - 0.5, kind),
+	)
 	shadow: fx.Expr = [4]f32{1, 1, 1, 1}
 	if effects.shadows {
-		shadow = fx.capsule_shadows(pos, lights_list(), neighbors, first, NEIGHBORS, LIGHT_SIZE)
+		// The neighbors' capsules, and the object's own shape for each of lights 0..3, traced
+		// from just off the hit (by the march's precision, a share of a pixel) towards the light
+		// within the object's bounds. Only where the light can reach: lights behind the surface
+		// or out of range add nothing, so their shadow doesn't matter there.
+		lights := lights_list()
+		off := fx.add(local, fx.mul(n, fx.add(0.002, fx.mul(fx.mul(t, pix), 2))))
+		own: [4]^fx.Node
+		for &s, j in own {
+			light := fx.array4(lights, f32(j * fx.LIGHT_STRIDE))
+			to := fx.sub(xyz(light), pos)
+			dist := fx.length(to)
+			dir := fx.div(to, dist)
+			reached := fx.mul(
+				fx.step(0, fx.dot(normal, dir)),
+				fx.step(dist, component(light, "w")),
+			)
+			s = fx.sub(
+				1,
+				fx.gate(
+					fx.mul(reached, concave),
+					fx.sub(
+						1,
+						fx.shape_shadow(
+							shape,
+							off,
+							to_object(r0, r1, r2, dir),
+							dist,
+							LIGHT_SIZE,
+							fx.mul(component(c, "w"), 2),
+							SHADOW_STEPS,
+						),
+					),
+				),
+			)
+		}
+		shadow = fx.mul(
+			fx.capsule_shadows(pos, lights, neighbors, first, NEIGHBORS, LIGHT_SIZE),
+			fx.rgba(own[0], own[1], own[2], own[3]),
+		)
 	}
 	occlusion: ^fx.Node
 	if effects.occlusion {
+		// The neighbors' capsules, the floor, and the object's own creases and holes
 		occlusion = fx.mul(
-			fx.capsule_occlusion(pos, normal, neighbors, first, NEIGHBORS),
-			floor_contact(pos, normal),
+			fx.mul(
+				fx.capsule_occlusion(pos, normal, neighbors, first, NEIGHBORS),
+				floor_contact(pos, normal),
+			),
+			fx.sub(
+				1,
+				fx.gate(
+					concave,
+					fx.sub(
+						1,
+						fx.shape_occlusion(
+							exact_shape,
+							local,
+							n,
+							fx.mul(component(c, "w"), 0.3),
+							4,
+						),
+					),
+				),
+			),
 		)
 	}
 	light := shade(surface, shadow, component(r2, "w"), occlusion)

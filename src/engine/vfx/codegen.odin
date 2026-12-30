@@ -60,8 +60,16 @@ ShapeFunction :: struct {
 	id:      int,
 	hoisted: [dynamic]^Node,
 	params:  string, // `, float a0, vec4 a1...`, the hoisted values' parameters
-	march:   bool,
-	normal:  bool,
+	written: bit_set[ShapePart], // the parts of glsl/shape.glsl written for it so far
+}
+
+// The parts of glsl/shape.glsl, each written for a shape once something uses it
+@(private)
+ShapePart :: enum {
+	March,
+	Normal,
+	Shadow,
+	Occlusion,
 }
 
 // Inputs of an instanced look, from vertex_instanced.glsl
@@ -573,7 +581,7 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 		strings.write_string(&l.sb, "\t} else {\n" if n.nargs > 2 else "\t{\n")
 		choose_case(g, l, name, n.args[1])
 		strings.write_string(&l.sb, "\t}\n")
-	case .March, .ShapeNormal, .ShapeAt:
+	case .March, .ShapeNormal, .ShapeAt, .ShapeShadow, .ShapeOcclusion:
 		fn := emit_shape(g, n.args[0], n.op)
 		args: [MAX_ARGS]string
 		for i in 1 ..< n.nargs {
@@ -659,7 +667,13 @@ choose_case :: proc(g: ^Gen, l: ^Locals, name: string, value: ^Node) {
 // The ops that evaluate a shape (their first argument) as a function of its own point
 @(private)
 is_shape_use :: proc(op: Op) -> bool {
-	return op == .March || op == .ShapeNormal || op == .ShapeAt
+	return(
+		op == .March ||
+		op == .ShapeNormal ||
+		op == .ShapeAt ||
+		op == .ShapeShadow ||
+		op == .ShapeOcclusion \
+	)
 }
 
 // Writes a shape's function (once) and its march or normal (once each, as `use` needs them).
@@ -696,32 +710,54 @@ emit_shape :: proc(g: ^Gen, shape: ^Node, use: Op) -> ^ShapeFunction {
 			value,
 		)
 	}
-	march, normal := shape_template_parts()
-	if use == .March && !fn.march {
-		fn.march = true
-		strings.write_string(
-			&g.funcs,
-			instantiate_shape_template(march, fn.id, fn.params, len(fn.hoisted)),
-		)
+	part: ShapePart
+	#partial switch use {
+	case .March:
+		part = .March
+	case .ShapeNormal:
+		part = .Normal
+	case .ShapeShadow:
+		part = .Shadow
+	case .ShapeOcclusion:
+		part = .Occlusion
+	case:
+		return fn // shape_at calls the shape's function itself
 	}
-	if use == .ShapeNormal && !fn.normal {
-		fn.normal = true
+	if part not_in fn.written {
+		fn.written += {part}
+		parts := shape_template_parts()
 		strings.write_string(
 			&g.funcs,
-			instantiate_shape_template(normal, fn.id, fn.params, len(fn.hoisted)),
+			instantiate_shape_template(parts[part], fn.id, fn.params, len(fn.hoisted)),
 		)
 	}
 	return fn
 }
 
-// The march and normal parts of glsl/shape.glsl
+// The parts of glsl/shape.glsl: the march from `// Sphere tracing` on, then each part from
+// its marker line (`// normal`, `// shadow`, `// occlusion`) to the next
 @(private)
-shape_template_parts :: proc() -> (march, normal: string) {
+shape_template_parts :: proc() -> (parts: [ShapePart]string) {
+	MARKERS :: [ShapePart]string {
+		.March     = "// Sphere tracing",
+		.Normal    = "// normal\n",
+		.Shadow    = "// shadow\n",
+		.Occlusion = "// occlusion\n",
+	}
 	t := SHAPE_TEMPLATE
-	t = t[strings.index(t, "// Sphere tracing"):]
-	i := strings.index(t, "// normal\n")
-	assert(i >= 0, "vfx: glsl/shape.glsl lost its `// normal` line")
-	return t[:i], t[i + len("// normal\n"):]
+	markers := MARKERS
+	starts: [ShapePart]int
+	for m, part in markers {
+		starts[part] = strings.index(t, m)
+		assert(starts[part] >= 0, "vfx: glsl/shape.glsl lost one of its marker lines")
+	}
+	for part in ShapePart {
+		from := starts[part] + (0 if part == .March else len(markers[part]))
+		to := len(t) if part == .Occlusion else starts[ShapePart(int(part) + 1)]
+		assert(from <= to, "vfx: glsl/shape.glsl's parts are out of order")
+		parts[part] = t[from:to]
+	}
+	return
 }
 
 // A part of glsl/shape.glsl for shape `id`, whose function takes `count` hoisted values
@@ -738,7 +774,7 @@ instantiate_shape_template :: proc(part: string, id: int, params: string, count:
 	return t
 }
 
-// The call that evaluates a shape for a March, ShapeNormal or ShapeAt node: `args` are the
+// The call that evaluates a shape for a March, ShapeNormal, ShapeAt, ShapeShadow or ShapeOcclusion node: `args` are the
 // node's arguments (from the second on), `hoisted` the shape's hoisted values
 @(private)
 shape_call :: proc(
@@ -772,6 +808,28 @@ shape_call :: proc(
 		)
 	case .ShapeAt:
 		return fmt.tprintf("shape_%d((%s).xyz%s)", fn.id, args[1], strings.to_string(extra))
+	case .ShapeShadow:
+		return fmt.tprintf(
+			"shadow_%d((%s).xyz, (%s).xyz, %s, %s, %s, %d%s)",
+			fn.id,
+			args[1],
+			args[2],
+			args[3],
+			args[4],
+			args[5],
+			n.count[0],
+			strings.to_string(extra),
+		)
+	case .ShapeOcclusion:
+		return fmt.tprintf(
+			"occlusion_%d((%s).xyz, (%s).xyz, %s, %d%s)",
+			fn.id,
+			args[1],
+			args[2],
+			args[3],
+			n.count[0],
+			strings.to_string(extra),
+		)
 	}
 	unreachable()
 }
@@ -1068,6 +1126,9 @@ node_code :: proc(
 		// As a value it reads as its first number; its readers index the slots directly.
 		offset, get := array_offset(g, n)
 		body = fmt.tprintf("%s(%d)", get, offset)
+	case .Array4:
+		offset, get := array_offset(g, n.args[0])
+		body = fmt.tprintf("%s4(%d + int(%s))", get, offset, args[1])
 	case .Curve:
 		offset, get := array_offset(g, n.args[0])
 		count := n.args[0].count[0]
@@ -1425,7 +1486,7 @@ node_code :: proc(
 			fmt.sbprintf(sb, "if (k == %d) return %s; ", i - 1, args[i])
 		}
 		body = args[1]
-	case .March, .ShapeNormal, .ShapeAt:
+	case .March, .ShapeNormal, .ShapeAt, .ShapeShadow, .ShapeOcclusion:
 		unreachable() // emit and emit_local call shape_call
 	}
 	return

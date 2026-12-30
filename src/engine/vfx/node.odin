@@ -125,6 +125,9 @@ Op :: enum u8 {
 	March, // count[0]: steps
 	ShapeNormal,
 	ShapeAt,
+	ShapeShadow, // count[0]: steps
+	ShapeOcclusion, // count[0]: samples
+	Array4,
 }
 
 MAX_ARGS :: 10
@@ -356,6 +359,16 @@ instance4_of :: proc(records: ^Node, index: Expr, k: int, loc := #caller_locatio
 	n := new_node(.InstanceOf, .Vec4, records, index)
 	n.count = {k, 0}
 	return origin(n, loc)
+}
+
+// Values `offset` ..< `offset` + 4 (a float rounded down) of a param_array, data_array or
+// lights_3d array, e.g. light k's position and range in lights_3d at k * LIGHT_STRIDE
+array4 :: proc(array: ^Node, offset: Expr, loc := #caller_location) -> ^Node {
+	assert(
+		array.op == .ParamArray && array.count[1] != INSTANCE_ARRAY,
+		"vfx: array4 reads a param_array, data_array or lights_3d array",
+	)
+	return origin(new_node(.Array4, .Vec4, array, offset), loc)
 }
 
 // The number of this pixel's instance record (0 for the first), as a float
@@ -1414,4 +1427,41 @@ shape_normal :: proc(shape, at: Expr, loc := #caller_location) -> ^Node {
 shape_at :: proc(shape, at: Expr, loc := #caller_location) -> ^Node {
 	assert(type_of_expr(shape) == .Float, "vfx: a shape is a float (distance)")
 	return origin(new_node(.ShapeAt, .Float, shape, at), loc)
+}
+
+// How much of a light reaches `at` past the shape (a soft shadow, 0..1): the shape is sphere
+// traced from `at` along `toward` (unit, towards the light), and the closer the ray passes to
+// it, the more of the light's disc (`light_size` across, `distance` away) it covers, as
+// capsule_shadows does for a capsule. `at` should be just off the surface (a little out along
+// the normal); the trace stops at the light or after `reach` (when the shape is known to lie
+// nearer, e.g. twice its bounding radius for an object shadowing itself), or after `steps`
+// steps. Points and directions are in the shape's own space.
+shape_shadow :: proc(
+	shape, at, toward, distance: Expr,
+	light_size: Expr = f32(0.3),
+	reach: Expr = nil,
+	steps := 24,
+	loc := #caller_location,
+) -> ^Node {
+	assert(type_of_expr(shape) == .Float, "vfx: a shape is a float (distance)")
+	d := to_node(distance)
+	n := new_node(.ShapeShadow, .Float, shape, at, toward, d, light_size, or_else_expr(reach, d))
+	n.count = {steps, 0}
+	return origin(n, loc)
+}
+
+// What of the sky reaches `at` on the shape's surface past the shape itself (ambient
+// occlusion, 0..1): the shape's distance at `samples` points out to `reach` along the unit
+// `normal`, against how far out they are, the nearest counting most. 1 on a flat or convex
+// surface, less in creases, holes and corners. It needs true distances: a shape scaled down so
+// that a march doesn't overshoot (twisted or bumpy) reads as occluded, so pass it unscaled.
+shape_occlusion :: proc(
+	shape, at, normal, reach: Expr,
+	samples := 5,
+	loc := #caller_location,
+) -> ^Node {
+	assert(type_of_expr(shape) == .Float, "vfx: a shape is a float (distance)")
+	n := new_node(.ShapeOcclusion, .Float, shape, at, normal, reach)
+	n.count = {samples, 0}
+	return origin(n, loc)
 }

@@ -1942,6 +1942,54 @@ BUILTINS := [?]Builtin {
 		},
 	},
 	{
+		"shape_shadow",
+		{"shape", "at", "toward", "distance", "light_size", "reach", "steps"},
+		4,
+		false,
+		"soft shadow: what of a light (unit direction, distance, disc size) reaches at past a shape",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "shape", NUM) or_return
+			need(c, a[1], "at", COLOR) or_return
+			need(c, a[2], "toward", COLOR) or_return
+			need(c, a[3], "distance", NUM) or_return
+			need(c, a[4], "light_size", NUM) or_return
+			need(c, a[5], "reach", NUM) or_return
+			steps := need_whole(c, a[6], "steps", 24, 1, 256) or_return
+			return shape_shadow(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					to_expr(a[2]),
+					to_expr(a[3]),
+					to_expr(a[4]) if a[4] != nil else f32(0.3),
+					to_expr(a[5]),
+					steps,
+				),
+				true
+		},
+	},
+	{
+		"shape_occlusion",
+		{"shape", "at", "normal", "reach", "samples"},
+		4,
+		false,
+		"ambient occlusion: what of the sky reaches a surface point past the shape itself",
+		proc(c: ^Call, a: []Value) -> (v: Value, ok: bool) {
+			need(c, a[0], "shape", NUM) or_return
+			need(c, a[1], "at", COLOR) or_return
+			need(c, a[2], "normal", COLOR) or_return
+			need(c, a[3], "reach", NUM) or_return
+			samples := need_whole(c, a[4], "samples", 5, 1, 16) or_return
+			return shape_occlusion(
+					to_expr(a[0]),
+					to_expr(a[1]),
+					to_expr(a[2]),
+					to_expr(a[3]),
+					samples,
+				),
+				true
+		},
+	},
+	{
 		"surface_pixel",
 		{"distance", "normal", "dir", "pixel"},
 		3,

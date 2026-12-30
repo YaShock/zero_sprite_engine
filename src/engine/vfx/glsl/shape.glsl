@@ -1,8 +1,10 @@
-// The sphere tracing and the normal of one shape (vfx.march, vfx.shape_normal), written for
-// each shape a look evaluates (codegen.odin's emit_shape): the generator replaces the
-// upper-case names with the shape's number, the parameters its function takes besides the
-// point (the parts of the shape that don't depend on it) and the arguments passing them on.
-// The part after the line `// normal` is written only for shapes whose normal is used.
+// The sphere tracing, normal, soft shadow and occlusion of one shape (vfx.march,
+// vfx.shape_normal, vfx.shape_shadow, vfx.shape_occlusion), written for each shape a look
+// evaluates (codegen.odin's emit_shape): the generator replaces the upper-case names with the
+// shape's number, the parameters its function takes besides the point (the parts of the shape
+// that don't depend on it) and the arguments passing them on. Each part (the march, then the
+// one after each line `// normal`, `// shadow` and `// occlusion`, in that order) is written
+// only for shapes that use it.
 
 // Sphere tracing along a ray (unit d) from o, within a sphere of radius `bound` around the
 // origin, at most `steps` steps. x = distance to the hit, or to the closest pass on a miss;
@@ -39,4 +41,40 @@ vec3 normal_SHAPE(vec3 p SHAPE_PARAMS) {
 		k.xyy * shape_SHAPE(p + k.xyy * e SHAPE_ARGS) + k.yyx * shape_SHAPE(p + k.yyx * e SHAPE_ARGS) +
 		k.yxy * shape_SHAPE(p + k.yxy * e SHAPE_ARGS) + k.xxx * shape_SHAPE(p + k.xxx * e SHAPE_ARGS)
 	);
+}
+// shadow
+// How much of a light `dist` away along d (unit) from o, a disc `size` across, reaches o past
+// the shape: traced to the light or `reach`, at most `steps` steps, the ray's clearance h at
+// each distance t covering the disc as a capsule's edge does (the prelude's capsule_light):
+// smoothstep(-1, 1, h · dist / (t · size)), the least of them. Steps are at least 2% and at
+// most 25% of the way, so thin parts and grazing rays don't use up the steps.
+float shadow_SHAPE(vec3 o, vec3 d, float dist, float size, float reach, int steps SHAPE_PARAMS) {
+	float t_end = min(dist, reach);
+	float k = dist / max(size, 1e-6);
+	float least = 1.0;
+	float t = 0.0;
+	for (int i = 0; i < steps; i++) {
+		float h = shape_SHAPE(o + d * t SHAPE_ARGS);
+		if (t > 0.0) least = min(least, h * k / t);
+		if (least <= -1.0) break;
+		t += clamp(h, 0.02 * t_end, 0.25 * t_end);
+		if (t > t_end) break;
+	}
+	return smoothstep(-1.0, 1.0, least);
+}
+// occlusion
+// What of the sky reaches p, on the surface with unit normal n, past the shape itself: at
+// `samples` points out to `reach` along the normal, how much nearer the shape is than the
+// point is to p (0 on a flat surface), each point counting 0.6 times the one before
+float occlusion_SHAPE(vec3 p, vec3 n, float reach, int samples SHAPE_PARAMS) {
+	float hidden = 0.0;
+	float weight = 1.0;
+	float total = 0.0;
+	for (int i = 1; i <= samples; i++) {
+		float h = reach * float(i) / float(samples);
+		hidden += weight * clamp(1.0 - shape_SHAPE(p + n * h SHAPE_ARGS) / h, 0.0, 1.0);
+		total += weight;
+		weight *= 0.6;
+	}
+	return 1.0 - hidden / total;
 }

@@ -61,16 +61,20 @@ batched_source :: proc(source: string, allocator := context.allocator) -> string
 // A complete shader that only declares the inputs and helpers, plus the shape template for
 // one shape, for checking the library on its own (see engine.check_glsl_library).
 library_test_source :: proc(allocator := context.temp_allocator) -> string {
-	march, normal := shape_template_parts()
+	parts := shape_template_parts()
 	params := ", float a0"
 	return strings.concatenate(
 		{
 			FRAGMENT_HEADER,
 			PRELUDE,
 			"float shape_0(vec3 q, float a0) { return sd3_sphere(q, a0); }\n",
-			instantiate_shape_template(march, 0, params, 1),
-			instantiate_shape_template(normal, 0, params, 1),
-			"\nvoid main() { finalColor = march_0(vec3(0.0), vec3(0.0, 0.0, 1.0), 1.0, 0.01, 8, 0.5) + vec4(normal_0(vec3(1.0), 0.5), 0.0); }\n",
+			instantiate_shape_template(parts[.March], 0, params, 1),
+			instantiate_shape_template(parts[.Normal], 0, params, 1),
+			instantiate_shape_template(parts[.Shadow], 0, params, 1),
+			instantiate_shape_template(parts[.Occlusion], 0, params, 1),
+			"\nvoid main() { finalColor = march_0(vec3(0.0), vec3(0.0, 0.0, 1.0), 1.0, 0.01, 8, 0.5) + " +
+			"vec4(normal_0(vec3(1.0), 0.5), 0.0) + shadow_0(vec3(1.0), vec3(0.0, 1.0, 0.0), 3.0, 0.3, 2.0, 16, 0.5) + " +
+			"occlusion_0(vec3(1.0), vec3(0.0, 1.0, 0.0), 0.2, 5, 0.5); }\n",
 		},
 		allocator,
 	)

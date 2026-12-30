@@ -10,7 +10,51 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Color 3D surfaces with 2D looks
+## Add soft shadows and occlusion from 3D shapes
+
+Shapes now shade themselves (phase 2 of `docs/3D_TRANSITION.md`, "Shadows and occlusion from the shapes themselves").
+
+- `vfx.shape_shadow(shape, at, toward, distance, light_size, reach, steps)` traces a shape from a point towards a light and covers the light's disc by how close the ray passes to the shape, `smoothstep(-1, 1, h · distance / (t · light_size))` at its closest, the same penumbra as `capsule_light`'s, so shadows from shapes and from capsules combine. `vfx.shape_occlusion(shape, at, normal, reach, samples)` compares the shape's distance at a few points out along the normal with how far out they are (it needs true distances, so a shape scaled down for marching is passed unscaled). Both are written per shape from new parts of `glsl/shape.glsl` (`shadow_<k>`, `occlusion_<k>`), each part only for shapes that use it (`ShapePart`, `shape_template_parts`), and both are in the look scripts. `vfx.array4(array, offset)` reads four values of a param, data or `lights_3d` array.
+- Light Room's objects shadow themselves for lights 0..3, traced within twice their bounding radius and only where the light reaches the surface, and are occluded by their own creases and holes. Only the kinds that aren't convex (torus, blob, twisted and carved) do it, since the others can't shade themselves: the test is the same for a whole object, so whole groups of pixels skip the work. `solid_shape` returns the shape twice, for marching (the twisted box's distance scaled by 0.6) and exact, sharing every other case. Shadows between objects still come from capsules.
+- The `shapes_3d` preset uses both: its ring shadows the column and its holes are dark inside.
+- Frames: in Light Room's first scene 1,041 pixels changed, all on the blob (its lobes shade each other) and the carved box (its tunnels are dark inside, where light used to reach through the solid box); the flood and the deep are identical outside the text, and so is every other demo. `editor --check` passes, and every demo and the editor type-check, also for Windows.
+
+Measured alternately with dbf7782 in one session, headless on the NVIDIA GPU, in the order old, new, new, old. The GPU's clock moved more than the change: the looks this change doesn't touch took 30–40% less time in one new run than in the others (`logo_look` 0.32 against 0.48–0.56 ms).
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 74.9 | 13.09 / 19.48 / 27.34 | 2 | 0.69 | 94% | 44 | 0 (36 from manifest in 7 ms) |
+| Tower defense | 58.5 | 16.70 / 25.42 / 43.56 | 5 | 0.23 | 89% | 56 | 0 (42 from manifest in 9–10 ms) |
+| Galcon | 57.0 | 16.84 / 25.96 / 36.93 | 3 | 0.75 | 94% | 39 | 0 (29 from manifest in 5 ms) |
+| AlgoGame | 47.0 | 20.94 / 28.86 / 39.57 | 0 | 1.43 | 95% | 88 | 0 (24 from manifest in 4–5 ms) |
+| Light Room | 32.4 | 30.38 / 41.18 / 49.38 | 0 | 2.29 | 97% | 302 | 0 (35 from manifest in 24–25 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.36 ms, `brick_look` 0.26 ms; Tower defense: `tree_look` 0.05 ms, `boulder_look` 0.05 ms; Galcon: `space_look` 0.53 ms, `planet_look` 0.18 ms; AlgoGame: `unless_hidden` 0.30 ms, `jelly_look` 0.26 ms, `light_splats_look` 0.25 ms; Light Room: `object_look` 0.63 ms, `room_look` 0.50 ms, `logo_look` 0.40 ms.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 72.6 → 74.9 (+3%) | 0.67 → 0.69 (+2%) | 0.159 → 0.165 (+3%) | 0.310 → 0.185 (-40%) | 12.15 → 11.84 (-3%) | 43 → 44 (+3%) |
+| Tower defense | 58.0 → 58.5 (+1%) | 0.18 → 0.23 (+29%) | 0.067 → 0.064 (-5%) | 0.252 → 0.263 (+5%) | 15.22 → 14.40 (-5%) | 58 → 56 (-4%) |
+| Galcon | 55.7 → 57.0 (+2%) | 0.73 → 0.75 (+2%) | 0.208 → 0.192 (-8%) | 0.312 → 0.307 (-2%) | 15.97 → 15.46 (-3%) | 38 → 39 (+4%) |
+| Stress test | 35.1 → 34.5 (-2%) | 1.76 → 1.85 (+5%) | 0.428 → 0.432 (+1%) | 2.266 → 2.253 (-1%) | 24.80 → 25.26 (+2%) | 85 → 87 (+2%) |
+| AlgoGame | 48.2 → 47.0 (-3%) | 1.73 → 1.43 (-17%) | 2.268 → 2.314 (+2%) | 0.716 → 0.762 (+6%) | 16.38 → 16.85 (+3%) | 88 → 88 (+1%) |
+| Light Room | 34.4 → 32.4 (-6%) | 2.73 → 2.29 (-16%) | 2.079 → 2.204 (+6%) | 0.528 → 0.570 (+8%) | 25.45 → 26.99 (+6%) | 284 → 302 (+6%) |
+
+Only Light Room's objects changed; the other demos' differences are the clock and run-to-run noise (the old run's Breakout `render` of 0.31 ms is one slow run). Three more rounds of Light Room alone for 15 s each, with a still camera (`ROOM_CAMERA=still`), alternating: `object_look` took 0.655, 0.633 and 0.651 ms before and 0.859, 0.647 and 0.825 ms after; against `logo_look` + `room_look` + `cables_look` in the same run, 0.62–0.64 before and 0.79, 0.59 and 0.78 after. So the objects cost about 25% more (0.2 ms a frame, some 8% of Light Room's GPU time), in the two rounds that agree. A first version that also traced the convex kinds cost about 45% more.
+
+Stress test, the average of two runs (dbf7782 in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 16.8 | 26.0 (24.7) | 34.2 (31.1) |
+| 2. animated | 800 | 15.4 | 27.4 (27.0) | 34.7 (33.6) |
+| 3. movers and lights | 1,160 | 10.2 | 28.4 (28.5) | 32.0 (34.6) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 29.5 (29.4) | 33.7 (34.6) |
+| 5. double load | 1,860 | 24.2 | 32.9 (32.3) | 42.1 (40.4) |
+
+Over the whole run: draw calls per frame 605 → 606; GPU 1.76 → 1.85 ms.
+
+## dbf7782 — Color 3D surfaces with 2D looks
 
 Any 2D look can now be the material of a 3D surface (phase 2 of `docs/3D_TRANSITION.md`, "2D looks as surface materials").
 

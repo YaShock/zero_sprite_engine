@@ -123,6 +123,7 @@ LIGHT_PACE :: 0.5 // the lights fly this much slower than their paths' frequenci
 GLOW_RADIUS :: 0.35 // of a light's drawn halo, meters
 BENCH_SEED :: 12345
 MARCH_STEPS :: 40 // sphere tracing steps per object pixel at most
+SHADOW_STEPS :: 16 // steps of an object's shadow on itself, per light, at most
 OBJECT_RECORD :: 36 // values per instance record (object_look)
 MAX_BUCKETS :: 12 // instanced object draws per view (update_buckets)
 

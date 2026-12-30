@@ -1,12 +1,14 @@
 // Shapes in 3D: a twisted, perforated column with a ring melted onto it, bumpy, sphere
 // traced per pixel (march) along the camera's rays (in the editor, its orbit camera: drag to
-// turn it); its normal and occlusion come from the same shape, a distance in terms of point3.
+// turn it); its normal, its soft shadow on itself and its occlusion come from the same shape,
+// a distance in terms of point3.
 size 320 320
 param spin = 0.6 in [0, 3]
 param twist = 1.5 in [0, 4]
 param melt = 0.15 in [0.01, 0.5]
 param holes = 0.1 in [0, 0.14]
 param bumps = 0.06 in [0, 0.2]
+param softness = 1.5 in [0.1, 4]
 param base = #d08a48
 param vein = #3a6ad0
 
@@ -27,11 +29,14 @@ let hit = march(shape, origin, dir, 1.5, pix, 80)
 let pos = origin + dir * hit.x
 let n = shape_normal(shape, pos)
 let light = [0.55, 0.65, -0.52, 0]
-let diffuse = saturate(dot(n, light))
+// The shape's own shadow, traced towards a light 10 m away and 1.5 m across (softer with
+// a bigger light), and its own occlusion out to 0.25 m from the surface
+let shadow = shape_shadow(shape, pos + n * 0.01, light, 10, softness, 3, 32)
+let diffuse = saturate(dot(n, light)) * shadow
 let half = light - dir
-let spec = pow(saturate(dot(n, half / length(half))), 30) * 0.5
-// Occlusion: how far the shape is a little way out along the normal (0.6: its scale)
-let occlusion = saturate(shape_at(shape, pos + n * 0.12) / (0.12 * 0.6))
+let spec = pow(saturate(dot(n, half / length(half))), 30) * 0.5 * shadow
+// (of the body: occlusion takes no steps, and the shape's 0.6 would read as occluded)
+let occlusion = shape_occlusion(body, pos, n, 0.25)
 let tint = smoothstep(0.45, 0.62, fbm(rotate_y(pos, time * spin) * 3, 4))
 let color = shade(mix(base, vein, tint), (0.12 + 0.88 * diffuse) * (0.35 + 0.65 * occlusion))
 mask(color + [spec, spec, spec, 0], hit.y)
