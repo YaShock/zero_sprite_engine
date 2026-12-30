@@ -128,6 +128,7 @@ The renderer (`vk_window.odin`, `vk_device.odin`, `vk_draw.odin`, `vk_shaderc.od
 - **Blending:** `Alpha`, `Additive`, `Premultiplied` (one look can draw a solid shape and the light around it) and `Max`.
 - **Collisions** (`collision.odin`): rectangle and circle colliders, centered on their entity.
 - **Profiler** (`profiler.odin`): CPU zones as a call tree, GPU time per look from timestamp queries, shader compile times, memory. F3 toggles its overlay, which shows the zones as a tree (its own drawing timed apart, as `profiler overlay`, not in `render`); `ZSE_PROFILE_SECONDS` runs a benchmark and writes a JSON report, which `src/tools/benchmark.py` collects and summarizes.
+- **GPU:** of the GPUs that can draw into the window, the kind the game prefers (`InitOptions.gpu`: a dedicated GPU first, or an integrated one for light games); on Windows, the one Windows prefers for the program, unless the game sets `gpu_over_os`. `ZSE_GPU` picks one by name or kind.
 - **Monitors:** `fill_monitor` makes the window borderless over a chosen monitor, also on Wayland, where the window's position is unknown.
 - **Platforms:** Linux, where everything is tested; the code also type-checks for Windows (it needs the Vulkan SDK's `shaderc_shared`), untested there. Memory and CPU readings for the profiler are per platform (`profiler_posix.odin`, `profiler_windows.odin`).
 

@@ -17,6 +17,13 @@ VSync :: enum {
 	Off,
 }
 
+// Which GPU to draw with when there are several that can (a laptop's integrated and
+// dedicated ones, say): ranked by kind, see InitOptions.gpu. ZSE_GPU overrides it.
+GpuPreference :: enum {
+	High_Performance, // a dedicated GPU first, then an integrated one
+	Low_Power, // an integrated GPU first, then a dedicated one: enough for light games
+}
+
 InitOptions :: struct {
 	width, height:      i32, // virtual resolution; the window letterboxes it at any size
 	fps:                i32, // target frame rate; 0 = unlimited
@@ -34,6 +41,11 @@ InitOptions :: struct {
 	// but looks that differ only in a constant compile apart. For games whose looks don't
 	// differ that way between many entities.
 	bake_constants:     bool,
+	// The GPU to prefer. On Windows the engine takes the first GPU in the order Windows gives,
+	// which follows the user's graphics setting for the program and the drivers' profiles,
+	// unless gpu_over_os is set; elsewhere it ranks the GPUs by this.
+	gpu:                GpuPreference,
+	gpu_over_os:        bool, // on Windows too, rank by `gpu` instead of Windows' order
 }
 
 @(private)

@@ -1177,13 +1177,14 @@ on_update :: proc(dt: f32) {
 main :: proc() {
 	eng.init_context(
 		eng.InitOptions {
-			width = SCREEN_WIDTH,
-			height = SCREEN_HEIGHT,
-			fps = 60,
-			title = "Tower Defense",
+			width      = SCREEN_WIDTH,
+			height     = SCREEN_HEIGHT,
+			fps        = 60,
+			title      = "Tower Defense",
+			gpu        = .Low_Power, // light enough for an integrated GPU
 			num_layers = LAYER_COUNT,
-			bg_color = eng.BLACK,
-			resizable = true,
+			bg_color   = eng.BLACK,
+			resizable  = true,
 		},
 	)
 	eng.set_layer_y_sorted(Z_WORLD, true)

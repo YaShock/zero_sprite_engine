@@ -71,14 +71,15 @@ main :: proc() {
 	check := slice.contains(os.args, "--check")
 	eng.init_context(
 		eng.InitOptions {
-			width = 1600,
-			height = 900,
-			fps = 60,
-			title = "VFX Editor",
-			num_layers = 1,
-			bg_color = BACKGROUND,
-			resizable = true,
-			match_window = true,
+			width              = 1600,
+			height             = 900,
+			fps                = 60,
+			title              = "VFX Editor",
+			gpu                = .Low_Power, // light enough for an integrated GPU
+			num_layers         = 1,
+			bg_color           = BACKGROUND,
+			resizable          = true,
+			match_window       = true,
 			no_shader_manifest = true,
 		},
 	)

@@ -506,13 +506,14 @@ on_update :: proc(dt: f32) {
 main :: proc() {
 	eng.init_context(
 		eng.InitOptions {
-			width = SCREEN_WIDTH,
-			height = SCREEN_HEIGHT,
-			fps = 120,
-			title = "Breakout",
+			width      = SCREEN_WIDTH,
+			height     = SCREEN_HEIGHT,
+			fps        = 120,
+			title      = "Breakout",
+			gpu        = .Low_Power, // light enough for an integrated GPU
 			num_layers = 6,
-			bg_color = eng.BLACK,
-			resizable = true,
+			bg_color   = eng.BLACK,
+			resizable  = true,
 		},
 	)
 	// Random launches, or with autoplay (or BREAKOUT_SEED) the same in every run

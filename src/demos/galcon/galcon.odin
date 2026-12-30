@@ -902,13 +902,14 @@ on_update :: proc(dt: f32) {
 main :: proc() {
 	eng.init_context(
 		eng.InitOptions {
-			width = SCREEN_WIDTH,
-			height = SCREEN_HEIGHT,
-			fps = 60,
-			title = "Galcon",
+			width      = SCREEN_WIDTH,
+			height     = SCREEN_HEIGHT,
+			fps        = 60,
+			title      = "Galcon",
+			gpu        = .Low_Power, // light enough for an integrated GPU
 			num_layers = LAYER_COUNT,
-			bg_color = eng.BLACK,
-			resizable = true,
+			bg_color   = eng.BLACK,
+			resizable  = true,
 		},
 	)
 	// A random galaxy, or with autoplay (or GALCON_SEED) the same one in every run

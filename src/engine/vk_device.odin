@@ -283,7 +283,7 @@ vk_open_window :: proc(init: InitOptions) {
 		"glfwCreateWindowSurface",
 	)
 
-	pick_device()
+	pick_device(init.gpu, ODIN_OS == .Windows && !init.gpu_over_os)
 	vk.GetPhysicalDeviceProperties(vkx.physical, &vkx.props)
 	vk.GetPhysicalDeviceMemoryProperties(vkx.physical, &vkx.memory)
 	vkx.device_name = strings.clone(string(cstring(&vkx.props.deviceName[0])))
@@ -439,26 +439,29 @@ vk_open_window :: proc(init: InitOptions) {
 
 	// The first device (in the loader's order, which puts the one driving the display first)
 	// that can draw into the window; ZSE_GPU=<part of its name> picks another.
-	pick_device :: proc() {
+	// The GPU to draw with, among those with Vulkan 1.3 and VK_KHR_push_descriptor that can
+	// draw into the window: ZSE_GPU's (a part of its name, or its kind: discrete, integrated,
+	// virtual, cpu), else the first in the loader's order if `os_order` (Windows: the order
+	// Windows prefers for the program), else the best kind for `preference`, ties in the
+	// loader's order
+	pick_device :: proc(preference: GpuPreference, os_order: bool) {
+		Candidate :: struct {
+			device: vk.PhysicalDevice,
+			family: u32,
+			bits:   u32, // timestamp bits of the family
+			type:   vk.PhysicalDeviceType,
+			name:   string,
+		}
 		count: u32
 		vk.EnumeratePhysicalDevices(vkx.instance, &count, nil)
 		devices := make([]vk.PhysicalDevice, count, context.temp_allocator)
 		vk.EnumeratePhysicalDevices(vkx.instance, &count, raw_data(devices))
-		wanted := strings.to_lower(
-			os.get_env("ZSE_GPU", context.temp_allocator),
-			context.temp_allocator,
-		)
+		candidates := make([dynamic]Candidate, context.temp_allocator)
 		for d in devices {
 			props: vk.PhysicalDeviceProperties
 			vk.GetPhysicalDeviceProperties(d, &props)
-			if props.apiVersion < vk.API_VERSION_1_3 {
-				continue
-			}
-			name := strings.to_lower(string(cstring(&props.deviceName[0])), context.temp_allocator)
-			if wanted != "" && !strings.contains(name, wanted) {
-				continue
-			}
-			if !has_extension(d, vk.KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) {
+			if props.apiVersion < vk.API_VERSION_1_3 ||
+			   !has_extension(d, vk.KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) {
 				continue
 			}
 			families: u32
@@ -469,16 +472,78 @@ vk_open_window :: proc(init: InitOptions) {
 				present: b32
 				vk.GetPhysicalDeviceSurfaceSupportKHR(d, u32(i), vkx.surface, &present)
 				if .GRAPHICS in f.queueFlags && present {
-					vkx.physical, vkx.family = d, u32(i)
-					bits := f.timestampValidBits
-					vkx.timestamp_mask = ~u64(0) if bits >= 64 else (u64(1) << bits) - 1
-					return
+					name := strings.clone(
+						string(cstring(&props.deviceName[0])),
+						context.temp_allocator,
+					)
+					append(
+						&candidates,
+						Candidate{d, u32(i), f.timestampValidBits, props.deviceType, name},
+					)
+					break
 				}
 			}
 		}
-		panic(
-			"Vulkan: no GPU can draw into the window (with Vulkan 1.3 and VK_KHR_push_descriptor)",
+		KIND_NAMES := [vk.PhysicalDeviceType]string {
+			.OTHER          = "other",
+			.INTEGRATED_GPU = "integrated",
+			.DISCRETE_GPU   = "discrete",
+			.VIRTUAL_GPU    = "virtual",
+			.CPU            = "cpu",
+		}
+		wanted := strings.to_lower(
+			os.get_env("ZSE_GPU", context.temp_allocator),
+			context.temp_allocator,
 		)
+		best := -1
+		if wanted != "" {
+			for c, i in candidates {
+				if wanted == KIND_NAMES[c.type] ||
+				   strings.contains(strings.to_lower(c.name, context.temp_allocator), wanted) {
+					best = i
+					break
+				}
+			}
+		} else if os_order {
+			best = 0 if len(candidates) > 0 else -1
+		} else {
+			// Lower ranks first; a CPU (software rendering) always last
+			rank :: proc(type: vk.PhysicalDeviceType, preference: GpuPreference) -> int {
+				#partial switch type {
+				case .DISCRETE_GPU:
+					return 0 if preference == .High_Performance else 1
+				case .INTEGRATED_GPU:
+					return 1 if preference == .High_Performance else 0
+				case .VIRTUAL_GPU:
+					return 2
+				case .CPU:
+					return 4
+				}
+				return 3
+			}
+			for c, i in candidates {
+				if best < 0 || rank(c.type, preference) < rank(candidates[best].type, preference) {
+					best = i
+				}
+			}
+		}
+		if best < 0 {
+			if wanted != "" {
+				fmt.eprintfln(
+					"ZSE_GPU=%s: no such GPU can draw into the window; these can:",
+					wanted,
+				)
+				for c in candidates {
+					fmt.eprintfln("  %s (%s)", c.name, KIND_NAMES[c.type])
+				}
+			}
+			panic(
+				"Vulkan: no GPU can draw into the window (with Vulkan 1.3 and VK_KHR_push_descriptor)",
+			)
+		}
+		c := candidates[best]
+		vkx.physical, vkx.family = c.device, c.family
+		vkx.timestamp_mask = ~u64(0) if c.bits >= 64 else (u64(1) << c.bits) - 1
 	}
 
 	has_extension :: proc(d: vk.PhysicalDevice, name: cstring) -> bool {

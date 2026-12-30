@@ -27,9 +27,9 @@ How it works, with diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ZSE_GPU=nvidia python3 src/tools/benchmark.py run my-label                    # headless
 ZSE_GPU=intel  python3 src/tools/benchmark.py run my-label --display window   # real display
 ```
-- `ZSE_GPU` matches any part of the GPU's name, ignoring case: `nvidia`, `intel`, `llvmpipe`. Without it, the engine takes the first GPU in the Vulkan loader's order that can present to the window.
+- `ZSE_GPU` matches any part of the GPU's name, ignoring case (`nvidia`, `intel`, `llvmpipe`), or its kind: `discrete`, `integrated`, `virtual`, `cpu`. Without it, the engine ranks the GPUs that can present to the window by kind, as the game's `InitOptions.gpu` prefers: `.High_Performance` (the default) puts a dedicated GPU first, `.Low_Power` an integrated one (Breakout, tower defense, Galcon and the editor use it). On Windows it takes the GPU Windows prefers for the program instead (its graphics settings, the drivers' profiles), unless the game sets `InitOptions.gpu_over_os`.
 - **Headless (Xvfb, the default on Linux):** the Intel GPU can't present there, so you always get the NVIDIA one.
-- `--display window`: runs on the real display, where both GPUs can present and Intel comes first.
+- `--display window`: runs on the real display, where both GPUs can present, so each demo gets the kind it prefers: the light ones the integrated GPU, AlgoGame, Light Room and the stress test the dedicated one.
 - **Checking which GPU ran:** each report records it in its `gpu` field, for example `profiles/bench/<label>/breakout.json`. `ZSE_VERBOSE=on` also prints the chosen GPU at startup.
 - **Older commits on OpenGL** (`--backend opengl` with `--root` pointing at a checkout from before this commit) ignore `ZSE_GPU`. They need GLVND's variables instead:
 ```

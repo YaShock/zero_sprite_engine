@@ -10,7 +10,43 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Add depth layers and draw Light Room's objects with depth
+## Choose the GPU by kind, with a low-power preference for light games
+
+Until now the engine drew with the first GPU in the Vulkan loader's order that could present to the window, which on a laptop with hybrid graphics is the integrated one driving the screen, whatever the game.
+
+- `InitOptions.gpu` (`GpuPreference`): `.High_Performance`, the default, ranks a dedicated GPU first, then an integrated one, a virtual one, any other, and a CPU (software rendering) last; `.Low_Power` puts an integrated GPU first. Ties keep the loader's order. Breakout, tower defense, Galcon and the editor ask for low power; AlgoGame, Light Room and the stress test keep the default.
+- On Windows the engine takes the first GPU in the loader's order, which there follows the order Windows prefers for the program (its graphics settings, the drivers' profiles), unless the game sets `InitOptions.gpu_over_os`.
+- `ZSE_GPU` still picks a GPU by part of its name, and now also by kind (`discrete`, `integrated`, `virtual`, `cpu`); when nothing matches, it lists the GPUs that can present.
+- On this laptop's own screen the light demos get the Intel Iris Xe and the others the NVIDIA RTX 3070 (on which Light Room ran at 163 FPS against 77 on the Intel GPU, see the entry for 24cdc43). Under Xvfb only the NVIDIA GPU can present, so headless runs and benchmarks are unchanged.
+- Frames are identical in every demo; every demo and the editor type-check, also for Windows.
+
+Measured alternately with 3bdcabe in one session, two rounds, headless (both on the NVIDIA GPU).
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 89.5 | 11.03 / 15.69 / 25.10 | 4 | 0.68 | 95% | 35 | 0 (36 from manifest in 6–8 ms) |
+| Tower defense | 59.5 | 16.75 / 18.98 / 29.41 | 0 | 0.23 | 79% | 49 | 0 (42–84 from manifest in 7–14 ms) |
+| Galcon | 59.6 | 16.71 / 18.15 / 25.90 | 0 | 0.75 | 82% | 31 | 0 (29–58 from manifest in 4–8 ms) |
+| AlgoGame | 56.6 | 17.34 / 23.23 / 32.48 | 0 | 1.48 | 96% | 74 | 0 (24–48 from manifest in 4–7 ms) |
+| Light Room | 39.3 | 25.24 / 31.24 / 36.52 | 0 | 2.33 | 98% | 213 | 0 (34 from manifest in 15–16 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 0.35 ms, `brick_look` 0.25 ms; Tower defense: `enemy_look` 0.09 ms, `boulder_look` 0.04 ms; Galcon: `space_look` 0.53 ms, `planet_look` 0.18 ms; AlgoGame: `unless_hidden` 0.40 ms, `light_splats_look` 0.32 ms, `jelly_look` 0.25 ms; Light Room: `object_look` 0.97 ms, `logo_look` 0.36 ms, `room_look` 0.36 ms.
+
+Compared with 3bdcabe: within noise. FPS within 1, `update` and `render` within 0.07 ms, GPU time moved both ways (Light Room 2.69 → 2.33 ms, Breakout 0.65 → 0.68). Startup is up to 7 ms longer where the main checkout's shader manifest still held stale entries from before 3bdcabe changed the prelude (tower defense compiled 84 entries in one run, 42 in the other); they are dropped after five unused runs.
+
+Stress test, the average of two runs (3bdcabe in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 13.7 | 20.7 (20.7) | 25.6 (27.0) |
+| 2. animated | 800 | 13.1 | 24.4 (23.3) | 34.3 (30.2) |
+| 3. movers and lights | 1,160 | 8.6 | 26.0 (25.2) | 33.1 (34.5) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 25.5 (25.5) | 28.6 (31.1) |
+| 5. double load | 1,860 | 19.8 | 27.2 (27.1) | 31.7 (32.3) |
+
+Over the whole run: draw calls per frame 605 on both; GPU 1.70 → 1.58 ms.
+
+## 3bdcabe — Add depth layers and draw Light Room's objects with depth
 
 Third step of phase 1 of `docs/3D_TRANSITION.md`: layers can have a depth buffer, so that surfaces that cross each other are cut where they meet, whatever order they are drawn in.
 
