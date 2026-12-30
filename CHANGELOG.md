@@ -10,7 +10,62 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Place instanced records in 3D in the engine
+## Send 3D lights once per frame in the frame block
+
+Light Room's 24 lights (192 values) were a parameter array that the game copied into every lit entity every frame, so each lit look's instance record carried them (48 vec4s).
+
+- `set_lights_3d([]Light3D)` (`lights.odin`) sets up to `MAX_LIGHTS_3D` (32) lights in the world: position, reach, linear color and intensity, `vfx.LIGHT_STRIDE` values each. They go into the frame block after the cameras (`frame_block` in `vk_draw.odin`; `u_lights3d` in `header.glsl` and `header_vk.glsl`).
+- `vfx.lights_3d(count)` reads the first `count` of them as an array for `point_lights`, `capsule_shadows` and `haze_lights`: a third array kind (`count[1]` = `LIGHTS_3D_ARRAY`) that takes no slots and is read with the prelude's `lget`/`lget4`. Looks that read it count as animated, like the camera nodes.
+- Light Room reads its lights that way and hands them to the engine once per frame, next to its cameras; `set_shared` no longer copies them, and the shadow buffer no longer calls it.
+- Frames are identical in every demo (Light Room outside the frame-rate text, in its three scenes and in the flood at five times). The header changed, so every shader is compiled again once; the stress test, whose stages follow wall time, drew the same frame again once the caches were warm. Validation is clean in Light Room's scenes, `editor --check` passes, and every demo and the editor type-check, also for Windows.
+
+Measured alternately with 2d5665a in one session, two rounds, headless on the NVIDIA GPU. The GPU's clock moved a lot during these rounds (it idles at 210 MHz between runs and doesn't always clock up for the light demos), so the GPU times of the first round's old runs are low: Galcon 0.48 ms in one old run and 2.19 ms in the other, Breakout 0.56 and 1.10 ms. The CPU times of the light demos follow it, since `render` waits for the GPU there.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 71.3 | 14.69 / 17.23 / 245.41 | 1 | 2.26 | 96% | 31 | 0 (36 from manifest in 6 ms) |
+| Tower defense | 58.2 | 17.04 / 19.17 / 78.06 | 1 | 1.04 | 92% | 42 | 0 (42 from manifest in 7 ms) |
+| Galcon | 53.7 | 19.03 / 21.43 / 28.51 | 0 | 2.56 | 93% | 28 | 0 (29 from manifest in 4 ms) |
+| AlgoGame | 46.8 | 22.26 / 27.57 / 38.66 | 0 | 3.71 | 97% | 67 | 0 (24 from manifest in 3–4 ms) |
+| Light Room | 32.8 | 32.60 / 38.67 / 48.19 | 0 | 6.01 | 98% | 205 | 0 (34 from manifest in 15 ms) |
+
+Most expensive looks (GPU ms/frame): Breakout: `wall_background_look` 1.17 ms, `brick_look` 0.85 ms, `explosion_look` 0.21 ms; Tower defense: `enemy_look` 0.44 ms, `terrain_look` 0.20 ms; Galcon: `space_look` 1.81 ms, `planet_look` 0.62 ms; AlgoGame: `jelly_look` 0.77 ms, `unless_hidden` 0.75 ms, `light_splats_look` 0.66 ms; Light Room: `object_look` 1.63 ms, `logo_look` 1.50 ms, `room_look` 1.12 ms.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 77.7 → 71.3 (-8%) | 0.83 → 2.26 (+171%) | 0.144 → 0.131 (-9%) | 0.211 → 0.368 (+74%) | 11.46 → 12.54 (+9%) | 36 → 31 (-12%) |
+| Tower defense | 58.3 → 58.2 | 0.41 → 1.04 (+153%) | 0.060 → 0.053 (-11%) | 0.286 → 0.381 (+33%) | 14.48 → 14.84 (+2%) | 46 → 42 (-9%) |
+| Galcon | 56.9 → 53.7 (-6%) | 1.33 → 2.56 (+92%) | 0.177 → 0.164 (-8%) | 0.349 → 0.414 (+19%) | 15.27 → 16.28 (+7%) | 30 → 28 (-6%) |
+| Stress test | 35.6 → 33.3 (-6%) | 3.63 → 5.15 (+42%) | 0.350 → 0.334 (-5%) | 2.059 → 2.366 (+15%) | 24.79 → 26.39 (+6%) | 69 → 63 (-8%) |
+| AlgoGame | 48.5 → 46.8 (-3%) | 3.21 → 3.71 (+16%) | 1.982 → 1.970 (-1%) | 1.000 → 1.060 (+6%) | 16.50 → 17.15 (+4%) | 68 → 67 (-2%) |
+| Light Room | 33.6 → 32.8 (-3%) | 5.48 → 6.01 (+10%) | 1.882 → 1.879 | 0.778 → 0.792 (+2%) | 26.18 → 26.97 (+3%) | 207 → 205 (-1%) |
+
+A third round in the other order, the new code first, shows no difference:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 74.6 → 75.4 (+1%) | 0.96 → 0.93 (-3%) | 0.134 → 0.135 (+1%) | 0.199 → 0.207 (+4%) | 12.05 → 11.93 (-1%) | 31 → 31 (-2%) |
+| Galcon | 59.4 → 59.4 | 1.00 → 1.01 (+2%) | 0.156 → 0.161 (+3%) | 0.357 → 0.342 (-4%) | 14.10 → 14.32 (+2%) | 29 → 29 (+1%) |
+| Light Room | 37.8 → 37.8 | 3.18 → 3.29 (+3%) | 1.918 → 1.941 (+1%) | 0.588 → 0.575 (-2%) | 23.01 → 23.02 | 211 → 209 (-1%) |
+| Stress test | 38.4 → 38.1 (-1%) | 2.41 → 2.57 (+7%) | 0.351 → 0.343 (-2%) | 2.020 → 2.068 (+2%) | 22.77 → 22.88 (+1%) | 64 → 66 (+3%) |
+
+The stress test's stages in that round: 21.6 (20.9), 24.8 (25.6), 27.8 (27.5), 27.5 (27.2) and 29.1 (29.8) ms per frame, 2d5665a in parentheses. Its GPU time is within the clock's swings seen above.
+
+So the change costs nothing measurable, and saves nothing measurable either: Light Room's copies were a few kilobytes per frame. What it removes is the per-entity light list, the first part of a light buffer (blocker 7 in `docs/3D_TRANSITION.md`).
+
+Stress test, the average of two runs (2d5665a in parentheses):
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.6 | 20.7 (22.7) | 26.3 (28.6) |
+| 2. animated | 800 | 11.9 | 27.8 (26.4) | 30.6 (30.2) |
+| 3. movers and lights | 1,160 | 8.3 | 32.0 (28.4) | 37.6 (34.9) |
+| 4. spawn churn (+120 effects/s) | 1,160 | 0 | 34.9 (31.3) | 42.7 (40.0) |
+| 5. double load | 1,860 | 19.2 | 37.3 (33.9) | 42.3 (43.3) |
+
+Over the whole run: draw calls per frame 598 → 587; GPU 3.63 → 5.15 ms (the GPU's clock, as above).
+
+## 2d5665a — Place instanced records in 3D in the engine
 
 Light Room's object buckets, corals and drops are instanced looks, one quad per record, and the game projected every record through its camera, culled and sorted them itself, after the letters, cables and jet had moved to the engine's 3D entities (24cdc43).
 

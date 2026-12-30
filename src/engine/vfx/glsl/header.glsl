@@ -45,6 +45,11 @@ const int MAX_CAMERAS = 4;
 uniform vec4 u_cameras[MAX_CAMERAS * 4];
 uniform int u_camera;
 
+// 3D lights (engine.set_lights_3d, read through vfx.lights_3d): per light its position and
+// range, then its linear color and intensity.
+const int MAX_LIGHTS_3D = 32;
+uniform vec4 u_lights3d[MAX_LIGHTS_3D * 2];
+
 uniform sampler2D u_data;  // the material's data_array values (unbound if it has none)
 uniform sampler2D u_layer; // the buffer layer the look samples (vfx.layer_sample)
 uniform vec2 u_screen;     // virtual screen size, for sampling a layer at a world position

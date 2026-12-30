@@ -39,6 +39,15 @@ vec4 dget4(int k) {
 	return texelFetch(u_data, ivec2((k >> 2) & 1023, k >> 12), 0);
 }
 
+// The k-th value of the engine's 3D lights (vfx.lights_3d), and the four from k on.
+float lget(int k) {
+	return u_lights3d[k >> 2][k & 3];
+}
+
+vec4 lget4(int k) {
+	return u_lights3d[k >> 2];
+}
+
 // A soft round light at distance r (in radii): 1, 2/3, 1/5 and 0 at 0, 0.2, 0.5 and 1.
 float glow_falloff(float r) {
 	return r < 0.2 ? mix(1.0, 0.6667, r / 0.2) : r < 0.5 ? mix(0.6667, 0.2, (r - 0.2) / 0.3) : mix(0.2, 0.0, min(1.0, (r - 0.5) / 0.5));

@@ -445,16 +445,10 @@ project_sphere :: proc(c: Camera, center: Vec3, r: f32) -> (at, size: [2]f32, ok
 	return project_bounds(c, corners[:])
 }
 
-// The lights and exposure every lit look reads, the flood (water) or the sea it sees things
-// through, the ambient light (the shadow buffer: only the lights). The camera comes from the
-// layer's camera slot (eng.set_camera in on_update).
-set_shared :: proc(id: int, lit := true) {
-	if eng.has_param(id, "lights") {
-		eng.set_param_array(id, "lights", room.light_values[:])
-	}
-	if !lit {
-		return
-	}
+// The exposure and number of lights every lit look reads, the flood (water) or the sea it
+// sees things through, the ambient light. The camera and the lights come from the engine
+// (eng.set_camera and eng.set_lights_3d in on_update).
+set_shared :: proc(id: int) {
 	deep := in_deep()
 	if eng.has_param(id, "light_count") {
 		eng.set_param(id, "light_count", f32(lights_in_use()))
@@ -1868,7 +1862,6 @@ update_room :: proc() {
 		b := eng.get_entity(room.air_buffer)
 		b.pos, b.size, b.visible = screen / 2, screen, true
 		if room.effects.haze {
-			eng.set_param_array(room.air_buffer, "lights", room.light_values[:])
 			eng.set_param(room.air_buffer, "light_count", f32(room.lit))
 		}
 		if room.effects.occlusion {
@@ -1883,7 +1876,6 @@ update_room :: proc() {
 	if room.shadow_buffer >= 0 {
 		b := eng.get_entity(room.shadow_buffer)
 		b.pos, b.size, b.visible = screen / 2, screen, true
-		set_shared(room.shadow_buffer, lit = false)
 		eng.set_param_array(
 			room.shadow_buffer,
 			"occluders",
@@ -2026,10 +2018,12 @@ update_stage :: proc(dt: f32) {
 }
 
 on_update :: proc(dt: f32) {
-	// The looks see through the engine's camera slots, read when the frame is drawn
+	// The looks see through the engine's camera slots and its 3D lights, read when the frame
+	// is drawn
 	defer {
 		eng.set_camera(CAMERA_MAIN, room.views[0].camera)
 		eng.set_camera(CAMERA_MIRROR, room.views[1].camera)
+		eng.set_lights_3d(slice.reinterpret([]eng.Light3D, room.light_values[:]))
 	}
 	handle_keys()
 	t := eng.time()

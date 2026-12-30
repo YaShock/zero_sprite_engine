@@ -1006,6 +1006,24 @@ camera_value :: proc(v: CameraValue, loc := #caller_location) -> ^Node {
 // Values per light in the array read by point_lights, capsule_shadows and haze_lights: x, y,
 // z, range (its light fades to nothing there), r, g, b (linear), intensity.
 LIGHT_STRIDE :: 8
+
+// count[1] of the engine's 3D lights (lights_3d): read from the frame's uniforms, not slots
+@(private)
+LIGHTS_3D_ARRAY :: 3
+
+// The first `count` of the engine's 3D lights (eng.set_lights_3d, at most MAX_LIGHTS_3D in
+// vfx/glsl/header.glsl), as an array of LIGHT_STRIDE values per light for point_lights,
+// capsule_shadows and haze_lights: one list for every look, set once per frame instead of
+// copied into each entity's parameters. Looks that read it count as animated.
+lights_3d :: proc(count: int, loc := #caller_location) -> ^Node {
+	assert(count > 0 && count <= MAX_LIGHTS_3D, "vfx: lights_3d reads 1 to MAX_LIGHTS_3D lights")
+	n := new_node(.ParamArray, .Float)
+	n.count = {count * LIGHT_STRIDE, LIGHTS_3D_ARRAY}
+	return origin(n, loc)
+}
+
+// The engine's 3D lights (matching MAX_LIGHTS_3D in vfx/glsl/header.glsl)
+MAX_LIGHTS_3D :: 32
 // Values per capsule in the array read by capsule_shadows and capsule_occlusion: ax, ay, az,
 // radius, bx, by, bz, unused. A sphere is a capsule whose ends coincide.
 CAPSULE3_STRIDE :: 8

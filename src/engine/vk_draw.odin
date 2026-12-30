@@ -366,7 +366,7 @@ vk_upload_instances :: proc(records: [][4]f32) {
 // The frame's block of lights and cameras (Frame in vfx/glsl/header_vk.glsl), written at the
 // first look draw of the frame
 @(private)
-VK_FRAME_BLOCK :: 272 + MAX_CAMERAS * 4 * size_of([4]f32)
+VK_FRAME_BLOCK :: 272 + MAX_CAMERAS * 4 * size_of([4]f32) + size_of(type_of(engine.lights_3d))
 
 @(private)
 frame_block :: proc() -> VkBufferRange {
@@ -387,6 +387,8 @@ frame_block :: proc() -> VkBufferRange {
 		([^]i32)(data)[67] = l.count
 		cameras := camera_uniforms()
 		copy(block[68:][:len(cameras) * 4], ([^]f32)(&cameras[0][0])[:len(cameras) * 4])
+		lights := ([^]f32)(&engine.lights_3d[0])[:size_of(engine.lights_3d) / size_of(f32)]
+		copy(block[68 + len(cameras) * 4:][:len(lights)], lights)
 		vkx.frame_block = {buffer, offset}
 		vkx.frame_block_of = engine.frame
 	}

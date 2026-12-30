@@ -77,6 +77,7 @@ Engine :: struct {
 	shot_at:        f64, // ZSE_SHOT: scene time at which to save a screenshot and quit; 0 = none
 	shot_file:      string, // where (ZSE_SHOT_FILE, default <title>.png)
 	cameras:        [MAX_CAMERAS]Camera3D, // 3D cameras for ray-casting looks (camera3d.odin)
+	lights_3d:      [MAX_LIGHTS_3D]Light3D, // 3D lights for looks that read vfx.lights_3d (lights.odin)
 }
 
 // Frame timing gathered while VSync.Auto decides whether vsync holds the game back.

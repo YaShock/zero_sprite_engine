@@ -49,11 +49,11 @@ camera_ray :: proc() -> Ray {return {fx.camera_origin(), fx.camera_dir()}}
 
 camera_pixel :: proc() -> ^fx.Node {return fx.camera_pixel()}
 
-// The lists every look reads, filled every frame (update_shared): the lights
-// (fx.LIGHT_STRIDE values each, light_count of them in use) and, for the room, every
+// The lists every look reads, filled every frame: the lights (the engine's 3D lights,
+// eng.set_lights_3d in on_update, light_count of them in use) and, for the room, every
 // object's and the logo's occluding capsule (fx.CAPSULE3_STRIDE values each) with a bin
 // grid of their reach on screen for the occlusion.
-lights_list :: proc() -> ^fx.Node {return fx.param_array("lights", MAX_LIGHTS * fx.LIGHT_STRIDE)}
+lights_list :: proc() -> ^fx.Node {return fx.lights_3d(MAX_LIGHTS)}
 light_count :: proc() -> ^fx.Node {return fx.param("light_count", f32(0))}
 occluders_list :: proc() -> ^fx.Node {return fx.data_array(
 		"occluders",

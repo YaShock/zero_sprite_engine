@@ -273,6 +273,9 @@ walk :: proc(w: ^Walker, n: ^Node) -> int {
 // data_array), allocated (zeros) the first time the name is seen.
 @(private)
 array_slot :: proc(w: ^Walker, n: ^Node) -> int {
+	if n.count[1] == LIGHTS_3D_ARRAY {
+		return 0 // the frame's uniforms
+	}
 	count, texture := n.count[0], n.count[1] != 0
 	for s in w.named {
 		if s.name == n.name {
@@ -1034,6 +1037,10 @@ node_code :: proc(
 // index (pget: the instance record, dget: the data texture), as walk assigned it.
 @(private)
 array_offset :: proc(g: ^Gen, n: ^Node) -> (offset: int, get: string) {
+	if n.count[1] == LIGHTS_3D_ARRAY {
+		g.animated = true // set every frame
+		return 0, "lget"
+	}
 	return array_slot(g.w, n), "dget" if n.count[1] != 0 else "pget"
 }
 

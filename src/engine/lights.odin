@@ -6,6 +6,8 @@ package engine
 
 import "core:math/linalg"
 
+import "vfx"
+
 MAX_LIGHTS :: 8 // matches MAX_LIGHTS in vfx/glsl/header.glsl
 
 LightKind :: enum {
@@ -35,6 +37,31 @@ Lighting :: struct {
 
 @(private)
 lighting: Lighting
+
+// 3D lights, for looks that read vfx.lights_3d (vfx.point_lights, capsule_shadows,
+// haze_lights): one list for every look, set once per frame (or whenever it changes) and
+// sent to the shaders with the frame's uniforms, instead of in each entity's parameters.
+// Positions are in world units (x right, y up, z forward, as Camera3D).
+
+MAX_LIGHTS_3D :: 32 // matches MAX_LIGHTS_3D in vfx/glsl/header.glsl
+
+// One light, vfx.LIGHT_STRIDE values
+Light3D :: struct {
+	pos:       Vec3,
+	reach:     f32, // its light fades to nothing at this distance
+	color:     [3]f32, // linear
+	intensity: f32,
+}
+
+#assert(size_of(Light3D) == vfx.LIGHT_STRIDE * size_of(f32))
+#assert(MAX_LIGHTS_3D == vfx.MAX_LIGHTS_3D)
+
+// Replaces the 3D lights (at most MAX_LIGHTS_3D; looks read them by index, the rest are dark)
+set_lights_3d :: proc(lights: []Light3D) {
+	assert(len(lights) <= MAX_LIGHTS_3D, "set_lights_3d: too many lights")
+	engine.lights_3d = {}
+	copy(engine.lights_3d[:], lights)
+}
 
 @(private)
 init_lighting :: proc() {
