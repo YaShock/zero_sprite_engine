@@ -158,6 +158,8 @@ World :: struct {
 	glass_pass:                                                                                         eng.Compute,
 	faces:                                                                                              eng.Buffer, // 2026-12-20: scene_faces' (the houses' face surfaces), per pixel 16 bytes (16 in all: none)
 	faces_pass:                                                                                         eng.Compute, // the houses' surfaces
+	look_pass:                                                                                          eng.Compute, // the materials whose surface is a look (scene_faces_look)
+	looks_folder:                                                                                       string, // the generated folder of its looks.slang (scene.looks_source)
 	rock_pass:                                                                                          eng.Compute, // basalt and banners (2026-12-25: a program each, only where a scene has them)
 	stone_pass:                                                                                         eng.Compute, // split field stone (2026-12-25)
 	signs:                                                                                              eng.Image, // the banners' signs, painted once (banner_paint.slang; 1 texel without any)
@@ -1210,6 +1212,20 @@ open_scene :: proc(
 		}
 		if scene.has_fieldstone(&w.s) do w.stone_pass = eng.compute_create(g, "scene_faces_stone", []eng.Binding{reads[0], reads[1], reads[2], reads[3], reads[4], reads[5], &w.glass_list}, size_of(Push))
 		if scene.has_house_faces(&w.s) do w.faces_pass = eng.compute_create(g, "scene_faces", reads, size_of(Push))
+		if scene.has_looks(&w.s) { 	// (step 5 of "Merging NME": the looks compiled into its include)
+			w.looks_folder = eng.generated_folder(
+				"looks.slang",
+				scene.looks_source(&w.s),
+				context.allocator,
+			)
+			w.look_pass = eng.compute_create(
+				g,
+				"scene_faces_look",
+				reads[:6],
+				size_of(Push),
+				w.looks_folder,
+			)
+		}
 	}
 	// (the fires' glow in the air reads both)
 	w.lights_ubo = eng.buffer_create(g, size_of(Lights_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
@@ -1676,6 +1692,11 @@ close :: proc(w: ^World) {
 		}
 		if w.glass_pass.pipeline != 0 do eng.compute_destroy(g, &w.glass_pass)
 		if w.faces_pass.pipeline != 0 do eng.compute_destroy(g, &w.faces_pass)
+		if w.look_pass.pipeline != 0 {
+			eng.compute_destroy(g, &w.look_pass)
+			delete(w.looks_folder)
+			w.looks_folder = ""
+		}
 		if w.rock_pass.pipeline != 0 do eng.compute_destroy(g, &w.rock_pass)
 		if w.stone_pass.pipeline != 0 do eng.compute_destroy(g, &w.stone_pass)
 		if w.signs.image != 0 do eng.image_destroy(g, &w.signs)
@@ -2216,6 +2237,7 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 			if w.stone_pass.pipeline != 0 do eng.compute_run_indirect(g, &w.stone_pass, &w.glass_list, 16, &push)
 			eng.compute_run_indirect(g, &w.glass_pass, &w.glass_list, 0, &push)
 		}
+		if w.look_pass.pipeline != 0 do eng.compute_run(g, &w.look_pass, view.x, view.y, &push)
 		if w.pictures.n_near > 0 do eng.compute_run(g, &w.pictures.blend, w.pictures.near_px[2], w.pictures.near_px[3], &push)
 	}
 	if glows_near > 0 do eng.compute_run(g, &w.fog_lights_near, FOG_LIGHT_N, FOG_LIGHT_N * u32(glows_near), &push) // the shadows in the lights' glow

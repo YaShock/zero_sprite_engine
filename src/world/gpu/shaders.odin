@@ -10,6 +10,8 @@
 // (raster), shaders/forest/<name>.slang, or for the test programs' "terrain_<n>" and "wood_<n>"
 // shaders/terrain/<n>.slang and shaders/wood/<n>.slang; SHADER_RULES names the others and the
 // defines they are compiled with (NME's build.bat, run_terrain.bat and run_wood.bat had them).
+// A few sources (GENERATED_SOURCES) include a file the program writes (generated_folder: the
+// world materials' looks), found through the folder it is in (shader_spirv's `include`).
 package gpu
 
 import zse "../../engine"
@@ -17,6 +19,7 @@ import "core:fmt"
 import "core:hash/xxhash"
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -99,7 +102,7 @@ Shader_Job :: struct {
 }
 
 @(private)
-shader_job :: proc(file: string) -> (job: Shader_Job) {
+shader_job :: proc(file: string, include := "") -> (job: Shader_Job) {
 	job.file = file
 	name, stage, entry := file, "compute", "main"
 	switch {
@@ -153,6 +156,7 @@ shader_job :: proc(file: string) -> (job: Shader_Job) {
 		stage,
 	)
 	for d in defines do append(&args, fmt.tprintf("-D%s", d))
+	if include != "" do append(&args, "-I", include)
 	job.args = args[:]
 	key := xxhash.XXH3_64(
 		transmute([]byte)strings.join(
@@ -206,9 +210,10 @@ shader_compile :: proc(job: ^Shader_Job, session: ^zse.SlangSession, keep: bool)
 	job.ok = os.rename(part, job.out) == nil
 }
 
-// The SPIR-V of a world shader (compiled first if it is stale); panics if it doesn't compile
-shader_spirv :: proc(file: string, allocator := context.temp_allocator) -> []byte {
-	job := shader_job(file)
+// The SPIR-V of a world shader (compiled first if it is stale), its includes looked for in
+// `include` too (a generated_folder: its own SPIR-V); panics if it doesn't compile
+shader_spirv :: proc(file: string, include := "", allocator := context.temp_allocator) -> []byte {
+	job := shader_job(file, include)
 	if shader_stale(&job) {
 		start := time.now()
 		session := zse.slang_open()
@@ -299,6 +304,37 @@ precompile_shaders :: proc(files: []string) -> bool {
 	return failed == 0
 }
 
+// A folder of the cache holding one generated file, `name` with `text` in it, for a shader that
+// includes it (shader_spirv's `include`): one folder for each text (by its hash), so that each
+// gets SPIR-V of its own and none is compiled again when a program goes back to it
+generated_folder :: proc(name, text: string, allocator := context.temp_allocator) -> string {
+	key := xxhash.XXH3_64(transmute([]byte)text)
+	dir := fmt.aprintf("%s/%016x", cache_path("generated"), key, allocator = allocator)
+	path := fmt.tprintf("%s/%s", dir, name)
+	if old, err := os.read_entire_file(path, context.temp_allocator); err == nil && string(old) == text do return dir
+	os.make_directory_all(dir)
+	part := fmt.tprintf("%s.%d.part", path, os.get_pid())
+	if os.write_entire_file(part, transmute([]byte)text) != nil || os.rename(part, path) != nil {
+		fmt.panicf("cannot write %s", path)
+	}
+	return dir
+}
+
+// The sources that include a file a program generates (generated_folder), which all_shader_files
+// leaves out: check_shader compiles them with one
+@(private)
+GENERATED_SOURCES := [?]string{"scene_faces_look.slang"}
+
+// Compiles one world shader afresh with a generated folder, keeping nothing: Slang's log if it
+// doesn't compile ("" if it does; temporary allocator)
+check_shader :: proc(file, include: string) -> string {
+	job := shader_job(file, include)
+	session := zse.slang_open()
+	defer zse.slang_close(&session)
+	shader_compile(&job, &session, false)
+	return "" if job.ok else fmt.tprintf("%s (%s):\n%s\n", file, job.source, job.log)
+}
+
 // Compiles every world shader there is (all_shader_files) afresh, keeping nothing: how many
 // there are, and the names, sources and logs of those that don't compile (in the temporary
 // allocator; empty if all do)
@@ -327,7 +363,8 @@ all_shader_files :: proc() -> []string {
 		if err != nil do return
 		for e in entries {
 			if e.type == .Directory || filepath.ext(e.name) != ".slang" do continue
-			if needs_value(fmt.tprintf("%s%s", dir == "" ? "" : fmt.tprintf("%s/", dir), e.name)) do continue
+			source := fmt.tprintf("%s%s", dir == "" ? "" : fmt.tprintf("%s/", dir), e.name)
+			if needs_value(source) || slice.contains(GENERATED_SOURCES[:], source) do continue
 			name := fmt.tprintf("%s%s", prefix, strings.trim_suffix(e.name, ".slang"))
 			kind := source_kind(e.fullpath)
 			if kind == .Raster || (raster && kind != .Library) {

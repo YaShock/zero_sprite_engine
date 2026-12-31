@@ -528,9 +528,10 @@ Compute :: struct {
 	views:      [dynamic]vk.BufferView, // for Texels bindings
 }
 
-// A shader module of a world shader (shaders.odin: compiled first if it is stale)
-shader_module :: proc(g: ^Gpu, file: string) -> (module: vk.ShaderModule) {
-	code := shader_spirv(file)
+// A shader module of a world shader (shaders.odin: compiled first if it is stale; `include`: a
+// generated_folder for its includes)
+shader_module :: proc(g: ^Gpu, file: string, include := "") -> (module: vk.ShaderModule) {
+	code := shader_spirv(file, include)
 	smci := vk.ShaderModuleCreateInfo {
 		sType    = .SHADER_MODULE_CREATE_INFO,
 		codeSize = len(code),
@@ -545,10 +546,11 @@ compute_create :: proc(
 	name: string,
 	bindings: []Binding,
 	push_size: u32 = 0,
+	include := "",
 ) -> (
 	c: Compute,
 ) {
-	module := shader_module(g, fmt.tprintf("%s.spv", name))
+	module := shader_module(g, fmt.tprintf("%s.spv", name), include)
 	defer vk.DestroyShaderModule(g.device, module, nil)
 	program_setup(g, &c, name, bindings, push_size, {.COMPUTE})
 	cpci := vk.ComputePipelineCreateInfo {

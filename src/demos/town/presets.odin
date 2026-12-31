@@ -23,6 +23,7 @@ import "core:strings"
 //   tv       Vsync, 60 frames a second, frames begun as late as can be
 //   full     a frameless window the screen's size
 //   looks    the engine's looks in the world: three shapes where the first view meets it (looks.odin)
+//   bricks   the town by day, its courtyard walls wearing a look as their material (town_looks.json)
 //
 // Under the engine's autoplay (ZSE_AUTOPLAY=on, benchmarks) with no TOWN: "hills forest auto".
 town_presets :: proc() {
@@ -83,6 +84,8 @@ town_presets :: proc() {
 		case "morning":
 			v["SCENE"], v["NME_VIEW"], v["NME_WALK"], v["NME_FOG"] =
 				"town_cycle_6", "houses_street", "", "5000,60,500,10"
+		case "bricks":
+			v["SCENE"], v["NME_VIEW"], v["NME_WALK"] = "town_looks", "brick_wall", ""
 		case "moon":
 			v["SCENE"], v["NME_MOON"], v["NME_WALK"] = "town_cycle_fullmoon", "on", ""
 			if v["NME_VIEW"] == "" do v["NME_VIEW"] = "fire_look"

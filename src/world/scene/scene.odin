@@ -192,7 +192,7 @@ File :: struct {
 			at:       [2]f32,
 			half:     f32,
 			material: string,
-		}, 	// on a land: a square of paving, so far each way from its middle (a town's)
+		}, // on a land: a square of paving, so far each way from its middle (a town's)
 		grass:         string, // on its open ground, with a forest: ../shared/object/grass.json (GRASS.md)
 		forest_second: string, // another kind of tree, in groups among the first and along the edges
 	},
@@ -377,6 +377,7 @@ Scene :: struct {
 	ground_material: int,
 	land_edits:      []land.Edit, // the land's levelled places
 	surfaces:        map[string]Material_Blocks, // the materials with a library surface, by name (faces.odin)
+	looks:           [dynamic]Scene_Look, // the look scripts its materials wear, by number (looks.odin)
 	placed_as:       []int, // the file's boxes, then its props: each one's instance (-1: none; a group's share one)
 	goblins:         [dynamic]Goblin_Ref,
 	rotors:          [dynamic]Rotor_Ref,

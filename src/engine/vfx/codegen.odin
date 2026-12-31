@@ -200,6 +200,131 @@ compile :: proc(root: Expr, allocator := context.allocator, bake_constants := fa
 	)
 }
 
+// A look compiled as one of the 3D world's materials (see world_source)
+WorldFunction :: struct {
+	code:     string, // the look's functions and `vec4 color(vec2 p)`, its color at p
+	size:     [2]f32, // what the look's size() is (a script's `size`)
+	defaults: []f32, // its slots' initial values, padded to a multiple of 4 (Program.defaults)
+	params:   []ParamSlot, // its named slots
+	animated: bool, // reads time()
+	error:    string, // why the world can't draw it ("": it can)
+}
+
+// The nodes a world material can't have: there is no screen, camera, layer, light or 3D scene
+// where the world calls its look, only a point on a face
+@(private)
+world_unsupported :: proc(n: ^Node, seen: ^map[^Node]bool) -> string {
+	if n == nil || n in seen^ do return ""
+	seen[n] = true
+	#partial switch n.op {
+	case .Depth:
+		return "depth (the world has its own)"
+	case .LitScene:
+		return "lit_scene (the world lights its materials itself)"
+	case .LayerSample:
+		return "layer_sample (no layers in the world's materials)"
+	case .Camera, .PreviousScreen, .FrameNumber:
+		return "a camera node (a material sees no camera)"
+	case .SceneShape, .SceneObject, .SceneRecord:
+		return "the engine's 3D scene"
+	case .LibraryCall:
+		return "library_surface (a world material can wear the surface itself)"
+	case .Instance, .InstanceOf, .InstanceIndex, .Instanced:
+		return "instances"
+	case .ParamArray:
+		if n.count[1] == LIGHTS_3D_ARRAY do return "lights_3d (the world lights its materials itself)"
+	}
+	for i in 0 ..< n.nargs {
+		if why := world_unsupported(n.args[i], seen); why != "" do return why
+	}
+	return ""
+}
+
+// Compiles a look for the 3D world's materials: a function of the point on a face in look units
+// (y down, as everywhere in looks), its constants baked in, its slots read from the material's
+// blocks (world.glsl's LOOK_BLOCK). Put together with others by world_source. Everything is
+// allocated with `allocator`.
+world_function :: proc(
+	root: Expr,
+	size := [2]f32{160, 160},
+	allocator := context.allocator,
+) -> (
+	f: WorldFunction,
+) {
+	context.allocator = context.temp_allocator
+	f.size = size
+	r := to_node(root)
+	seen: map[^Node]bool
+	if why := world_unsupported(r, &seen); why != "" {
+		f.error = strings.clone(why, allocator)
+		return
+	}
+	w := walk_tree(r, true)
+	if w.data_size > 0 {
+		f.error = strings.clone("data_array (a material has no texture)", allocator)
+		return
+	}
+	g := Gen {
+		w      = &w,
+		layer  = -1,
+		layer2 = -1,
+	}
+	strings.builder_init(&g.funcs)
+	locals: Locals
+	strings.builder_init(&locals.sb)
+	value := emit_local(&g, &locals, r)
+	to_rgba := [Type]string {
+		.Float = "vec4(vec3(%s), 1.0)",
+		.Vec2  = "vec4(%s, 0.0, 1.0)",
+		.Vec4  = "%s",
+	}
+	code := fmt.tprintf(
+		"%svec4 color(vec2 p) {{\n%s\treturn %s;\n}}\n",
+		strings.to_string(g.funcs),
+		strings.to_string(locals.sb),
+		fmt.tprintf(to_rgba[r.type], value),
+	)
+	f.code = strings.clone(code, allocator)
+	f.defaults = make([]f32, len(w.values), allocator)
+	copy(f.defaults, w.values[:])
+	f.params = make([]ParamSlot, len(w.named), allocator)
+	for s, i in w.named {
+		f.params[i] = s
+		f.params[i].name = strings.clone(s.name, allocator)
+	}
+	f.animated = g.animated
+	return
+}
+
+// The 3D world's include of its materials' looks (world_function's): world.glsl, the prelude,
+// each look in a namespace of its own (look_<i>) and `vec4 look_color(int index, vec2 p)`, the
+// color of look `index` at p (magenta for an index it doesn't have), which sets the look's size
+// first. The macros that stand in for the screen's inputs are undefined at the end.
+world_source :: proc(looks: []WorldFunction, allocator := context.allocator) -> string {
+	sb := strings.builder_make(allocator)
+	strings.write_string(&sb, WORLD_HEADER)
+	strings.write_string(&sb, PRELUDE)
+	for f, i in looks {
+		fmt.sbprintf(&sb, "namespace look_%d {{\n%s}}\n", i, f.code)
+	}
+	strings.write_string(&sb, "vec4 look_color(int index, vec2 p) {\n")
+	for f, i in looks {
+		fmt.sbprintf(
+			&sb,
+			"\tif (index == %d) {{ u_size = %s; u_extent = u_size; return look_%d::color(p); }}\n",
+			i,
+			literal({f.size.x, f.size.y, 0, 0}, .Vec2),
+			i,
+		)
+	}
+	strings.write_string(&sb, "\treturn vec4(1.0, 0.0, 1.0, 1.0);\n}\n")
+	strings.write_string(
+		&sb,
+		"#undef u_p\n#undef gl_SampleMask\n#undef dFdxFine\n#undef dFdyFine\n#undef texelFetch\n",
+	)
+	return strings.to_string(sb)
+}
+
 // What the shader cache needs from a look, without generating any GLSL: a key for its
 // structure (equal keys mean identical generated shaders) and the initial values of its
 // parameter slots, laid out exactly as compile lays them out.

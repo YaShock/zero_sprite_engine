@@ -159,6 +159,7 @@ check_presets :: proc() -> bool {
 	}
 	fmt.println("ok   glsl library")
 	all_ok := check_world_shaders()
+	if !check_world_looks() do all_ok = false
 	if !check_surfaces() do all_ok = false
 	for path in app.presets {
 		data, err := os.read_entire_file(path, context.temp_allocator)
@@ -194,6 +195,66 @@ check_presets :: proc() -> bool {
 		eng.delete_material(m)
 	}
 	return all_ok
+}
+
+// The world materials' looks (src/shared/looks): each compiled for the world
+// (fx.world_function), all of them into the 3D world's scene_faces_look, as a scene wearing them
+// all would have it
+WORLD_LOOKS :: "src/shared/looks"
+check_world_looks :: proc() -> bool {
+	entries, err := os.read_all_directory_by_path(WORLD_LOOKS, context.temp_allocator)
+	if err != nil {
+		fmt.eprintln("FAIL", WORLD_LOOKS, err)
+		return false
+	}
+	looks := make([dynamic]fx.WorldFunction, context.temp_allocator)
+	names := make([dynamic]string, context.temp_allocator)
+	ok := true
+	for e in entries {
+		if filepath.ext(e.name) != ".look" do continue
+		data, rerr := os.read_entire_file(e.fullpath, context.temp_allocator)
+		if rerr != nil {
+			fmt.eprintln("FAIL", e.fullpath, rerr)
+			ok = false
+			continue
+		}
+		script, script_err, parsed := fx.parse_script(string(data))
+		if !parsed {
+			fmt.eprintf(
+				"FAIL %s:%d:%d: %s\n",
+				e.name,
+				script_err.line,
+				script_err.col,
+				script_err.message,
+			)
+			ok = false
+			continue
+		}
+		look := fx.world_function(script.look, script.size, context.temp_allocator)
+		if look.error != "" {
+			fmt.eprintf("FAIL %s: not a world material: %s\n", e.name, look.error)
+			ok = false
+			continue
+		}
+		append(&looks, look)
+		append(&names, e.name)
+	}
+	if len(looks) == 0 do return ok
+	start := time.now()
+	folder := world.generated_folder(
+		"looks.slang",
+		fx.world_source(looks[:], context.temp_allocator),
+	)
+	if log := world.check_shader("scene_faces_look.spv", folder); log != "" {
+		fmt.eprintf("FAIL world looks (%s)\n%s", WORLD_LOOKS, log)
+		return false
+	}
+	fmt.printfln(
+		"ok   world looks      %s in scene_faces_look (%.1f s)",
+		strings.join(names[:], ", ", context.temp_allocator),
+		time.duration_seconds(time.since(start)),
+	)
+	return ok
 }
 
 // Compiles every shader of the 3D world (src/world/shaders, Slang), as the world's programs do,

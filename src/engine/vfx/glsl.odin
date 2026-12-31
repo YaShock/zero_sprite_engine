@@ -19,6 +19,10 @@ VERTEX_INSTANCED_SHADER :: #load("glsl/vertex_instanced.glsl", string)
 @(private)
 PRELUDE :: #load("glsl/prelude.glsl", string)
 
+// What the prelude reads, for looks compiled as the 3D world's materials (world_source).
+@(private)
+WORLD_HEADER :: #load("glsl/world.glsl", string)
+
 // The sphere tracing and normal written for each shape a look evaluates (emit_shape).
 @(private)
 SHAPE_TEMPLATE :: #load("glsl/shape.glsl", string)

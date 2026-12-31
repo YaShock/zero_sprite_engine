@@ -17,6 +17,13 @@ Material_Surface :: struct {
 
 SETTS_KIND :: 19
 
+// A material whose surface is a vfx look (the world's scene_faces_look; a scene material's
+// "look", src/world/scene/looks.odin), its blocks:
+//   [0] LOOK_KIND, the look's number (scene.looks), look units a metre, a hash of its code
+//   [1] the material's colour (linear rgb), which the look's colour goes over by its alpha
+//   [2..] the look's slots (vfx.world_function's defaults, with the material's "set" over them)
+LOOK_KIND :: 30
+
 // 1, 2, 3: solid surfaces (cut from a block: any shape, by the place in it); from 11 on: face surfaces
 // (laid on a face; a round shape's side unrolled into one)
 surface_kind :: proc(pattern: string) -> f32 {

@@ -6,6 +6,7 @@
 //   under     a knob's planks, the bars' wood: the material whose colour (and surface) lies under it
 //   ground    the surface under it, if not under's (the bars' glass)
 //   mirror    a knob on the left
+//   look      a vfx look in place of a library surface, with its scale and set (looks.odin)
 // The surfaces' blocks go after the materials (gpu.odin's materials_pack, a material's first block
 // in its e1's bits 16..30), in one layout (shared/surface's surface_blocks), read by scene_shade
 // (solid surfaces: char, rock) and shared/surface/faces.glsl (face surfaces: all the rest):
@@ -135,6 +136,11 @@ material_look :: proc(
 			fmt.eprintfln("scene: %s: material %s has no colour (scene or look): grey", filepath.base(path), name)
 		}
 	}
+	if "look" in e { 	// a vfx look (looks.odin)
+		b.blocks = look_blocks(s, path, e, name, m.albedo)
+		b.mean = shade.linear(m.albedo)
+		return
+	}
 	data, set, read := surface_read(s, path, e)
 	if !read do return
 	uc, known := material_colour(from, entries, under)
@@ -220,7 +226,7 @@ scene_surfaces :: proc(s: ^Scene, data: []byte) {
 	entries := root["materials"].(json.Object) or_else nil
 	for name, e in entries {
 		o := e.(json.Object) or_else nil
-		if o != nil && "surface" in o do material_apply(s, s.path, entries, name)
+		if o != nil && ("surface" in o || "look" in o) do material_apply(s, s.path, entries, name)
 	}
 }
 
@@ -231,9 +237,13 @@ face_material :: proc(s: ^Scene, name: string) -> bool {
 }
 
 // Which programs a scene's face surfaces need (each run only where there is one): the houses' (scene_faces), basalt or banners
-// (scene_faces_rock); and whether there is a banner
+// (scene_faces_rock), looks (scene_faces_look); and whether there is a banner
 has_house_faces :: proc(s: ^Scene) -> bool {
-	for _, b in s.surfaces do if b.blocks[0].x > 10 && b.blocks[0].x != surface.BASALT_KIND && b.blocks[0].x != surface.BANNER_KIND do return true
+	for _, b in s.surfaces do if b.blocks[0].x > 10 && b.blocks[0].x != surface.BASALT_KIND && b.blocks[0].x != surface.BANNER_KIND && b.blocks[0].x != surface.LOOK_KIND do return true
+	return false
+}
+has_looks :: proc(s: ^Scene) -> bool { 	// (scene_faces_look)
+	for _, b in s.surfaces do if b.blocks[0].x == surface.LOOK_KIND do return true
 	return false
 }
 has_fieldstone :: proc(s: ^Scene) -> bool { 	// (scene_faces_stone: over the pixels scene_faces lists)

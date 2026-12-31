@@ -10,7 +10,58 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Draw the 3D world's face surfaces in looks and the editor
+## Draw vfx looks as materials of the 3D world, in a pass of their own
+
+Part 2 of step 5 of "Merging NME" in `docs/3D_TRANSITION.md`: looks as world materials.
+
+- Scenes: a material entry (scene or house file) can wear a look script in place of a library surface: `"look"` (a name in `src/shared/looks`, or a `.look` file from the file's folder), `"scale"` (look units a metre, 100) and `"set"` (its params: numbers, lists or `"#rrggbb"`), read by `src/world/scene/looks.odin`. Its blocks are a new kind, `surface.LOOK_KIND` (30): the look's number in the scene, the scale, a hash of its code (the far pictures' store tells looks apart by it), the material's colour, then the look's slots. The look file is noted for reloads. `src/shared/looks/brick.look` is the first: running-bond bricks in mortar, albedo only.
+- Look language: `world_function(look, size)` compiles a look into a function of the point on a face, `vec4 color(vec2 p)`, constants baked in, its slots read through `LOOK_BLOCK(i)`; it turns down looks that need what a material doesn't have (depth, `lit_scene`, `layer_sample`, the camera nodes, the engine's 3D scene, `library_surface`, instances, `lights_3d`, data arrays). `world_source` writes a scene's looks into one Slang include: `glsl/world.glsl` (the screen header's uniforms as statics the caller sets; derivatives, textures and the sample mask stubbed by macros, undefined at the end), the prelude unchanged, each look in a namespace of its own and `look_color(index, p)`. Every other look's source is unchanged.
+- World: `gpu.generated_folder` writes a generated file into a folder of the cache named by its hash, given to Slang as an include path (`compute_create`'s `include`, part of the SPIR-V's key, so a scene's looks compile once); `GENERATED_SOURCES` are left out of `all_shader_files`, and `check_shader` compiles one with a folder. The new pass `scene_faces_look.slang` runs after `scene_faces` where a scene has looks: per pixel of a look material, the point on the face as the face surfaces find it (x along the face, y up it, in the prototype's frame; a ball's or capsule's side unrolled), the look evaluated with the pixel's footprint as its pixel size, and its albedo (the look's sRGB colors over the material's colour by alpha) with the material's roughness written into `faces`, which `scene_shade` lights. The far pictures' painter runs it too. Not yet: relief, the ground, and the bounce light and far pictures' flat colours, which take the material's own colour.
+- Town: `TOWN=bricks` (`scenes/town_looks.json`, the town by day) dresses the courtyard walls in `brick.look`. The pass costs 0.63 ms of GPU time a frame at 1600×900 with the wall over about half the frame (`scene_faces` 0.46 ms in the same frame).
+- Editor: `--check` compiles every look of `src/shared/looks` into `scene_faces_look` (0.3 s). All 13 editor presets that don't read the camera compile into one include too (checked once, not kept).
+- Frames: scenes without looks are unchanged: town's houses by day differ from the previous build's no more than two runs of that build differ from each other (0.27 against 0.28 levels on average). Every demo, tool and the editor type-check, also for Windows.
+- Performance: no demo draws differently. The first new run matches the first old one within 4% on every GPU column (Breakout 0.93 against 0.97 ms, Galcon 0.91 against 0.94, Light Room 3.69 against 3.74, the stress test 2.54 against 2.60, AlgoGame 2.14 against 2.08, town 2.71 against 2.69); the second new run was at a low GPU clock (Galcon 2.61 ms, Breakout 2.27, the stress test 4.96, AlgoGame 3.80) and the second old one partly (Light Room 5.16, town 3.50), which makes the 2D demos' GPU columns 27–86% slower and their FPS a few percent lower, and town's and Light Room's slightly faster. Town's startup +35% is the first new run painting its far pictures again (4.2 s): the store's key holds a hash of `picture_paint.odin`, which this change edits; the second new run read them from the store (5.4 s).
+
+Measured alternately with b18e5f2 in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 76.5 | 13.08 / 17.27 / 27.37 | 1 | 1.60 | 96% | 34 | 0 (36 from manifest in 6 ms) |
+| Tower defense | 59.5 | 16.71 / 18.86 / 26.11 | 0 | 0.60 | 88% | 44 | 0 (42 from manifest in 8 ms) |
+| Galcon | 56.8 | 17.70 / 21.30 / 31.47 | 0 | 1.76 | 90% | 31 | 0 (29 from manifest in 4 ms) |
+| AlgoGame | 49.6 | 20.34 / 27.08 / 35.86 | 0 | 2.97 | 96% | 61 | 0 (24 from manifest in 4 ms) |
+| Light Room | 38.8 | 25.85 / 34.51 / 51.02 | 0 | 4.36 | 98% | 203 | 0 (37 from manifest in 18 ms) |
+| Town | 56.0 | 16.95 / 29.18 / 40.90 | 5 | 2.70 | 147% | 7507 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.83 ms, `brick_look` 0.61 ms; Tower defense: `terrain_look` 0.15 ms, `enemy_look` 0.12 ms; Galcon: `space_look` 1.25 ms, `planet_look` 0.42 ms; AlgoGame: `unless_hidden` 0.61 ms, `jelly_look` 0.58 ms, `light_splats_look` 0.55 ms; Light Room: `surface_buffer_look` 0.94 ms, `room_look` 0.62 ms, `object_gbuffer_look` 0.53 ms; Town: `land` 0.77 ms, `scene_shade_land` 0.44 ms, `upscale_blend` 0.22 ms.
+
+Stress test, the average of two runs (step5b-old-1, step5b-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 11.7 | 20.7 (21.6) | 28.2 (27.0) |
+| 2. animated | 800 | 11.7 | 25.4 (25.6) | 29.1 (30.6) |
+| 3. movers and lights | 1,160 | 7.4 | 28.8 (27.5) | 33.6 (31.0) |
+| 4. spawn churn | 1,160 | 0 | 30.2 (27.0) | 37.4 (35.3) |
+| 5. double load | 1,860 | 17.9 | 32.6 (28.8) | 38.6 (34.7) |
+
+Over the whole run: draw calls per frame 604 → 595 on Vulkan; GPU 2.56 → 3.75 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 77.0 → 76.5 (-1%) | 1.14 → 1.60 (+40%) | 0.126 → 0.123 (-2%) | 0.225 → 0.244 (+9%) | 11.77 → 11.90 (+1%) | 32 → 34 (+6%) |
+| Tower defense | 58.6 → 59.5 (+2%) | 0.45 → 0.60 (+35%) | 0.052 → 0.053 (+3%) | 0.298 → 0.309 (+4%) | 14.17 → 14.08 (-1%) | 46 → 44 (-5%) |
+| Galcon | 59.0 → 56.8 (-4%) | 0.95 → 1.76 (+86%) | 0.137 → 0.135 (-1%) | 0.373 → 0.374 | 14.59 → 15.02 (+3%) | 33 → 31 (-4%) |
+| Stress test | 38.3 → 37.0 (-4%) | 2.56 → 3.75 (+46%) | 0.320 → 0.304 (-5%) | 1.790 → 1.776 (-1%) | 23.24 → 24.30 (+5%) | 70 → 68 (-3%) |
+| AlgoGame | 52.8 → 49.6 (-6%) | 2.33 → 2.97 (+27%) | 1.887 → 1.921 (+2%) | 0.845 → 0.934 (+11%) | 15.22 → 16.33 (+7%) | 58 → 61 (+4%) |
+| Light Room | 38.5 → 38.8 (+1%) | 4.45 → 4.36 (-2%) | 0.637 → 0.631 (-1%) | 0.620 → 0.602 (-3%) | 24.00 → 23.80 (-1%) | 199 → 203 (+2%) |
+| Town | 57.0 → 56.0 (-2%) | 3.10 → 2.70 (-13%) | 0.859 → 0.889 (+3%) | 0.166 → 0.158 (-5%) | 16.23 → 16.50 (+2%) | 5544 → 7507 (+35%) |
+
+## b18e5f2 — Draw the 3D world's face surfaces in looks and the editor
 
 Part 1 of step 5 of "Merging NME" in `docs/3D_TRANSITION.md` (step 5 is now three parts: surfaces in looks, looks as world materials, shapes as world objects).
 

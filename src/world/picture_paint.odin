@@ -23,6 +23,7 @@ Picture_Painter :: struct {
 Picture_Desk :: struct {
 	vis, faces, list:       eng.Buffer,
 	faces_pass, stone_pass: eng.Compute,
+	look_pass:              eng.Compute, // (the world's has looks)
 }
 
 @(private)
@@ -42,6 +43,7 @@ desk_open :: proc(w: ^World, p: ^Picture_Desk) {
 	}
 	p.faces_pass = eng.compute_create(g, "scene_faces", reads, size_of(Push))
 	if w.stone_pass.pipeline != 0 do p.stone_pass = eng.compute_create(g, "scene_faces_stone", []eng.Binding{reads[0], reads[1], reads[2], reads[3], reads[4], reads[5], &p.list}, size_of(Push))
+	if w.look_pass.pipeline != 0 do p.look_pass = eng.compute_create(g, "scene_faces_look", reads[:6], size_of(Push), w.looks_folder)
 }
 
 @(private)
@@ -50,6 +52,7 @@ painter_close :: proc(p: ^Picture_Painter) {
 	for &k in p.desks do if k.faces_pass.pipeline != 0 {
 		eng.compute_destroy(g, &k.faces_pass)
 		if k.stone_pass.pipeline != 0 do eng.compute_destroy(g, &k.stone_pass)
+		if k.look_pass.pipeline != 0 do eng.compute_destroy(g, &k.look_pass)
 		for b in ([]^eng.Buffer{&k.vis, &k.faces, &k.list}) do eng.buffer_destroy(g, b)
 	}
 }
@@ -124,6 +127,7 @@ picture_paint :: proc(
 	sync.mutex_lock(&p.lock)
 	eng.compute_once(g, &desk.faces_pass, {u32(v.w + 7) / 8, u32(v.h + 7) / 8, 1}, &push)
 	if desk.stone_pass.pipeline != 0 && list[7] > 0 do eng.compute_once(g, &desk.stone_pass, {(list[7] + 63) / 64, 1, 1}, &push)
+	if desk.look_pass.pipeline != 0 do eng.compute_once(g, &desk.look_pass, {u32(v.w + 7) / 8, u32(v.h + 7) / 8, 1}, &push)
 	sync.mutex_unlock(&p.lock)
 	back := linalg.transpose(turn)
 	for q, i in v.rays {
