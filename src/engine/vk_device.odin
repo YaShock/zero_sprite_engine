@@ -1450,11 +1450,16 @@ vk_ensure_rendering :: proc(clear: Maybe([4]f32) = nil) {
 	depth: vk.RenderingAttachmentInfo
 	if vkx.depth {
 		if img.depth == 0 {
+			// Sampled too where it isn't multisampled, by a temporal layer (TEMPORAL_SHADER)
+			usage: vk.ImageUsageFlags = {.DEPTH_STENCIL_ATTACHMENT}
+			if img.samples <= 1 {
+				usage += {.SAMPLED}
+			}
 			depth := vk_create_image(
 				img.width,
 				img.height,
 				VK_DEPTH_FORMAT,
-				{.DEPTH_STENCIL_ATTACHMENT},
+				usage,
 				.Nearest,
 				img.samples,
 			)
@@ -1614,6 +1619,13 @@ vk_begin_image_shader :: proc(shader: ImageShader, params: ImageShaderParams) {
 vk_end_image_shader :: proc() {
 	vk_flush()
 	vkx.image_shader = .None
+}
+
+// The screen's depth image, if a depth layer drew into it since it was last cleared (else 0)
+@(private)
+vk_screen_depth :: proc() -> i32 {
+	img := vkx.images[vkx.screen - 1]
+	return img.depth if !img.stale else 0
 }
 
 // A rectangle of the screen (x, y from its bottom left corner) into a target of its size

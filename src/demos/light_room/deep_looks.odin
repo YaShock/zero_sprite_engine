@@ -145,7 +145,7 @@ ceiling_left :: proc(x, z, aa: ^fx.Node) -> ^fx.Node {
 	)
 }
 
-cave_look :: proc() -> ^fx.Node {
+cave_look :: proc(depth := false) -> ^fx.Node {
 	ray := camera_ray()
 	hit := room_hit(ray)
 	face, ahead := hit.face, hit.ahead
@@ -177,7 +177,13 @@ cave_look :: proc() -> ^fx.Node {
 		fx.gate(solid, fx.mul(cave_face(ray, hit), solid)),
 		fx.gate(bed, fx.mul(seabed(ray, t_bed), bed)),
 	)
-	return fx.add(seen, fx.mul(W1, fx.add(solid, bed)))
+	color := fx.add(seen, fx.mul(W1, fx.add(solid, bed)))
+	if !depth {
+		return color
+	}
+	// Where the ray meets the rock, or the seabed (or far off), for the temporal layer; all
+	// of the pixel counts as covered, whatever it lets through
+	return fx.depth(color, fx.mix(fx.min(t_bed, 1e3), hit.exit, fx.step(0.5, solid)), 1)
 }
 
 // The light every face of the cave gets without the plants' lights: the water's from above

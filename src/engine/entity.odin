@@ -94,6 +94,9 @@ Layer :: struct {
 	linear:     bool, // below a tone map: its images are half-float
 	history:    bool, // a buffer that keeps its previous frame's image (set_layer_history)
 	previous:   RenderTarget, // that image: the one `image` was last frame, swapped every frame
+	temporal:   bool, // the screen so far, blended with its history (set_layer_temporal); its history is `image` and `previous`
+	weight:     f32, // the temporal layer's: how much of each frame goes into the history
+	hard:       bool, // below a temporal layer: its vfx.depth looks have hard edges
 }
 
 @(private)
@@ -104,6 +107,7 @@ Scene :: struct {
 	layers:   [dynamic]Layer,
 	next_id:  int,
 	tone_map: int, // the tone map's layer (set_layer_tone_map), -1 if none
+	temporal: int, // the temporal layer (set_layer_temporal), -1 if none
 }
 
 @(private)
@@ -113,6 +117,7 @@ scene: Scene
 init_scene :: proc(num_layers: int) {
 	scene.layers = make([dynamic]Layer, max(num_layers, 1))
 	scene.tone_map = -1
+	scene.temporal = -1
 }
 
 // Draws the layer's entities ordered by the bottom edge of their logical size, so that in
@@ -185,6 +190,14 @@ set_layer_samples :: proc(z_index: int, samples: int) {
 	}
 }
 
+// Whether a depth layer's vfx.depth looks come out right in whatever order they're drawn:
+// it is multisampled (set_layer_samples) or below a temporal layer (set_layer_temporal),
+// so it needs no sorting for them
+layer_any_order :: proc(z_index: int) -> bool {
+	layer := &scene.layers[z_index]
+	return layer.depth && (layer.samples > 1 || layer.hard)
+}
+
 // The samples per pixel a layer is drawn with (set_layer_samples; 1 if it isn't
 // multisampled, or the GPU can't)
 layer_samples :: proc(z_index: int) -> int {
@@ -252,6 +265,47 @@ set_layer_tone_map :: proc(z_index: int, exposure: f32 = 1) {
 	gfx_set_screen_float(true)
 }
 
+// Makes a layer temporal anti-aliasing, for 3D looks: from the next frame, every 3D camera
+// moves by a different fraction of a pixel each frame (a Halton sequence over 8 frames), and
+// where the layer comes in the drawing order the screen as drawn so far is blended with what
+// the layer made of the last frame, moved to where each pixel's point was then, `weight` of
+// this frame to the rest from the history; so edges and fine detail, sampled at a different
+// place each frame, add up over the frames as if each pixel were sampled 1 / weight times.
+// Where each pixel's point lies comes from the screen's depth image, along the ray of the
+// layer's camera (set_layer_camera): looks that cover the screen should write depth there
+// (vfx.depth, on depth layers drawn into the screen, set_layer_depth); where none did, the
+// point counts as far away. The history is kept within what the pixel's neighbors show this
+// frame, so what moved on its own (which the depth can't tell) leaves no trail. Depth layers
+// below it get hard edges: a vfx.depth look covers a pixel if it covers half of it, so their
+// edges come out right in any order, as on multisampled layers (layer_any_order). The
+// layer's own entities are not drawn. Put it below the tone map, if there is one, so that
+// it blends linear light.
+set_layer_temporal :: proc(z_index: int, weight: f32 = 0.1) {
+	assert(scene.temporal < 0 || scene.temporal == z_index, "only one layer can be temporal")
+	scene.temporal = z_index
+	scene.layers[z_index].temporal = true
+	scene.layers[z_index].weight = clamp(weight, 0.01, 1)
+	for &layer in scene.layers[:z_index] {
+		layer.hard = true
+	}
+}
+
+// The camera jitter of frame `frame` (set_layer_temporal), in virtual units: points of the
+// Halton sequence of bases 2 and 3, in turn, each within a pixel of the center
+@(private)
+temporal_jitter :: proc(frame: int, scale: f32) -> Vector2 {
+	halton :: proc(i, base: int) -> f32 {
+		f, r := f32(1), f32(0)
+		for i := i; i > 0; i /= base {
+			f /= f32(base)
+			r += f * f32(i % base)
+		}
+		return r
+	}
+	i := frame % 8 + 1
+	return (Vector2{halton(i, 2), halton(i, 3)} - 0.5) / scale
+}
+
 // The tone map's exposure (set_layer_tone_map): what linear light is multiplied by before
 // the curve, e.g. lower when more lights are on, to keep a scene about as bright
 set_exposure :: proc(exposure: f32) {
@@ -278,7 +332,8 @@ render_layer_images :: proc(camera: Camera2D) {
 	for &layer, z in scene.layers {
 		if (layer.divisor <= 1 && layer.samples <= 1 && !layer.buffer) ||
 		   layer.bloom ||
-		   layer.tone_map {
+		   layer.tone_map ||
+		   layer.temporal {
 			continue
 		}
 		// A layer with nothing visible would only add a cleared image
@@ -343,11 +398,11 @@ render_layer_images :: proc(camera: Camera2D) {
 			zoom   = camera.zoom / div,
 		}
 		gfx_begin_mode2d(small)
-		engine.px_factor = div
+		engine.px_factor, engine.hard_edges = div, layer.hard
 		begin_batching(&scene_batcher)
 		batch_layer(&scene_batcher, z)
 		flush_batches()
-		engine.px_factor = 1
+		engine.px_factor, engine.hard_edges = 1, false
 		gfx_end_mode2d()
 		gfx_end_target()
 		if target.id != layer.image.id {
@@ -463,30 +518,34 @@ draw_bloom :: proc(layer: ^Layer, camera: Camera2D) {
 }
 
 // A tone map layer (set_layer_tone_map), drawn in the scene's camera mode: copies the screen
-// so far and draws it back over itself through TONE_MAP_SHADER
+// so far and draws it back over itself through TONE_MAP_SHADER; or draws `source` instead,
+// an image of the screen so far (a temporal layer's result, draw_temporal)
 @(private)
-draw_tone_map :: proc(layer: ^Layer, camera: Camera2D) {
+draw_tone_map :: proc(layer: ^Layer, camera: Camera2D, source: Texture = {}) {
 	vp := engine.viewport
 	w, h := i32(engine.width * vp.scale), i32(engine.height * vp.scale)
-	if layer.capture.id == 0 ||
-	   layer.capture.texture.width != w ||
-	   layer.capture.texture.height != h {
-		if layer.capture.id != 0 {
-			gfx_unload_target(layer.capture)
-		}
-		layer.capture = gfx_load_target(w, h, true)
-	}
 	gfx_end_mode2d()
 	gfx_end_scissor()
 	gfx_flush()
 	_, render_h := gfx_render_size()
 	x0, y0 := i32(vp.offset.x), render_h - i32(vp.offset.y) - h
-	gfx_copy_screen(layer.capture, x0, y0, w, h)
+	texture := source
+	if texture.id == 0 {
+		if layer.capture.id == 0 ||
+		   layer.capture.texture.width != w ||
+		   layer.capture.texture.height != h {
+			if layer.capture.id != 0 {
+				gfx_unload_target(layer.capture)
+			}
+			layer.capture = gfx_load_target(w, h, true)
+		}
+		gfx_copy_screen(layer.capture, x0, y0, w, h)
+		texture = layer.capture.texture
+	}
 	gfx_begin_scissor(x0, i32(vp.offset.y), w, h)
 	gfx_begin_mode2d(camera)
 	gfx_color_blend(false) // replace
 	gfx_begin_image_shader(.ToneMap, {exposure = layer.exposure})
-	texture := layer.capture.texture
 	gfx_draw_texture_pro(
 		texture,
 		{0, 0, f32(texture.width), -f32(texture.height)}, // targets are upside down
@@ -496,6 +555,63 @@ draw_tone_map :: proc(layer: ^Layer, camera: Camera2D) {
 		WHITE,
 	)
 	gfx_end_image_shader()
+	gfx_color_blend(true)
+	gpu_timer.dirty = true
+}
+
+// A temporal layer (set_layer_temporal), drawn in the scene's camera mode: blends the screen
+// so far with the history into the history's other image (TEMPORAL_SHADER), which becomes
+// the history, and draws that back over the screen (with `draw_back`; else a tone map
+// right after it reads it)
+@(private)
+draw_temporal :: proc(layer: ^Layer, camera: Camera2D, draw_back: bool) {
+	vp := engine.viewport
+	w, h := i32(engine.width * vp.scale), i32(engine.height * vp.scale)
+	// Last frame's result becomes the history, and is drawn over; none at first or after the
+	// window changed size
+	layer.image, layer.previous = layer.previous, layer.image
+	fresh := false
+	for target in ([2]^RenderTarget{&layer.image, &layer.previous}) {
+		if target.id == 0 || target.texture.width != w || target.texture.height != h {
+			if target.id != 0 {
+				gfx_unload_target(target^)
+			}
+			target^ = gfx_load_target(w, h, gfx_screen_float())
+			fresh = true
+		}
+	}
+	gfx_end_mode2d()
+	gfx_end_scissor()
+	gfx_flush()
+	_, render_h := gfx_render_size()
+	x0, y0 := i32(vp.offset.x), render_h - i32(vp.offset.y) - h
+	gfx_begin_target(layer.image)
+	gfx_color_blend(false) // replace
+	gfx_begin_image_shader(
+		.Temporal,
+		{
+			jitter = engine.jitter,
+			previous = engine.last_jitter,
+			weight = 1 if fresh || !engine.previous_set else layer.weight,
+			camera = layer.camera,
+			origin = {f32(x0), f32(y0)},
+			scale = vp.scale,
+			history = layer.previous.texture.id,
+			depth = gfx_screen_depth(),
+		},
+	)
+	// The shader reads the screen itself, from `origin` on (TEMPORAL_SHADER)
+	source := Rectangle{0, 0, f32(w), -f32(h)} // targets are upside down
+	gfx_draw_texture_pro(gfx_screen_texture(), source, {0, 0, f32(w), f32(h)}, {}, 0, WHITE)
+	gfx_end_image_shader()
+	gfx_end_target()
+	// Back to the screen
+	gfx_begin_scissor(x0, i32(vp.offset.y), w, h)
+	gfx_begin_mode2d(camera)
+	if draw_back {
+		texture := layer.image.texture
+		gfx_draw_texture_pro(texture, source, {0, 0, engine.width, engine.height}, {}, 0, WHITE)
+	}
 	gfx_color_blend(true)
 	gpu_timer.dirty = true
 }
@@ -658,10 +774,18 @@ remove_expired_entities :: proc() {
 @(private)
 render_entities :: proc(camera: Camera2D) {
 	begin_batching(&scene_batcher)
+	engine.hard_edges = scene.temporal >= 0 // until the temporal layer
 	for &layer, z in scene.layers {
 		switch {
 		case layer.buffer:
 		// Only read by looks
+		case layer.temporal:
+			// Works on the screen as drawn so far; a tone map right after it reads its result
+			// instead of the screen
+			flush_batches()
+			engine.hard_edges = false
+			draw_temporal(&layer, camera, scene.tone_map != z + 1)
+			begin_batching(&scene_batcher)
 		case layer.bloom:
 			// Works on the screen as drawn so far
 			flush_batches()
@@ -670,7 +794,11 @@ render_entities :: proc(camera: Camera2D) {
 		case layer.tone_map:
 			// The same
 			flush_batches()
-			draw_tone_map(&layer, camera)
+			source: Texture
+			if scene.temporal >= 0 && scene.temporal == z - 1 {
+				source = scene.layers[z - 1].image.texture
+			}
+			draw_tone_map(&layer, camera, source)
 			begin_batching(&scene_batcher)
 		case layer.divisor > 1 || layer.samples > 1:
 			// Drawn before the frame (render_layer_images); it covers the whole screen, so
@@ -685,6 +813,7 @@ render_entities :: proc(camera: Camera2D) {
 		}
 	}
 	flush_batches()
+	engine.hard_edges = false
 }
 
 // Draws what was batched since begin_batching.
@@ -720,9 +849,10 @@ batch_layer :: proc(b: ^Batcher, z: int) {
 					scene.entities[b].sort_key \
 				)},
 		)
-		if layer.depth && layer.samples > 1 {
+		if layer_any_order(z) {
 			// The looks that write depth first: their edges come out right in any order
-			// (set_layer_samples), and the rest, back to front, show what lies behind them
+			// (set_layer_samples, set_layer_temporal), and the rest, back to front, show what
+			// lies behind them
 			slice.stable_sort_by(
 				ids,
 				proc(a, b: int) -> bool {return writes_depth(a) && !writes_depth(b)},

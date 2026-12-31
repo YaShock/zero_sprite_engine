@@ -13,6 +13,16 @@ FRAGMENT_HEADER_VK :: #load("glsl/header_vk.glsl", string)
 
 VERTEX_SHADER_VK :: #load("glsl/vertex_vk.glsl", string)
 
+// The Frame block of header_vk.glsl (the scene lights, 3D cameras and 3D lights, the previous
+// frame's cameras and the frame), for the engine's own shaders that read it
+frame_block_glsl :: proc() -> string {
+	header := FRAGMENT_HEADER_VK
+	from := strings.index(header, "const int MAX_LIGHTS")
+	end := "vec4 u_frame;\n};"
+	to := from + strings.index(header[from:], end) + len(end)
+	return header[from:to]
+}
+
 VERTEX_INSTANCED_SHADER_VK :: #load("glsl/vertex_instanced_vk.glsl", string)
 
 // INSTANCED_HEADER with the locations of vertex_instanced_vk.glsl's outputs; u_instances is

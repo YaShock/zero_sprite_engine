@@ -269,7 +269,9 @@ camera_uniforms :: proc() -> (u: [MAX_CAMERAS * 4][4]f32) {
 		if c.focal == 0 {
 			continue // never set
 		}
-		a := c.fwd * c.focal - c.right * c.center.x + c.up * c.center.y
+		// Moved by the frame's jitter under a temporal layer (set_layer_temporal)
+		center := c.center + engine.jitter
+		a := c.fwd * c.focal - c.right * center.x + c.up * center.y
 		u[i * 4 + 0] = {c.pos.x, c.pos.y, c.pos.z, 1 / c.focal}
 		u[i * 4 + 1] = {a.x, a.y, a.z, 0}
 		u[i * 4 + 2] = {c.right.x, c.right.y, c.right.z, 0}

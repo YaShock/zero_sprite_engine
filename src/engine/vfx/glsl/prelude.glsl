@@ -73,10 +73,12 @@ vec2 sample_offset(int n, int s) {
 // pixel keeps its weight. Those samples get the color as if the look covered the whole
 // pixel (its alpha, and its rgb when premultiplied, divided by the coverage), so resolving
 // the image gives the edge back, and depth decides per sample which look shows: edges come
-// out right in any order. Elsewhere the color stays as it is.
+// out right in any order. With hard edges (u_hard, below a temporal layer, whose jittered
+// frames add up to the edge) a pixel is the look's sample if the look covers half of it or
+// more, and none of it otherwise. Elsewhere the color stays as it is.
 vec4 cover_samples(vec4 color, float coverage) {
 	int n = u_samples;
-	if (n <= 1) {
+	if (n <= 1 && u_hard == 0) {
 		gl_SampleMask[0] = -1;
 		return color;
 	}

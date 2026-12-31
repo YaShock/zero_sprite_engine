@@ -10,7 +10,50 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Trace Light Room's object shadows from a half-resolution G-buffer
+## Anti-alias Light Room over time instead of multisampling
+
+The engine gains temporal anti-aliasing (phase 3 of `docs/3D_TRANSITION.md`, blocker 9), and Light Room uses it in place of 8× multisampling of its objects' and reflection's layers.
+
+- Engine: `set_layer_temporal(z, weight = 0.1)`. From then on every 3D camera moves by a sub-pixel jitter each frame (`temporal_jitter`: Halton points of bases 2 and 3 over 8 frames, added to the camera's screen center in `camera_uniforms`), and at the layer `draw_temporal` blends the screen drawn so far with the layer's history (two half-float images, swapped every frame) through `TEMPORAL_SHADER` (`vk_draw.odin`, image shader `.Temporal`). It reads the screen image itself (no copy), finds each pixel's point from the screen's depth image along the camera's ray without the jitter (far away where nothing wrote depth), puts it through the last frame's camera without its jitter, reads the history there through a 5-tap Catmull-Rom filter, clamps it to the pixel's 3×3 neighborhood this frame (mean ± standard deviation) and blends, weighting colors by 1 / (1 + their largest channel). A tone map right after the layer reads its history instead of copying the screen. Depth layers below it draw their `vfx.depth` looks with hard edges (`u_hard`, bit 17 of `u_draw`: `cover_samples` covers the pixel where coverage ≥ 0.5), so their edges come out right in any order, as on multisampled layers; `layer_any_order` tells whether a layer has either. Single-sample depth images are now sampled too (`SAMPLED` usage, `gfx_screen_depth`), and `vfx.frame_block_glsl` gives the engine's shaders the looks' Frame block.
+- Light Room: `LAYER_TEMPORAL` (12) below the tone map, the layers above it shifted by 1 (`LAYER_COUNT` 19). The room and the cave write depth for it (`Effects.depth`, `LAYER_ROOM` a depth layer), and the objects' and reflection's layers are no longer multisampled, so the objects draw into the screen with its depth, still in one draw per view (`room.any_order`). `ROOM_AA=msaa` (with `ROOM_SAMPLES`, 8) multisamples them as before, and its frames are the same as 6b73291's but for the frame-rate text; `ROOM_AA=off` uses neither.
+- GPU: Light Room 3.99 → 3.72–3.75 ms against the first old run below; the second old run (5.11 ms) ran on a slower GPU clock throughout (`shadow_buffer_look`, which the change doesn't touch, 0.70 ms against 0.56), so the table's 4.55 → 3.73 overstates the gain. An earlier A/B in the same session gave 4.00 → 3.69 ms. The objects, letters and cables cost 1.85 → 1.42–1.43 ms together (`object_look`, `logo_look`, `cables_look`); the resolve pays back part of it.
+- Frames: Light Room differs from 6b73291 by 0.76 channel values on average in scene 1, 0.65 in the flood and 0.92 in the deep. Edges are smoother than with 8× multisampling, surfaces slightly softer, most on the turning objects, whose own motion the depth can't follow (their history is clamped, not moved). No validation messages; `editor --check` passes, and every demo and the editor type-check, also for Windows. The other demos draw the same frames (the stress test's differ only in its frame-time text).
+- Tried in this step and dropped: drawing each cable and each capsule of the letters as its own instanced 3D record on the multisampled layer. The letters' total didn't change, and the cables' time moved into the other looks of the layer: without the cables at all, the frame was only 0.06 ms faster.
+
+Measured alternately with 6b73291 in one session, headless on the NVIDIA GPU, in the order old, new, new, old.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 82.1 | 11.53 / 16.76 / 22.27 | 0 | 0.96 | 96% | 37 | 0 (36 from manifest in 6–11 ms) |
+| Tower defense | 59.5 | 16.79 / 17.76 / 24.74 | 0 | 0.40 | 85% | 52 | 0 (42 from manifest in 8–17 ms) |
+| Galcon | 59.5 | 16.79 / 18.93 / 26.33 | 0 | 1.04 | 87% | 35 | 0 (29 from manifest in 4–8 ms) |
+| AlgoGame | 55.1 | 17.56 / 23.94 / 30.42 | 0 | 2.01 | 96% | 66 | 0 (24 from manifest in 4 ms) |
+| Light Room | 41.2 | 23.78 / 33.10 / 35.46 | 0 | 3.73 | 98% | 224 | 0 (38 from manifest in 19–20 ms) |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.50 ms, `brick_look` 0.37 ms; Tower defense: `terrain_look` 0.10 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.74 ms, `planet_look` 0.25 ms; AlgoGame: `light_splats_look` 0.40 ms, `unless_hidden` 0.39 ms, `jelly_look` 0.36 ms; Light Room: `object_look` 0.67 ms, `shadow_buffer_look` 0.56 ms, `logo_look` 0.53 ms.
+
+Stress test, the average of two runs (aprev-1, aprev-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.2 | 20.5 (20.6) | 26.2 (26.2) |
+| 2. animated | 800 | 12.8 | 24.5 (23.5) | 29.2 (30.9) |
+| 3. movers and lights | 1,160 | 8.6 | 26.3 (27.1) | 30.2 (30.4) |
+| 4. spawn churn | 1,160 | 0 | 26.2 (26.2) | 32.5 (32.4) |
+| 5. double load | 1,860 | 18.7 | 28.7 (27.9) | 35.0 (34.2) |
+
+Over the whole run: draw calls per frame 602 on Vulkan; GPU 2.60 → 2.55 ms on Vulkan.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 79.5 → 82.1 (+3%) | 0.94 → 0.96 (+2%) | 0.138 → 0.132 (-4%) | 0.261 → 0.177 (-32%) | 11.21 → 10.95 (-2%) | 34 → 37 (+10%) |
+| Tower defense | 59.6 → 59.5 | 0.37 → 0.40 (+9%) | 0.053 → 0.052 (-2%) | 0.264 → 0.283 (+7%) | 13.62 → 13.47 (-1%) | 52 → 52 (-1%) |
+| Galcon | 59.6 → 59.5 | 0.97 → 1.04 (+7%) | 0.170 → 0.162 (-5%) | 0.353 → 0.358 (+2%) | 13.69 → 13.67 | 33 → 35 (+5%) |
+| Stress test | 39.6 → 39.4 (-1%) | 2.60 → 2.55 (-2%) | 0.338 → 0.353 (+4%) | 1.982 → 2.016 (+2%) | 22.04 → 22.11 | 74 → 72 (-3%) |
+| AlgoGame | 54.0 → 55.1 (+2%) | 2.08 → 2.01 (-4%) | 1.990 → 1.987 | 0.752 → 0.742 (-1%) | 14.66 → 14.33 (-2%) | 70 → 66 (-5%) |
+| Light Room | 38.4 → 41.2 (+7%) | 4.55 → 3.73 (-18%) | 0.720 → 0.698 (-3%) | 0.614 → 0.565 (-8%) | 23.89 → 22.11 (-7%) | 230 → 224 (-2%) |
+
+## 6b73291 — Trace Light Room's object shadows from a half-resolution G-buffer
 
 Light Room's objects take their shadows from a half-resolution buffer traced two lights a frame, like the room's (phase 3 of `docs/3D_TRANSITION.md`, "The objects' shadows from a buffer"), instead of tracing four lights per pixel of every overlapping quad at full resolution.
 

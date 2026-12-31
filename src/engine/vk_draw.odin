@@ -360,7 +360,7 @@ VkLookPush :: struct #packed {
 	px:         f32,
 	time:       f32,
 	stride:     i32,
-	draw:       i32, // the 3D camera slot (u_cameras in the Frame block) | the target's samples << 8 | premultiplied << 16
+	draw:       i32, // the 3D camera slot (u_cameras in the Frame block) | the target's samples << 8 | premultiplied << 16 | hard edges << 17
 	instances:  [2]i32,
 }
 
@@ -486,7 +486,7 @@ vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: Draw
 		stride     = i32(entry.stride),
 		draw       = i32(
 			call.camera,
-		) | i32(vkx.images[vkx.target - 1].samples) << 8 | (1 << 16 if vkx.blend == .Premultiplied else 0),
+		) | i32(vkx.images[vkx.target - 1].samples) << 8 | (1 << 16 if vkx.blend == .Premultiplied else 0) | (1 << 17 if engine.hard_edges && vkx.depth_on else 0),
 		instances  = {i32(entry.program.instances[0]), i32(entry.program.instances[1])},
 	}
 	vk.CmdPushConstants(cmd, vkx.layout, {.VERTEX, .FRAGMENT}, 0, size_of(push), &push)
@@ -653,13 +653,134 @@ create_sprite_shaders :: proc() {
 		context.temp_allocator,
 	)
 	vkx.sprite_fragment[.ToneMap] = engine_module(body(tone_map), .Fragment)
+	// With the Frame block as looks declare it, for the cameras
+	temporal, _ := strings.replace(
+		TEMPORAL_SHADER,
+		"FRAME_BLOCK",
+		vfx.frame_block_glsl(),
+		1,
+		context.temp_allocator,
+	)
+	vkx.sprite_fragment[.Temporal] = engine_module(temporal, .Fragment)
 }
+
+// A temporal layer's resolve (set_layer_temporal), drawn into its history image: per pixel
+// the screen so far (texture0, the screen image itself, from u_origin on), blended with the history where the same point was last
+// frame. The point is found from the screen's depth image (vfx.depth's t / (t + 1); 1, where
+// nothing wrote depth, counts as far away) along the camera's ray without this frame's
+// jitter, and put through the camera as it was then, without its jitter (as
+// previous_screen in glsl/prelude.glsl). The history is read there through a Catmull-Rom
+// filter (bilinear reads would blur it more every frame) and kept within the spread of the
+// pixel's 3×3 neighborhood in this frame (its mean ± its standard deviation), so what the
+// reprojection gets wrong (things that moved, or came into view) can't linger; blending
+// weighs colors by 1 / (1 + their largest channel), so a bright pixel in linear light
+// doesn't flicker. Its push constants are the 2D batch's (VkSpritePush), named for it.
+@(private)
+TEMPORAL_SHADER :: `#version 450
+layout(push_constant) uniform Push {
+	mat4 u_mvp;
+	vec2 u_jitter;          // this frame's camera jitter, virtual units
+	float u_weight;         // how much of this frame goes into the history (1: all)
+	float u_camera_slot;    // the camera the depth was drawn through
+	vec2 u_previous_jitter; // the last frame's
+	vec2 u_origin;          // where the history's first texel is in the screen and its depth image
+	float u_scale;          // screen pixels per virtual unit
+};
+FRAME_BLOCK
+layout(set = 0, binding = 2) uniform sampler2D texture0; // the screen so far, all of it
+layout(set = 0, binding = 3) uniform sampler2D u_history;
+layout(set = 0, binding = 4) uniform sampler2D u_depth;
+layout(location = 0) in vec2 fragTexCoord;
+layout(location = 1) in vec4 fragColor;
+layout(location = 0) out vec4 finalColor;
+
+vec3 weighed(vec3 c) {
+	return c / (1.0 + max(c.r, max(c.g, c.b)));
+}
+
+vec3 unweighed(vec3 c) {
+	return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3);
+}
+
+// The history at uv through a Catmull-Rom filter, in 5 bilinear reads (the corners' weights
+// are left out)
+vec3 history_at(vec2 uv, vec2 size) {
+	vec2 pos = uv * size;
+	vec2 center = floor(pos - 0.5) + 0.5;
+	vec2 f = pos - center;
+	vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+	vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+	vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+	vec2 w3 = f * f * (-0.5 + 0.5 * f);
+	vec2 w12 = w1 + w2;
+	vec2 at0 = (center - 1.0) / size;
+	vec2 at3 = (center + 2.0) / size;
+	vec2 at12 = (center + w2 / w12) / size;
+	vec3 sum = texture(u_history, vec2(at12.x, at0.y)).rgb * (w12.x * w0.y) +
+		texture(u_history, vec2(at0.x, at12.y)).rgb * (w0.x * w12.y) +
+		texture(u_history, at12).rgb * (w12.x * w12.y) +
+		texture(u_history, vec2(at3.x, at12.y)).rgb * (w3.x * w12.y) +
+		texture(u_history, vec2(at12.x, at3.y)).rgb * (w12.x * w3.y);
+	float total = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+	return max(sum / total, 0.0);
+}
+
+void main() {
+	ivec2 size = textureSize(u_history, 0);
+	ivec2 texel = ivec2(gl_FragCoord.xy);
+	ivec2 origin = ivec2(u_origin);
+	vec4 current = texelFetch(texture0, texel + origin, 0);
+	if (u_weight >= 1.0) {
+		finalColor = current;
+		return;
+	}
+	vec3 mean = vec3(0.0), square = vec3(0.0);
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec3 c = weighed(texelFetch(texture0, clamp(texel + ivec2(x, y), ivec2(0), size - 1) + origin, 0).rgb);
+			mean += c;
+			square += c * c;
+		}
+	}
+	mean /= 9.0;
+	vec3 spread = sqrt(max(square / 9.0 - mean * mean, 0.0));
+	// The pixel's place on the virtual screen (the image's rows count up from the bottom)
+	vec2 virtual_size = vec2(size) / u_scale;
+	vec2 s = vec2(gl_FragCoord.x / float(size.x), 1.0 - gl_FragCoord.y / float(size.y)) * virtual_size;
+	// What it shows, along the ray without the jitter (the jittered camera's at s + jitter)
+	int c = int(u_camera_slot) * 4;
+	vec3 dir = normalize(u_cameras[c + 1].xyz + u_cameras[c + 2].xyz * (s.x + u_jitter.x) +
+		u_cameras[c + 3].xyz * (s.y + u_jitter.y));
+	float d = texelFetch(u_depth, texel + origin, 0).r;
+	float t = d < 1.0 ? d / max(1.0 - d, 1e-6) : 1e4;
+	vec3 v = u_cameras[c].xyz + dir * t - u_previous_cameras[c].xyz;
+	// Where that was in the last frame, through its camera without its jitter
+	vec3 a = u_previous_cameras[c + 1].xyz;
+	vec3 r = u_previous_cameras[c + 2].xyz;
+	vec3 dn = u_previous_cameras[c + 3].xyz;
+	vec3 ahead = a - r * dot(a, r) - dn * dot(a, dn);
+	float z = dot(v, ahead);
+	float k = dot(ahead, ahead) / max(z, 1e-6);
+	vec2 q = vec2(dot(v, r) * k - dot(a, r), dot(v, dn) * k - dot(a, dn)) - u_previous_jitter;
+	vec2 uv = vec2(q.x / virtual_size.x, 1.0 - q.y / virtual_size.y);
+	if (z <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+		finalColor = current;
+		return;
+	}
+	vec3 history = clamp(weighed(history_at(uv, vec2(size))), mean - spread, mean + spread);
+	finalColor = vec4(unweighed(mix(history, weighed(current.rgb), u_weight)), current.a);
+}
+`
 
 // Room for n vertices of the batch drawn with `texture`; starts a new draw where the state
 // changed
 @(private)
 batch_vertices :: proc(texture: i32, lines: bool, n: int) -> []VkSpriteVertex {
 	vk_prepare_sampled(texture)
+	if vkx.image_shader == .Temporal {
+		vk_prepare_sampled(temporal_texture(vkx.image_params.history))
+		vk_prepare_sampled(temporal_texture(vkx.image_params.depth))
+	}
 	vk_ensure_rendering()
 	key := VkPipelineKey {
 		shader      = vkx.image_shader,
@@ -690,6 +811,12 @@ batch_vertices :: proc(texture: i32, lines: bool, n: int) -> []VkSpriteVertex {
 	return ([^]VkSpriteVertex)(data)[:n]
 }
 
+// A temporal layer's image (history or depth), or white where it has none
+@(private)
+temporal_texture :: proc(id: u32) -> i32 {
+	return i32(id) if id != 0 else i32(vkx.white.id)
+}
+
 // Draws what has been batched
 @(private)
 vk_flush :: proc() {
@@ -706,16 +833,60 @@ vk_flush :: proc() {
 		threshold = p.exposure if b.key.shader == .ToneMap else p.threshold,
 		weights   = p.weights,
 	}
-	vk.CmdPushConstants(cmd, vkx.layout, {.VERTEX, .FRAGMENT}, 0, size_of(push), &push)
-	image := image_info(b.texture)
-	write := vk.WriteDescriptorSet {
-		sType           = .WRITE_DESCRIPTOR_SET,
-		dstBinding      = 2,
-		descriptorCount = 1,
-		descriptorType  = .COMBINED_IMAGE_SAMPLER,
-		pImageInfo      = &image,
+	if b.key.shader == .Temporal {
+		// Named for it in TEMPORAL_SHADER
+		push.step, push.threshold, push.pad = p.jitter, p.weight, f32(p.camera)
+		push.weights = {p.previous.x, p.previous.y, p.origin.x, p.origin.y, p.scale}
 	}
-	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vkx.layout, 0, 1, &write)
+	vk.CmdPushConstants(cmd, vkx.layout, {.VERTEX, .FRAGMENT}, 0, size_of(push), &push)
+	images := [3]vk.DescriptorImageInfo {
+		image_info(b.texture),
+		image_info(temporal_texture(p.history)),
+		image_info(temporal_texture(p.depth)),
+	}
+	writes := [4]vk.WriteDescriptorSet {
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 2,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &images[0],
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 3,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &images[1],
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 4,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &images[2],
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 1,
+			descriptorCount = 1,
+			descriptorType = .UNIFORM_BUFFER,
+		},
+	}
+	count: u32 = 1
+	block: vk.DescriptorBufferInfo
+	if b.key.shader == .Temporal {
+		// Its history and the screen's depth, and the cameras from the frame block
+		f := frame_block()
+		block = {
+			buffer = f.buffer,
+			offset = vk.DeviceSize(f.offset),
+			range  = VK_FRAME_BLOCK,
+		}
+		writes[3].pBufferInfo = &block
+		count = 4
+	}
+	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vkx.layout, 0, count, &writes[0])
 	offset := vk.DeviceSize(b.offset)
 	vk.CmdBindVertexBuffers(cmd, 0, 1, &b.buffer, &offset)
 	vk.CmdDraw(cmd, b.count, 1, 0, 0)

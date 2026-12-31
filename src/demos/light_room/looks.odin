@@ -37,6 +37,7 @@ linear3 :: proc(c: eng.Color) -> Vec3 {
 Effects :: struct {
 	shadows, occlusion, haze, reflections, bloom: bool,
 	temporal:                                     bool, // the room's shadows traced two lights a frame (shadow_buffer_look)
+	depth:                                        bool, // the room and the cave write depth, for the temporal layer (LAYER_TEMPORAL)
 }
 
 // The camera ray through this pixel, from the camera of the look's layer (eng.set_camera in
@@ -357,7 +358,8 @@ room_look :: proc(effects: Effects) -> ^fx.Node {
 	if effects.haze {
 		light = fx.add(fx.mul(light, haze_through(hit.exit)), xyz(air))
 	}
-	return finish(room_water(light, ray, hit.exit), 1)
+	color := finish(room_water(light, ray, hit.exit), 1)
+	return fx.depth(color, hit.exit, 1) if effects.depth else color
 }
 
 // The room's slowly changing parts, for the room look to read: the light the air scatters

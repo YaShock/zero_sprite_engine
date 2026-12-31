@@ -45,10 +45,12 @@ const int MAX_CAMERAS = 4;
 uniform vec4 u_cameras[MAX_CAMERAS * 4];
 uniform int u_camera;
 
-// The target's samples per pixel (> 1: a multisampled layer, engine.set_layer_samples) and
-// whether the draw blends premultiplied, for vfx.depth looks (cover_samples)
+// The target's samples per pixel (> 1: a multisampled layer, engine.set_layer_samples),
+// whether the draw blends premultiplied, and whether its edges are hard (a depth layer below
+// a temporal one, engine.set_layer_temporal), for vfx.depth looks (cover_samples)
 uniform int u_samples;
 uniform int u_premultiplied;
+uniform int u_hard;
 
 // 3D lights (engine.set_lights_3d, read through vfx.lights_3d): per light its position and
 // range, then its linear color and intensity.

@@ -283,7 +283,7 @@ add_deep_entities :: proc() {
 		{z_index = LAYER_SEA_SPORES, blend = .Additive},
 	)
 	room.cave = eng.add_entity(
-		cave_look(),
+		cave_look(room.effects.depth),
 		{},
 		{1, 1},
 		{z_index = LAYER_ROOM, blend = .Premultiplied},

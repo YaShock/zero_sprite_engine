@@ -23,12 +23,16 @@ package main
 // each pixel weighted by how much the floor reflects there. Bloom: eng.set_layer_bloom.
 //
 // Objects are drawn instanced, in one draw per view. The objects' and reflection's layers
-// have depth (eng.set_layer_depth) and are multisampled (eng.set_layer_samples), so what
-// writes depth (objects, letters, cables, corals) comes out right in any order, edges too;
-// the layers are sorted by distance (eng.set_layer_sorted) for what is seen through (the
-// water, the drops, the fans and their glow), drawn after it back to front. Without
-// multisampling (ROOM_SAMPLES=1 or ROOM_DEPTH=off) the objects between two letters of the logo
-// in depth share a bucket, one draw each, so that the sorting orders their edges.
+// have depth (eng.set_layer_depth) and are anti-aliased over time (eng.set_layer_temporal:
+// the camera moves by a fraction of a pixel every frame, and each frame is blended with the
+// last ones where the room's and the objects' depth puts them), so the edges of what writes
+// depth (objects, letters, cables, corals) are hard in each frame and come out right in any
+// order; the layers are sorted by distance (eng.set_layer_sorted) for what is seen through
+// (the water, the drops, the fans and their glow), drawn after it back to front. With
+// ROOM_AA=msaa the two layers are multisampled instead (eng.set_layer_samples), which gives
+// the same order freedom. Without either (ROOM_AA=off or ROOM_DEPTH=off) the objects
+// between two letters of the logo in depth share a bucket, one draw each, so that the
+// sorting orders their edges.
 //
 //   odin run src/demos/light_room                        random room
 //   ROOM_SEED=123 ...                                     a given room
@@ -39,7 +43,9 @@ package main
 //   ROOM_TEMPORAL=off ...                                 the room's shadows of all four lights
 //                                                         traced every frame instead of two a frame
 //   ROOM_DEPTH=off ...                                    without the depth buffer (sorting only)
-//   ROOM_SAMPLES=4 ...                                    samples per pixel of the objects (8; 1 = off)
+//   ROOM_AA=msaa ROOM_SAMPLES=4 ...                       the objects multisampled instead of anti-aliased
+//                                                         over time, with 4 samples per pixel (8)
+//   ROOM_AA=off ...                                       neither
 //   ROOM_CAMERA=still ...                                 the camera stays put
 //   ROOM_FULLSCREEN=off ROOM_SIZE=1600x900 ...            in a window (default 1280x720) instead of
 //                                                         a borderless one over the whole screen
@@ -226,13 +232,14 @@ LAYER_SEA_SPORES :: 8 // the spores out in the sea, which the cave's walls hide
 LAYER_ROOM :: 9
 LAYER_REFLECTION :: 10 // out of focus, sorted: the mirrored view, over the floor
 LAYER_OBJECTS :: 11 // objects and letters, sorted by distance
-LAYER_TONE_MAP :: 12 // linear light to display values (eng.set_layer_tone_map): the looks below return light
-LAYER_GLOWS :: 13 // halos round the lights and the corals' tips, over the tone-mapped image (display values)
-LAYER_BLOOM :: 14 // the screen's bright parts, blurred and added back (eng.set_layer_bloom)
-LAYER_LENS :: 15 // the camera's lens going under water (lens_look), in display values
-LAYER_FADE :: 16 // black over everything, fading the sequence in and out
-LAYER_TEXT :: 17
-LAYER_COUNT :: 18
+LAYER_TEMPORAL :: 12 // temporal anti-aliasing (eng.set_layer_temporal), of the linear light below
+LAYER_TONE_MAP :: 13 // linear light to display values (eng.set_layer_tone_map): the looks below return light
+LAYER_GLOWS :: 14 // halos round the lights and the corals' tips, over the tone-mapped image (display values)
+LAYER_BLOOM :: 15 // the screen's bright parts, blurred and added back (eng.set_layer_bloom)
+LAYER_LENS :: 16 // the camera's lens going under water (lens_look), in display values
+LAYER_FADE :: 17 // black over everything, fading the sequence in and out
+LAYER_TEXT :: 18
+LAYER_COUNT :: 19
 
 Camera :: eng.Camera3D
 
@@ -398,7 +405,7 @@ Room :: struct {
 	water:          [4]f32, // the param every lit look reads (water_looks.odin)
 	jet:            int,
 	jet_key:        f32, // its distance from the camera, between the drawing buckets
-	multisampled:   bool, // the objects' and reflection's layers are (eng.set_layer_samples): one bucket
+	any_order:      bool, // the objects' and reflection's layers draw edges right in any order (eng.layer_any_order): one bucket
 	drops:          [2]int, // the spray behind the jet, in front of it
 	lens:           int,
 	cave:           int, // scene 2's (deep.odin): the room as a cave, the spores in it and out in the sea
@@ -1665,7 +1672,7 @@ update_buckets :: proc(view: ^View) {
 	}
 	slice.sort_by(order[:], proc(a, b: Far) -> bool {return a.distance > b.distance})
 	dividers := make([dynamic]f32, 0, LOGO_LETTERS + 1 + len(plants), context.temp_allocator)
-	if !room.multisampled { 	// else the layer draws them right in any order: one bucket
+	if !room.any_order { 	// else the layer draws them right in any order: one bucket
 		for l in room.logo.letters {
 			append(&dividers, linalg.distance(l.center, cam.pos))
 		}
@@ -2106,13 +2113,19 @@ main :: proc() {
 	depth := os.get_env("ROOM_DEPTH", context.temp_allocator) != "off"
 	eng.set_layer_depth(LAYER_OBJECTS, depth)
 	eng.set_layer_depth(LAYER_REFLECTION, depth)
-	// Multisampled, so that the edges of what writes depth come out right in any order: the
-	// objects need no buckets then (update_buckets)
-	samples := env_int("ROOM_SAMPLES", 8, 1, 8) if depth else 1
+	// Anti-aliased over time (or multisampled), so that the edges of what writes depth come
+	// out right in any order: the objects need no buckets then (update_buckets). The room
+	// (and the cave) write depth too, for the temporal layer to find where each pixel was.
+	aa := os.get_env("ROOM_AA", context.temp_allocator)
+	if aa != "off" && aa != "msaa" {
+		eng.set_layer_temporal(LAYER_TEMPORAL)
+		eng.set_layer_depth(LAYER_ROOM, depth)
+		room.effects.depth = depth
+	}
+	samples := env_int("ROOM_SAMPLES", 8, 1, 8) if depth && aa == "msaa" else 1
 	eng.set_layer_samples(LAYER_OBJECTS, samples)
 	eng.set_layer_samples(LAYER_REFLECTION, samples)
-	room.multisampled =
-		eng.layer_samples(LAYER_OBJECTS) > 1 && eng.layer_samples(LAYER_REFLECTION) > 1
+	room.any_order = eng.layer_any_order(LAYER_OBJECTS) && eng.layer_any_order(LAYER_REFLECTION)
 	init_param_names()
 	build_room()
 	if s, ok := strconv.parse_f64(os.get_env("ROOM_SHOT", context.temp_allocator)); ok {

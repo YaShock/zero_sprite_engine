@@ -176,6 +176,19 @@ gfx_screen_float :: proc() -> bool {
 	return vkx.screen_float
 }
 
+// The screen image, for an image shader that reads it with texelFetch (TEMPORAL_SHADER)
+@(private)
+gfx_screen_texture :: proc() -> Texture {
+	img := vkx.images[vkx.screen - 1]
+	return {id = u32(vkx.screen), width = img.width, height = img.height}
+}
+
+// The screen's depth image, as the depth layers drew it this frame (0 if none did)
+@(private)
+gfx_screen_depth :: proc() -> u32 {
+	return u32(vk_screen_depth())
+}
+
 // Copies a rectangle of the screen as drawn so far into a target of its size. x, y count
 // from the screen's bottom left corner (GL's window coordinates), as the target's rows do.
 @(private)
@@ -241,6 +254,7 @@ ImageShader :: enum {
 	Soften, // one pass of a separable Gaussian blur (see SOFTEN_SHADER)
 	Bloom, // the bright parts of the screen, shrunk (see BLOOM_SHADER)
 	ToneMap, // linear light to display values (see TONE_MAP_SHADER)
+	Temporal, // this frame blended with the reprojected history (see TEMPORAL_SHADER)
 }
 
 @(private)
@@ -249,6 +263,17 @@ ImageShaderParams :: struct {
 	weights:   [5]f32, // Soften's, for offsets 0..4
 	threshold: f32, // Bloom's
 	exposure:  f32, // ToneMap's
+	// Temporal's: this frame's and the last frame's camera jitter (virtual units), how much
+	// of this frame goes into the history, the camera slot, where the screen's copy starts in
+	// the screen's depth image, the viewport's scale, and the history and depth images
+	jitter:    [2]f32,
+	previous:  [2]f32,
+	weight:    f32,
+	camera:    int,
+	origin:    [2]f32,
+	scale:     f32,
+	history:   u32,
+	depth:     u32,
 }
 
 @(private)
