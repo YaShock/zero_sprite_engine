@@ -30,6 +30,7 @@ VkDepthMode :: enum u8 {
 	None, // the rendering has no depth image
 	Test, // drawn where nothing nearer was drawn; z is 0, so for looks without vfx.depth: always
 	Write, // a look with vfx.depth: tested at its depth, and writes it
+	Replace, // a picture layer's depth (PICTURE_SHADER): written everywhere, untested
 }
 
 @(private)
@@ -253,8 +254,8 @@ pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
 	depth := vk.PipelineDepthStencilStateCreateInfo {
 		sType            = .PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
 		depthTestEnable  = key.depth != .None,
-		depthWriteEnable = key.depth == .Write,
-		depthCompareOp   = .LESS,
+		depthWriteEnable = key.depth == .Write || key.depth == .Replace,
+		depthCompareOp   = .ALWAYS if key.depth == .Replace else .LESS,
 	}
 	if key.depth != .None {
 		rendering.depthAttachmentFormat = VK_DEPTH_FORMAT
@@ -642,14 +643,6 @@ create_sprite_shaders :: proc() {
 	}
 	vkx.sprite_fragment[.Soften] = engine_module(body(SOFTEN_SHADER), .Fragment)
 	vkx.sprite_fragment[.Bloom] = engine_module(body(BLOOM_SHADER), .Fragment)
-	// u_threshold carries ToneMap's exposure (vk_flush)
-	tone_map, _ := strings.replace_all(
-		TONE_MAP_SHADER,
-		"u_exposure",
-		"u_threshold",
-		context.temp_allocator,
-	)
-	vkx.sprite_fragment[.ToneMap] = engine_module(body(tone_map), .Fragment)
 	// With the Frame block as looks declare it, for the cameras
 	temporal, _ := strings.replace(
 		TEMPORAL_SHADER,
@@ -659,7 +652,73 @@ create_sprite_shaders :: proc() {
 		context.temp_allocator,
 	)
 	vkx.sprite_fragment[.Temporal] = engine_module(temporal, .Fragment)
+	vkx.sprite_fragment[.Picture] = engine_module(PICTURE_SHADER, .Fragment)
+	vkx.sprite_fragment[.ToneMap] = engine_module(TONE_MAP_SHADER, .Fragment)
 }
+
+// Linear light to display values (set_layer_tone_map), the copy of the screen drawn so far
+// laid back over it, through Blender's AgX, as the 3D world's eye (its
+// eye_apply.slang and display.odin) has it by day: the light times the exposure (u_threshold),
+// mid grey at 0.18, to Linear FilmLight E-Gamut, log2 over -12.47393 to +12.5260688, the AgX
+// table (u_agx: 57³ nodes, 57 × 57 a row, red fastest; read tetrahedrally), its Rec.1886 code
+// values to display light (^2.4), then sRGB's encoding.
+@(private)
+TONE_MAP_SHADER :: `#version 450
+layout(push_constant) uniform Push {
+	mat4 u_mvp;
+	vec2 u_step;
+	float u_threshold;
+};
+layout(set = 0, binding = 2) uniform sampler2D texture0;
+layout(set = 0, binding = 3) uniform sampler2D u_agx;
+layout(location = 0) in vec2 fragTexCoord;
+layout(location = 1) in vec4 fragColor;
+layout(location = 0) out vec4 finalColor;
+vec3 node(ivec3 p) {
+	return texelFetch(u_agx, ivec2(p.y * 57 + p.x, p.z), 0).rgb;
+}
+vec3 agx(vec3 c) {
+	vec3 e = vec3(
+		dot(vec3(0.559371130, 0.304783259, 0.135845563), c),
+		dot(vec3(0.076220705, 0.787971829, 0.135807478), c),
+		dot(vec3(0.065526697, 0.164546750, 0.769926534), c));
+	vec3 t = clamp((log2(max(e, 1e-30)) + 12.47393) / 25.0, 0.0, 1.0) * 56.0;
+	ivec3 i0 = min(ivec3(t), ivec3(55));
+	vec3 f = t - vec3(i0);
+	ivec3 a = ivec3(1, 0, 0), b = ivec3(0, 1, 0), d = ivec3(0, 0, 1);
+	float fa = f.x, fb = f.y, fd = f.z;
+	if (fa < fb) { ivec3 q = a; a = b; b = q; float r = fa; fa = fb; fb = r; }
+	if (fb < fd) { ivec3 q = b; b = d; d = q; float r = fb; fb = fd; fd = r; }
+	if (fa < fb) { ivec3 q = a; a = b; b = q; float r = fa; fa = fb; fb = r; }
+	vec3 v = node(i0) * (1.0 - fa) + node(i0 + a) * (fa - fb) + node(i0 + a + b) * (fb - fd)
+		+ node(i0 + ivec3(1)) * fd;
+	return pow(clamp(v, 0.0, 1.0), vec3(2.4));
+}
+vec3 to_srgb(vec3 c) {
+	return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+void main() {
+	vec3 x = max(texture(texture0, fragTexCoord).rgb, 0.0) * u_threshold;
+	finalColor = vec4(to_srgb(agx(x)), 1.0);
+}
+`
+
+// A picture layer's image (texture0) with its depth: the distance (u_distance, along the ray
+// of the layer's camera, at least 1e30 where the picture shows nothing) as vfx.depth writes it,
+// t / (t + 1), so 1 where it shows nothing. Drawn untested (VkDepthMode.Replace).
+@(private)
+PICTURE_SHADER :: `#version 450
+layout(set = 0, binding = 2) uniform sampler2D texture0;
+layout(set = 0, binding = 3) uniform sampler2D u_distance;
+layout(location = 0) in vec2 fragTexCoord;
+layout(location = 1) in vec4 fragColor;
+layout(location = 0) out vec4 finalColor;
+void main() {
+	finalColor = texture(texture0, fragTexCoord) * fragColor;
+	float t = max(texture(u_distance, fragTexCoord).r, 0.0);
+	gl_FragDepth = t >= 1e30 ? 1.0 : t / (t + 1.0);
+}
+`
 
 // A temporal layer's resolve (set_layer_temporal), drawn into its history image: per pixel
 // the screen so far (texture0, the screen image itself, from u_origin on), blended with the
@@ -810,6 +869,8 @@ batch_vertices :: proc(texture: i32, lines: bool, n: int) -> []VkSpriteVertex {
 		vk_prepare_sampled(temporal_texture(vkx.image_params.history))
 		vk_prepare_sampled(temporal_texture(vkx.image_params.depth))
 		vk_prepare_sampled(temporal_texture(vkx.image_params.motion))
+	} else if vkx.image_shader == .Picture || vkx.image_shader == .ToneMap {
+		vk_prepare_sampled(temporal_texture(vkx.image_params.history))
 	}
 	vk_ensure_rendering()
 	key := VkPipelineKey {
@@ -818,6 +879,9 @@ batch_vertices :: proc(texture: i32, lines: bool, n: int) -> []VkSpriteVertex {
 		blend       = vkx.blend,
 		color_blend = vkx.color_blend,
 		depth       = .Test if vkx.depth_on else .None,
+	}
+	if vkx.image_shader == .Picture && vkx.depth_on {
+		key.depth = .Replace
 	}
 	b := &vkx.batch
 	if b.count > 0 && (b.texture != texture || b.key != key) {
@@ -924,6 +988,8 @@ vk_flush :: proc() {
 		}
 		writes[4].pBufferInfo = &block
 		count = 5
+	} else if b.key.shader == .Picture || b.key.shader == .ToneMap {
+		count = 2 // and its distances, or the AgX table
 	}
 	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vkx.layout, 0, count, &writes[0])
 	offset := vk.DeviceSize(b.offset)

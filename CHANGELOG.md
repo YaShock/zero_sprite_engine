@@ -10,7 +10,57 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Compile the 3D world's Slang shaders in the engine's process
+## Draw the engine's layers over the 3D world with one AgX tone map
+
+Step 4 of "Merging NME" in `docs/3D_TRANSITION.md`: the engine's layers and text over the world's picture, the world's depth for looks, and one tone map.
+
+- Engine: a picture layer that is also a depth layer can carry its depth (`layer_picture_depth` in `vulkan.odin`): an R32F image of the distance each pixel shows along the layer camera's rays, written into the screen's depth image by `PICTURE_SHADER` as `vfx.depth` writes a look's, untested (`VkDepthMode.Replace`), so depth looks drawn after it hide behind the picture. `add_text` takes a `cell` width that sets each glyph in a cell of its own, centered (columns).
+- Tone map: AgX everywhere. The engine's `set_layer_tone_map` draws the screen through Blender's AgX with the world's table (embedded with `#load`, read tetrahedrally as the world's `eye_apply.slang` does), in place of `(1 - e^(-x))^(1/2.2)`; `ToneCurve` and the exponential shader are gone. Measured with each curve on Light Room and town before choosing: the same cost (Light Room 6.16/6.33 ms of GPU time a frame with the exponential curve, 6.10/6.25 ms with AgX; town's `eye_apply` 0.19/0.17 against 0.18/0.19 ms), and better pictures with AgX (more contrast and fuller colors in Light Room; town's day not dulled and its fire's warm light kept).
+- World: it puts its camera in the engine's camera slot 0 every frame, and with `world.share_depth` (`src/world/depth.odin`) a pass (`picture_distance.slang`) writes the frame's distances from the visibility buffer, which `frame_end` copies into the picture layer's depth: about 0.11 ms of GPU time at 1600×900, off unless asked for. Its text is engine texts on dark bands on `TEXT_LAYER` (`text.slang` is gone), so `NME_SHOT` pictures and films have no text and `ZSE_SHOT` frames do. Town's `TOWN="... looks"` stands three copies of the editor's `shapes_3d` look in the world, depth-clipped by it (`src/demos/town/looks.odin`).
+- Light Room: its conversions between display values and light (`to_display`, `to_light`, for AlgoGame's colors in the deep and the lens) follow AgX's grey axis, as fitted polynomials (within 0.005 of the table forwards, 0.006 backwards between 0.01 and 0.97), and so does `glowing` on the CPU (`light_of_display`). AgX's toe is much darker than the old curve's, so the cave's murk is now given as the color it showed (`CAVE_MURK`); the rest of the deep, lit by its lights, is darker than before, and the corals' bright glows go whiter. `ROOM_TONE` is gone.
+- Frames: Breakout's frame is byte for byte the previous commit's (the other 2D demos don't set a tone map either); Light Room's change with the curve. The validation layers report the same messages in town as before, none in Light Room.
+- Performance: the GPU's clock moved through the session (Galcon 2.42, 2.44, 2.48 and then 1.00 ms in the last, old, run), which is all Galcon's, Breakout's and tower defense's GPU columns show. Light Room's GPU time was 6% and 2% above the old run beside it at the same clock (5.81 → 6.14, 3.48 → 3.54 ms): AgX's table lookups and the polynomial conversions. Town's `render` rose by about 0.1 ms (0.08 → 0.20) for drawing its text as engine texts, its GPU time about the same without its text pass. Breakout's startup +50% is noise: alone, three runs each started in 29–39 ms old and 29–32 ms new.
+
+Measured alternately with dd4ae36 in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 79.3 | 12.76 / 17.54 / 26.02 | 2 | 1.51 | 96% | 48 | 0 (36 from manifest in 11–23 ms) |
+| Tower defense | 59.0 | 16.74 / 21.70 / 30.66 | 0 | 0.69 | 88% | 56 | 0 (42 from manifest in 8–24 ms) |
+| Galcon | 54.5 | 18.52 / 22.26 / 36.84 | 0 | 2.46 | 93% | 36 | 0 (29 from manifest in 4–5 ms) |
+| AlgoGame | 52.1 | 19.27 / 27.57 / 40.28 | 1 | 2.80 | 96% | 64 | 0 (24 from manifest in 4 ms) |
+| Light Room | 39.1 | 25.50 / 35.09 / 53.62 | 2 | 4.84 | 98% | 218 | 0 (49–61 from manifest in 27–53 ms) |
+| Town | 55.5 | 17.52 / 30.35 / 43.70 | 7 | 4.10 | 145% | 5369 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.78 ms, `brick_look` 0.58 ms; Tower defense: `terrain_look` 0.17 ms, `enemy_look` 0.14 ms; Galcon: `space_look` 1.75 ms, `planet_look` 0.59 ms; AlgoGame: `unless_hidden` 0.56 ms, `light_splats_look` 0.54 ms, `jelly_look` 0.54 ms; Light Room: `surface_buffer_look` 1.05 ms, `room_look` 0.68 ms, `object_gbuffer_look` 0.60 ms; Town: `land` 1.04 ms, `scene_shade_land` 0.61 ms, `upscale_blend` 0.42 ms.
+
+Stress test, the average of two runs (step4-old-1, step4-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.3 | 20.3 (19.7) | 27.8 (24.3) |
+| 2. animated | 800 | 11.9 | 27.2 (25.3) | 31.5 (31.4) |
+| 3. movers and lights | 1,160 | 7.3 | 31.8 (27.4) | 45.8 (32.9) |
+| 4. spawn churn | 1,160 | 0 | 27.1 (30.0) | 37.8 (36.5) |
+| 5. double load | 1,860 | 18.5 | 26.4 (30.1) | 34.6 (39.4) |
+
+Over the whole run: draw calls per frame 596 → 608 on Vulkan; GPU 3.64 → 3.28 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 77.3 → 79.3 (+3%) | 1.38 → 1.51 (+9%) | 0.125 → 0.118 (-5%) | 0.233 → 0.246 (+6%) | 11.79 → 11.50 (-3%) | 32 → 48 (+50%) |
+| Tower defense | 59.4 → 59.0 (-1%) | 0.61 → 0.69 (+13%) | 0.049 → 0.050 (+1%) | 0.311 → 0.327 (+5%) | 14.05 → 14.26 (+1%) | 48 → 56 (+18%) |
+| Galcon | 57.6 → 54.5 (-5%) | 1.71 → 2.46 (+44%) | 0.136 → 0.134 (-1%) | 0.356 → 0.416 (+17%) | 14.54 → 16.10 (+11%) | 35 → 36 (+5%) |
+| Stress test | 38.3 → 38.2 | 3.64 → 3.28 (-10%) | 0.318 → 0.320 | 1.810 → 1.797 (-1%) | 23.38 → 23.30 | 78 → 91 (+17%) |
+| AlgoGame | 52.8 → 52.1 (-1%) | 2.87 → 2.80 (-2%) | 1.865 → 1.866 | 0.909 → 0.909 | 15.36 → 15.52 (+1%) | 64 → 64 |
+| Light Room | 39.4 → 39.1 (-1%) | 4.64 → 4.84 (+4%) | 0.631 → 0.626 (-1%) | 0.615 → 0.617 | 23.47 → 23.60 (+1%) | 189 → 218 (+15%) |
+| Town | 55.8 → 55.5 (-1%) | 4.17 → 4.10 (-2%) | 0.764 → 0.820 (+7%) | 0.076 → 0.200 (+161%) | 16.90 → 16.84 | 5353 → 5369 |
+
+## dd4ae36 — Compile the 3D world's Slang shaders in the engine's process
 
 Step 3 of "Merging NME" in `docs/3D_TRANSITION.md`: the engine compiles the world's Slang shaders itself, and `editor --check` checks them.
 

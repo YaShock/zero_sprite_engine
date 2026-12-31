@@ -64,6 +64,9 @@ World :: struct {
 	s:                                                                                                  scene.Scene,
 	gs:                                                                                                 scene.Gpu_Scene,
 	frame:                                                                                              eng.Image,
+	distance:                                                                                           eng.Image, // the frame's distances for the engine's looks (depth.odin)
+	distance_pass:                                                                                      eng.Compute,
+	depth_shared:                                                                                       bool, // share_depth
 	hdr:                                                                                                eng.Image, // E3i: the shading's light times the exposure (the eye passes show it)
 	eye_tmp:                                                                                            eng.Buffer, // the eye's map: each block's log10 mean luminance (scene_shade): eye_apply's colours
 	eye_params:                                                                                         eng.Buffer, // eye_apply's Eye_Params
@@ -1692,6 +1695,7 @@ close :: proc(w: ^World) {
 		if w.eye_apply.pipeline != 0 {
 			for c in ([]^eng.Compute{&w.eye_apply, &w.eye_low, &w.stretch, &w.flare}) do eng.compute_destroy(g, c)
 		}
+		if w.distance_pass.pipeline != 0 do eng.compute_destroy(g, &w.distance_pass)
 		eng.buffer_destroy(g, &w.eye_params)
 		eng.buffer_destroy(g, &w.mw_map)
 		eng.buffer_destroy(g, &w.agx_buf)
@@ -2122,6 +2126,7 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 	fires_update(w, t)
 	if !w.exact do sway_write(w)
 	push := camera_push(&w.s, eye, forward, {view.x, view.y}, t, w.over)
+	eng.set_camera(g, eye, push.forward.xyz, push.right.xyz, push.up.xyz, push.forward.w) // (for the engine's looks over it, unjittered)
 	if temporal do upscale_begin(w, &push, view)
 	push.counts = {
 		u32(len(w.s.instances)),
@@ -2260,6 +2265,7 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 		}
 		if e.eye.w == 1 do flare_draw(w, &push, view, w.sky.to_sun, w.sky.sun, w.s.file.look.moon_drawn / 2 * math.RAD_PER_DEG, LENS_FLARE)
 	}
+	depth_frame(w, view)
 }
 
 ROOM_FLAG :: 1024 // p.counts.z: the GI's passes work in the room (light.room) alone

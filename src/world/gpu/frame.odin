@@ -33,6 +33,8 @@ frame_begin :: proc(g: ^Gpu, target: ^Image) -> bool {
 	g.staged = 0 // this slot's staging buffer is free again
 	g.pace.began = glfw.GetTime()
 	input_frame(g)
+	texts_hide(g)
+	g.distance = nil
 	vk.CmdResetQueryPool(g.cmd, g.queries, u32(f * MAX_STAMPS), MAX_STAMPS)
 	clear(&g.stamps[f])
 	stamp(g, "start")
@@ -91,10 +93,72 @@ frame_end :: proc(g: ^Gpu, target: ^Image) {
 		&blit,
 		.NEAREST if same else .LINEAR,
 	)
+	if d := g.distance; d != nil {
+		depth := zse.layer_picture_depth(PICTURE_LAYER, i32(d.extent.width), i32(d.extent.height))
+		image_barrier(
+			cmd,
+			d.image,
+			.GENERAL,
+			.TRANSFER_SRC_OPTIMAL,
+			{.COMPUTE_SHADER},
+			{.SHADER_STORAGE_WRITE},
+			{.COPY},
+			{.TRANSFER_READ},
+		)
+		region := vk.ImageCopy {
+			srcSubresource = layers,
+			dstSubresource = layers,
+			extent         = {d.extent.width, d.extent.height, 1},
+		}
+		vk.CmdCopyImage(
+			cmd,
+			d.image,
+			.TRANSFER_SRC_OPTIMAL,
+			depth,
+			.TRANSFER_DST_OPTIMAL,
+			1,
+			&region,
+		)
+		image_barrier(
+			cmd,
+			d.image,
+			.TRANSFER_SRC_OPTIMAL,
+			.GENERAL,
+			{.COPY},
+			{.TRANSFER_READ},
+			{.COMPUTE_SHADER},
+			{.SHADER_STORAGE_WRITE},
+		)
+	}
 	stamp(g, "picture")
 	zse.profile_end()
 	g.pace.submitted = glfw.GetTime()
 	zse.end_frame()
+}
+
+// Shares the frame's distances with the engine (frame_end copies them to the picture layer's
+// depth): `d` is an R32_SFLOAT image of the frame's size, in GENERAL layout, written by the
+// frame's passes: per pixel the distance along the camera's ray to what the picture shows, 1e30
+// where nothing. Then the engine's looks on LOOKS_LAYER hide behind the world.
+picture_distance :: proc(g: ^Gpu, d: ^Image) {
+	g.distance = d
+}
+
+// The world's camera, for the engine's looks over it (camera slot 0): at `eye`, an orthonormal
+// frame, and `focal` as the world's (1 / tan of half the view's height), centered on the frame
+set_camera :: proc(g: ^Gpu, eye, forward, right, up: [3]f32, focal: f32) {
+	w, h := f32(g.extent.width), f32(g.extent.height)
+	zse.set_camera(
+		0,
+		{
+			pos = eye,
+			right = right,
+			up = up,
+			fwd = forward,
+			focal = focal * h / 2,
+			center = {w / 2, h / 2},
+		},
+	)
 }
 
 // Marks the end of a timed section named `name` (from the previous stamp).

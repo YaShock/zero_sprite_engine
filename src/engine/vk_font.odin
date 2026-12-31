@@ -1,5 +1,8 @@
 package engine
 
+import "core:math"
+import "core:strings"
+
 // raylib's default font, for the Vulkan backend's text: the same 128 × 128 bitmap and glyph
 // rectangles as raylib's LoadFontDefault (rtext.c, zlib license, (c) Ramon Santamaria), drawn
 // and measured as its DrawTextEx and MeasureTextEx do, so text looks the same on both
@@ -811,9 +814,15 @@ glyph_index :: proc(codepoint: rune) -> int {
 	return '?' - 32
 }
 
-// DrawTextEx with the default font
+// DrawTextEx with the default font; with `cell` > 0, each character centered in a cell that wide
 @(private)
-draw_text_glyphs :: proc(text: string, pos: Vector2, font_size, spacing: f32, color: Color) {
+draw_text_glyphs :: proc(
+	text: string,
+	pos: Vector2,
+	font_size, spacing: f32,
+	color: Color,
+	cell: f32 = 0,
+) {
 	scale := font_size / FONT_BASE_SIZE
 	offset: Vector2
 	for r in text {
@@ -829,17 +838,31 @@ draw_text_glyphs :: proc(text: string, pos: Vector2, font_size, spacing: f32, co
 				rec.width * scale,
 				rec.height * scale,
 			}
+			if cell > 0 {
+				dest.x += math.round((cell - dest.width) / 2)
+			}
 			vk_draw_texture_pro(default_font.texture, rec, dest, {}, 0, color)
 		}
-		offset.x += rec.width * scale + spacing
+		offset.x += cell if cell > 0 else rec.width * scale + spacing
 	}
 }
 
-// MeasureTextEx with the default font
+// MeasureTextEx with the default font; with `cell` > 0, of characters in cells that wide
 @(private)
-measure_text :: proc(text: string, font_size, spacing: f32) -> Vector2 {
+measure_text :: proc(text: string, font_size, spacing: f32, cell: f32 = 0) -> Vector2 {
 	if text == "" {
 		return {}
+	}
+	if cell > 0 {
+		lines := strings.split_lines(text, context.temp_allocator)
+		most := 0
+		for l in lines {
+			most = max(most, strings.rune_count(l))
+		}
+		return {
+			f32(most) * cell,
+			f32(len(lines)) * font_size + f32(len(lines) - 1) * TEXT_LINE_SPACING,
+		}
 	}
 	scale := font_size / FONT_BASE_SIZE
 	width, widest: f32

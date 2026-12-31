@@ -92,12 +92,40 @@ layer_picture :: proc(z: int, width, height: i32) -> vk.Image {
 	return vkx.images[layer.image.texture.id - 1].image
 }
 
-// Draws a picture layer's image over the virtual screen (render_entities)
+// The distances of picture layer `z` for this frame, made or remade at `width` × `height`: per
+// pixel the distance along the ray of its 3D camera (set_layer_camera) to what it shows, at
+// least 1e30 where it shows nothing; the format R32_SFLOAT, rows top first, in
+// TRANSFER_DST_OPTIMAL layout. On a depth layer (set_layer_depth), the frames that write them
+// also write the picture's depth, as vfx.depth does (t / (t + 1)), so the depth layers drawn
+// after it hide behind what it shows.
+layer_picture_depth :: proc(z: int, width, height: i32) -> vk.Image {
+	layer := &scene.layers[z]
+	assert(layer.picture, "layer_picture_depth: not a picture layer (set_layer_picture)")
+	t := layer.distance
+	if t.id == 0 || t.width != width || t.height != height {
+		if t.id != 0 {
+			vk_free_image(i32(t.id))
+		}
+		id := vk_create_image(width, height, .R32_SFLOAT, {.TRANSFER_DST, .SAMPLED}, .Nearest)
+		layer.distance = {u32(id), width, height}
+	}
+	layer.distance_frame = engine.frame
+	vk_transition(i32(layer.distance.id), .TRANSFER_DST_OPTIMAL)
+	return vkx.images[layer.distance.id - 1].image
+}
+
+// Draws a picture layer's image over the virtual screen (render_entities), and its depth if it
+// is a depth layer and its distances were written this frame
 @(private)
 draw_layer_picture :: proc(layer: ^Layer) {
 	t := layer.image.texture
 	if t.id == 0 {
 		return
+	}
+	depth := layer.depth && layer.distance.id != 0 && layer.distance_frame == engine.frame
+	if depth {
+		gfx_set_depth(true)
+		gfx_begin_image_shader(.Picture, {history = layer.distance.id})
 	}
 	gfx_begin_blend(.Replace)
 	gfx_draw_texture_pro(
@@ -109,6 +137,10 @@ draw_layer_picture :: proc(layer: ^Layer) {
 		WHITE,
 	)
 	gfx_end_blend(.Replace)
+	if depth {
+		gfx_end_image_shader()
+		gfx_set_depth(false)
+	}
 	gpu_timer.dirty = true
 }
 

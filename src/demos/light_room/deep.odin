@@ -38,7 +38,7 @@ BED_NEAR :: 9
 BED_FAR :: 16
 OPEN_REACH :: 2.2 // meters from an opening over which its light on the cave fades
 OPEN_LIGHT :: [4]f32{0.02, 0.04, 0.07, 0}
-CAVE_MURK :: [4]f32{0.0022, 0.0055, 0.010, 0} // the water's own light in the cave (linear)
+CAVE_MURK :: eng.Color{0x15, 0x1f, 0x29, 255} // the water's own light in the cave, as the color it shows (glowing)
 
 // AlgoGame's background (sea_backdrop_look): its fog's noise cells FOG_ANGLE radians across
 // (as big on screen as AlgoGame's), changing over FOG_PERIOD seconds, warped by FOG_WARP, as
@@ -647,14 +647,7 @@ update_deep :: proc(t: f32) {
 		d < DEEP_REVEAL + 0.2,
 	)
 	// What belongs to the room before
-	for id in ([?]int {
-			room.room,
-			room.shadow_buffer,
-			room.air_buffer,
-			room.jet,
-			room.drops[0],
-			room.drops[1],
-		}) {
+	for id in ([?]int{room.room, room.shadow_buffer, room.air_buffer, room.jet, room.drops[0], room.drops[1]}) {
 		if id >= 0 {
 			eng.get_entity(id).visible = false
 		}
@@ -831,16 +824,7 @@ update_spores :: proc(t: f32) {
 		seed:   int,
 		inside: bool,
 	}
-	for drift in ([2]Drift {
-			{
-				{-ROOM_HALF_WIDTH, 0, 0},
-				{ROOM_HALF_WIDTH, ROOM_HEIGHT, ROOM_DEPTH},
-				MAX_SPORES,
-				0,
-				true,
-			},
-			{{-30, 0, -28}, {24, 12, 14}, MAX_SEA_SPORES, 5000, false},
-		}) {
+	for drift in ([2]Drift{{{-ROOM_HALF_WIDTH, 0, 0}, {ROOM_HALF_WIDTH, ROOM_HEIGHT, ROOM_DEPTH}, MAX_SPORES, 0, true}, {{-30, 0, -28}, {24, 12, 14}, MAX_SEA_SPORES, 5000, false}}) {
 		records := make([dynamic]f32, context.temp_allocator)
 		size := drift.hi - drift.lo
 		for i in drift.seed ..< drift.seed + drift.count {

@@ -16,7 +16,10 @@ import vk "vendor:vulkan"
 
 FRAMES_IN_FLIGHT :: 2 // the engine's (VulkanContext.frames)
 MAX_STAMPS :: 128
-PICTURE_LAYER :: 0 // the engine's layer that shows the world's picture
+// The engine's layers over the world's window (gpu.init):
+PICTURE_LAYER :: 0 // the world's picture, and its depth when the world shares it (picture_distance)
+LOOKS_LAYER :: 1 // the engine's looks in the world: a depth layer, through camera 0, the world's camera (set_camera)
+TEXT_LAYER :: 2 // text and 2D over all of it (text.odin)
 
 Gpu :: struct {
 	window:          glfw.WindowHandle, // the engine's
@@ -49,6 +52,8 @@ Gpu :: struct {
 	// in-frame writes (resources.odin buffer_write): a host buffer per frame slot, filled from the start
 	staging:         [FRAMES_IN_FLIGHT]Buffer,
 	staged:          int,
+	texts:           [dynamic]int, // the engine's entities of the text grids (text.odin)
+	distance:        ^Image, // the frame's distances to share with the engine this frame (picture_distance)
 }
 
 STAGING_SIZE :: 16 << 20 // bytes a frame may write into device buffers
@@ -98,12 +103,14 @@ init :: proc(g: ^Gpu, s: Settings) {
 			height = s.height,
 			vsync = .On if g.vsync else .Off,
 			match_window = true, // the virtual screen is the window's pixels
-			num_layers = PICTURE_LAYER + 1,
+			num_layers = TEXT_LAYER + 1,
 			no_shader_manifest = true, // (the world compiles no looks)
 			device = {lacks = card_lacks, request = device_request},
 		},
 	)
 	zse.set_layer_picture(PICTURE_LAYER)
+	zse.set_layer_depth(PICTURE_LAYER, true) // (its depth when the world shares its distances)
+	zse.set_layer_depth(LOOKS_LAYER, true)
 	if s.fullscreen || s.borderless {
 		monitor := -1
 		if name := env("NME_MONITOR"); name != "" {
@@ -214,6 +221,7 @@ shutdown :: proc(g: ^Gpu) {
 	vk.DestroyQueryPool(g.device, g.queries, nil)
 	for i in 0 ..< FRAMES_IN_FLIGHT do buffer_destroy(g, &g.staging[i])
 	vk.DestroyCommandPool(g.device, g.pool, nil)
+	delete(g.texts)
 	zse.close_context()
 }
 

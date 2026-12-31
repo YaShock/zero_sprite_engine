@@ -22,6 +22,7 @@ import "core:strings"
 //   hills    a hamlet among hills (with low, forest, town, hamlet, villages, mist, auto)
 //   tv       Vsync, 60 frames a second, frames begun as late as can be
 //   full     a frameless window the screen's size
+//   looks    the engine's looks in the world: three shapes where the first view meets it (looks.odin)
 //
 // Under the engine's autoplay (ZSE_AUTOPLAY=on, benchmarks) with no TOWN: "hills forest auto".
 town_presets :: proc() {
@@ -120,6 +121,7 @@ town_presets :: proc() {
 	}
 	if has(words, "villages") do v["SCENE"], v["NME_VIEW"], v["NME_WALK"] = "hills_villages", "villages", ""
 	if has(words, "mist") && v["SCENE"] == "hills" do v["SCENE"], v["NME_FOG"] = "hills_mist", ""
+	if has(words, "looks") do v["NME_LOOKS"] = "on" // the engine's looks in the world (looks.odin)
 	if has(words, "auto") {
 		v["NME_AUTO"] = "on"
 		if v["NME_VIEW"] == "door" do v["NME_VIEW"] = "hamlet"

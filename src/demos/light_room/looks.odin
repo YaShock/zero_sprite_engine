@@ -3,6 +3,7 @@ package main
 import eng "../../engine"
 import fx "../../engine/vfx"
 import "core:fmt"
+import "core:math"
 
 // 3D in a 2D engine: every look casts the camera ray through its pixel and finds what it
 // hits (a closed-form intersection, or sphere tracing for the objects). 3D vectors are vec4s
@@ -156,8 +157,8 @@ haze_scattered :: proc(ray: Ray, far: ^fx.Node) -> ^fx.Node {
 
 // A lit look's color: its linear light, which the engine's tone map (LAYER_TONE_MAP,
 // eng.set_layer_tone_map) turns into display values after everything below it is drawn, with
-// the exposure (eng.set_exposure), a soft shoulder instead of clipping at 1 (many lights add
-// up) and the display's gamma
+// the exposure (eng.set_exposure) and AgX's curve, a soft shoulder instead of clipping at 1
+// (many lights add up)
 finish :: proc(light: ^fx.Node, alpha: fx.Expr, loc := #caller_location) -> ^fx.Node {
 	return fx.add(light, fx.mul(W1, alpha), loc) // named after the look calling it, for the profiler
 }
@@ -175,17 +176,70 @@ reflected :: proc(
 	return fx.add(fx.mul(light, k), fx.mul(W1, k), loc)
 }
 
-// Linear light as the display values the tone map makes of it (the same curve), for the
-// looks drawn above it (the lens)
-to_display :: proc(light, exposure: fx.Expr) -> ^fx.Node {
-	return fx.pow(fx.sub(1, fx.exp(fx.neg(fx.mul(xyz(light), exposure)))), 1 / 2.2)
+// The tone map's curve along its grey axis (AgX, which brings colors towards it as they
+// brighten): the display value of linear light x is 1 / (1 + e^-P(ln x)), P a polynomial
+// fitted to the engine's AgX table for ln x in [-6.24, 1.73] (x from 0.002 to 5.7, past which
+// the table is black or white), within 0.005 of it; and its inverse, ln x as a polynomial of
+// the display value's logit, fitted on its own, within 0.006 between 0.01 and 0.97 (0.01 at
+// the ends)
+AGX_FORWARD :: [7]f32 {
+	0.00179555261,
+	0.0269927037,
+	0.139238601,
+	0.293525548,
+	0.245786429,
+	1.22104341,
+	1.87105172,
+}
+AGX_FORWARD_RANGE :: [2]f32{-6.23832463, 1.73286795}
+AGX_INVERSE :: [8]f32 {
+	0.000147702427,
+	-4.61006518e-05,
+	-0.00470705515,
+	0.00153857152,
+	0.0308155063,
+	-0.0348238384,
+	0.850699926,
+	-1.60154548,
+}
+AGX_INVERSE_RANGE :: [2]f32{0.002, 0.99}
+
+// The polynomial with coefficients c (highest power first) at x, by Horner's rule
+polynomial :: proc(x: fx.Expr, c: []f32) -> ^fx.Node {
+	r := fx.mul(x, c[0])
+	for k in 1 ..< len(c) - 1 {
+		r = fx.mul(fx.add(r, c[k]), x)
+	}
+	return fx.add(r, c[len(c) - 1])
 }
 
-// The linear light the tone map turns into the display value v (rgb; up to 0.995, past which
-// it would take ever more light)
+// to_light's curve on the CPU: the light (at exposure 1) that the tone map shows as the
+// display value v
+light_of_display :: proc(v: f32) -> f32 {
+	d := clamp(v, AGX_INVERSE_RANGE[0], AGX_INVERSE_RANGE[1])
+	x := math.ln(d / (1 - d))
+	r: f32
+	for c in AGX_INVERSE {
+		r = r * x + c
+	}
+	return math.exp(r)
+}
+
+// Linear light as the display values the tone map makes of it (the grey axis's curve, per
+// channel), for the looks drawn above it (the lens)
+to_display :: proc(light, exposure: fx.Expr) -> ^fx.Node {
+	forward := AGX_FORWARD
+	w := fx.log(fx.max(fx.mul(xyz(light), exposure), 1e-6))
+	w = fx.min(fx.max(w, AGX_FORWARD_RANGE[0]), AGX_FORWARD_RANGE[1])
+	return fx.div(1, fx.add(1, fx.exp(fx.neg(polynomial(w, forward[:])))))
+}
+
+// The linear light the tone map turns into the display value v (rgb, per channel as the grey
+// axis; from 0.002 up to 0.99, past which it would take ever more light)
 to_light :: proc(v, exposure: fx.Expr) -> ^fx.Node {
-	m := fx.pow(fx.min(xyz(v), 0.995), 2.2)
-	return fx.div(fx.neg(fx.log(fx.sub(1, m))), exposure)
+	inverse := AGX_INVERSE
+	d := fx.min(fx.max(xyz(v), AGX_INVERSE_RANGE[0]), AGX_INVERSE_RANGE[1])
+	return fx.div(fx.exp(polynomial(fx.log(fx.div(d, fx.sub(1, d))), inverse[:])), exposure)
 }
 
 // Linear light plus light given as display values added over it (AlgoGame's glows, which

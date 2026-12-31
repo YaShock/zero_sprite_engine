@@ -427,6 +427,7 @@ main :: proc() {
 			has_throw = throw_every > 0
 			nw.fireball_throw(wd, {throw[0], throw[1], throw[2]}, {throw[3], throw[4], throw[5]})
 		}
+		if n == 0 && eng.env("NME_LOOKS") == "on" do looks_place(wd, eye, forward)
 		nw.draw(wd, eye, forward, t)
 		if y := &ride.y; way_log != "" do fmt.sbprintfln(&way, "%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.5f", g.input.frame, eye.x, eye.y, eye.z, math.to_degrees(math.atan2(forward.x, -forward.z)), math.to_degrees(math.asin(clamp(forward.y, -1, 1))), y.at.x, y.at.y, y.at.z, y.yaw, y.speed, y.high, int(y.state) if y.on else -1, glfw.GetTime())
 		nw.sounds_frame(sounds, wd, &ride.y, eye, forward, dt)

@@ -2,6 +2,7 @@ package engine
 
 import "core:fmt"
 import "core:math"
+import "core:mem"
 import "core:slice"
 import "core:strings"
 import "vfx"
@@ -34,6 +35,7 @@ Text :: struct {
 	font_size: f32,
 	color:     Color,
 	align:     TextAlign,
+	cell:      f32, // > 0: each character centered in a cell this wide (columns)
 }
 
 Drawable :: union {
@@ -70,36 +72,38 @@ LookCache :: struct {
 
 @(private)
 Layer :: struct {
-	entity_ids: [dynamic]int,
-	y_sorted:   bool,
-	sorted:     bool, // by Entity.sort_key, highest first (set_layer_sorted)
-	divisor:    int, // > 1: drawn into an image this many times smaller, then stretched (see set_layer_resolution)
-	opacity:    f32,
-	image:      RenderTarget,
-	soften:     f32, // Gaussian blur of the small image before stretching, its sigma in small-image pixels
-	scratch:    RenderTarget, // the blur's first pass
-	empty:      bool, // nothing visible this frame: the image is neither drawn nor laid over the screen
-	buffer:     bool, // drawn into `image` for looks to read (set_layer_buffer), never shown
-	cleared:    bool, // a buffer's image holds nothing (it was empty and has been cleared)
-	precise:    bool, // half-float image (set_layer_resolution)
-	float32:    bool, // a buffer's image is 32-bit float (set_layer_buffer)
-	bloom:      bool, // the screen so far, its bright parts blurred and added back (set_layer_bloom)
-	threshold:  f32, // the bloom's: how bright a part must be
-	capture:    RenderTarget, // the bloom's copy of the screen
-	camera:     int, // the 3D camera its looks see through (set_layer_camera)
-	depth:      bool, // its draws test and write depth (set_layer_depth)
-	samples:    int, // > 1: drawn into a multisampled image (`multi`), resolved into `image` (set_layer_samples)
-	multi:      RenderTarget,
-	tone_map:   bool, // the screen so far, linear light, made display values (set_layer_tone_map)
-	exposure:   f32, // the tone map's
-	linear:     bool, // below a tone map: its images are half-float
-	history:    bool, // a buffer that keeps its previous frame's image (set_layer_history)
-	previous:   RenderTarget, // that image: the one `image` was last frame, swapped every frame
-	temporal:   bool, // the screen so far, blended with its history (set_layer_temporal); its history is `image` and `previous`
-	weight:     f32, // the temporal layer's: how much of each frame goes into the history
-	motion:     int, // the temporal layer's motion buffer layer, -1 if none
-	hard:       bool, // below a temporal layer: its vfx.depth looks have hard edges
-	picture:    bool, // shows `image`, which code beside the engine writes (set_layer_picture, vulkan.odin)
+	entity_ids:     [dynamic]int,
+	y_sorted:       bool,
+	sorted:         bool, // by Entity.sort_key, highest first (set_layer_sorted)
+	divisor:        int, // > 1: drawn into an image this many times smaller, then stretched (see set_layer_resolution)
+	opacity:        f32,
+	image:          RenderTarget,
+	soften:         f32, // Gaussian blur of the small image before stretching, its sigma in small-image pixels
+	scratch:        RenderTarget, // the blur's first pass
+	empty:          bool, // nothing visible this frame: the image is neither drawn nor laid over the screen
+	buffer:         bool, // drawn into `image` for looks to read (set_layer_buffer), never shown
+	cleared:        bool, // a buffer's image holds nothing (it was empty and has been cleared)
+	precise:        bool, // half-float image (set_layer_resolution)
+	float32:        bool, // a buffer's image is 32-bit float (set_layer_buffer)
+	bloom:          bool, // the screen so far, its bright parts blurred and added back (set_layer_bloom)
+	threshold:      f32, // the bloom's: how bright a part must be
+	capture:        RenderTarget, // the bloom's copy of the screen
+	camera:         int, // the 3D camera its looks see through (set_layer_camera)
+	depth:          bool, // its draws test and write depth (set_layer_depth)
+	samples:        int, // > 1: drawn into a multisampled image (`multi`), resolved into `image` (set_layer_samples)
+	multi:          RenderTarget,
+	tone_map:       bool, // the screen so far, linear light, made display values (set_layer_tone_map)
+	exposure:       f32, // the tone map's
+	linear:         bool, // below a tone map: its images are half-float
+	history:        bool, // a buffer that keeps its previous frame's image (set_layer_history)
+	previous:       RenderTarget, // that image: the one `image` was last frame, swapped every frame
+	temporal:       bool, // the screen so far, blended with its history (set_layer_temporal); its history is `image` and `previous`
+	weight:         f32, // the temporal layer's: how much of each frame goes into the history
+	motion:         int, // the temporal layer's motion buffer layer, -1 if none
+	hard:           bool, // below a temporal layer: its vfx.depth looks have hard edges
+	picture:        bool, // shows `image`, which code beside the engine writes (set_layer_picture, vulkan.odin)
+	distance:       Texture, // a picture layer's distances (layer_picture_depth), for its depth
+	distance_frame: int, // the frame they were last written in
 }
 
 @(private)
@@ -259,8 +263,10 @@ set_layer_bloom :: proc(
 
 // Makes a layer a tone map, for scenes lit in linear light (light that adds up past 1, as a
 // renderer's sums of lights do): where it comes in the drawing order, the screen as drawn so
-// far becomes display values, each channel x as (1 - e^(-exposure · x))^(1/2.2): a soft
-// shoulder instead of clipping at 1, then the display's gamma. Looks below it return linear
+// far becomes display values through Blender's AgX, as the 3D world's eye has it by day
+// (TONE_MAP_SHADER, the table agx_table): the light times the exposure, mid grey at 0.18, a
+// soft shoulder instead of clipping (white at about 4) and colors brought towards white as
+// they brighten, then sRGB's encoding. Looks below it return linear
 // light; the screen and the images of the layers below it (out-of-focus, multisampled, a
 // bloom's) are half-float, so light adds up past 1 and blends, blurs and blooms in linear
 // light. Layers above it (a HUD, text) draw display colors as usual. The layer's own
@@ -275,6 +281,34 @@ set_layer_tone_map :: proc(z_index: int, exposure: f32 = 1) {
 		layer.linear = true
 	}
 	gfx_set_screen_float(true)
+}
+
+// The AgX curve's table (the 3D world's, src/world/data: Blender's AgX Base with the world's
+// look, contrast 1.25 and white 1.2; 57³ nodes of r, g, b, red fastest), as a float texture
+// of 57 × 57 nodes a row (agx_table); in the binary, so that it needs no file at runtime
+@(private)
+AGX_TABLE := #load("../world/data/agx_c125_w1.2.bin")
+AGX_NODES :: 57
+
+@(private)
+agx_texture: Texture
+
+@(private)
+agx_table :: proc() -> Texture {
+	if agx_texture.id != 0 {
+		return agx_texture
+	}
+	N :: AGX_NODES
+	assert(len(AGX_TABLE) == N * N * N * 12, "tone map: the AgX table has the wrong size")
+	rgb := make([]f32, N * N * N * 3, context.temp_allocator) // aligned for f32
+	mem.copy(raw_data(rgb), raw_data(AGX_TABLE), len(AGX_TABLE))
+	rgba := make([]f32, N * N * N * 4, context.temp_allocator)
+	for i in 0 ..< N * N * N {
+		rgba[i * 4 + 0], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] =
+			rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2], 1
+	}
+	agx_texture = vk_load_data_texture(rgba, N * N, N)
+	return agx_texture
 }
 
 // Makes a layer temporal anti-aliasing, for 3D looks: from the next frame, every 3D camera
@@ -572,7 +606,7 @@ draw_tone_map :: proc(layer: ^Layer, camera: Camera2D, source: Texture = {}) {
 	gfx_begin_scissor(x0, i32(vp.offset.y), w, h)
 	gfx_begin_mode2d(camera)
 	gfx_color_blend(false) // replace
-	gfx_begin_image_shader(.ToneMap, {exposure = layer.exposure})
+	gfx_begin_image_shader(.ToneMap, {exposure = layer.exposure, history = agx_table().id})
 	gfx_draw_texture_pro(
 		texture,
 		{0, 0, f32(texture.width), -f32(texture.height)}, // targets are upside down
@@ -693,12 +727,14 @@ add_text :: proc(
 	color: Color,
 	z_index := 0,
 	align := TextAlign.Left,
+	cell: f32 = 0, // > 0: each character centered in a cell this wide, for columns of text
 ) -> int {
 	t := Text {
 		text      = strings.clone(text),
 		font_size = font_size,
 		color     = color,
 		align     = align,
+		cell      = cell,
 	}
 	return add_drawable(t, pos, {}, z_index)
 }
@@ -912,14 +948,14 @@ writes_depth :: proc(id: int) -> bool {
 @(private)
 draw_text :: proc(e: ^Entity, t: Text) {
 	pos, _ := text_rect(e, t)
-	gfx_draw_text(t.text, pos, t.font_size, t.font_size / 10, t.color)
+	gfx_draw_text(t.text, pos, t.font_size, t.font_size / 10, t.color, t.cell)
 	gpu_timer.dirty = true
 }
 
 // Where a text entity is drawn: its top left corner and size.
 @(private)
 text_rect :: proc(e: ^Entity, t: Text) -> (pos, dims: Vector2) {
-	dims = gfx_measure_text(t.text, t.font_size, t.font_size / 10)
+	dims = gfx_measure_text(t.text, t.font_size, t.font_size / 10, t.cell)
 	pos = e.pos - {0, dims.y / 2}
 	switch t.align {
 	case .Left:

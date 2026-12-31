@@ -20,7 +20,7 @@ sea_fog :: proc(light: ^fx.Node, ray: Ray, t: fx.Expr, exit: ^fx.Node = nil) -> 
 	inside := fx.min(t, exit)
 	beyond := fx.max(fx.sub(t, exit), 0)
 	far := fx.mix(glowing(SEA_FAR), light, fx.exp(fx.mul(beyond, -SEA_FOG)))
-	return fx.mix(CAVE_MURK, far, fx.exp(fx.mul(inside, -SEA_FOG)))
+	return fx.mix(glowing(CAVE_MURK), far, fx.exp(fx.mul(inside, -SEA_FOG)))
 }
 
 // AlgoGame's background (its fog_look) on the sky round the scene, as display light: the
@@ -77,14 +77,18 @@ sea_backdrop_look :: proc() -> ^fx.Node {
 glowing :: proc(c: eng.Color) -> [4]f32 {
 	out: [4]f32
 	for k in 0 ..< 3 {
-		v := math.pow(f32(c[k]) / 255, 2.2)
-		out[k] = -math.ln(1 - min(v, 0.995)) / DEEP_EXPOSURE
+		out[k] = light_of_display(f32(c[k]) / 255) / DEEP_EXPOSURE
 	}
 	return out
 }
 
 // An sRGB color as display light, to add after `finish`
-display :: proc(c: eng.Color) -> [4]f32 {return{f32(c.r) / 255, f32(c.g) / 255, f32(c.b) / 255, 0}}
+display :: proc(c: eng.Color) -> [4]f32 {return {
+		f32(c.r) / 255,
+		f32(c.g) / 255,
+		f32(c.b) / 255,
+		0,
+	}}
 
 // ---------------------------------------------------------------------------------------
 // The cave. The ray leaves the room's box through a face (room_hit), but where the room broke

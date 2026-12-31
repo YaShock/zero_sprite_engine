@@ -24,7 +24,8 @@ Screen_Slot :: enum {
 	State_0,
 	State_1,
 	Built_0,
-	Built_1, // images
+	Built_1,
+	Distance, // images
 	Vis,
 	Faces,
 	Glass_List,

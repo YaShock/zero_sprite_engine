@@ -211,16 +211,23 @@ gfx_draw_line :: proc(x0, y0, x1, y1: i32, color: Color) {
 	vk_draw_line(x0, y0, x1, y1, color)
 }
 
-// Text in the default font (raylib's) at `pos`, its top left corner
+// Text in the default font (raylib's) at `pos`, its top left corner; with `cell` > 0 each
+// character centered in a cell that wide instead (columns, as in a fixed-width font)
 @(private)
-gfx_draw_text :: proc(text: string, pos: Vector2, font_size, spacing: f32, color: Color) {
-	draw_text_glyphs(text, pos, font_size, spacing, color)
+gfx_draw_text :: proc(
+	text: string,
+	pos: Vector2,
+	font_size, spacing: f32,
+	color: Color,
+	cell: f32 = 0,
+) {
+	draw_text_glyphs(text, pos, font_size, spacing, color, cell)
 }
 
 // The size gfx_draw_text covers
 @(private)
-gfx_measure_text :: proc(text: string, font_size, spacing: f32) -> Vector2 {
-	return measure_text(text, font_size, spacing)
+gfx_measure_text :: proc(text: string, font_size, spacing: f32, cell: f32 = 0) -> Vector2 {
+	return measure_text(text, font_size, spacing, cell)
 }
 
 // raylib's DrawText: whole pixels, at least 10 high, spacing of a tenth of the size
@@ -257,6 +264,7 @@ ImageShader :: enum {
 	Bloom, // the bright parts of the screen, shrunk (see BLOOM_SHADER)
 	ToneMap, // linear light to display values (see TONE_MAP_SHADER)
 	Temporal, // this frame blended with the reprojected history (see TEMPORAL_SHADER)
+	Picture, // a picture layer with its depth (see PICTURE_SHADER)
 }
 
 @(private)
@@ -264,11 +272,11 @@ ImageShaderParams :: struct {
 	step:      [2]f32, // one texel across or down (Soften), half a small pixel (Bloom)
 	weights:   [5]f32, // Soften's, for offsets 0..4
 	threshold: f32, // Bloom's
-	exposure:  f32, // ToneMap's
+	exposure:  f32, // ToneMap's (whose AgX table is in `history`)
 	// Temporal's: this frame's and the last frame's camera jitter (virtual units), how much
 	// of this frame goes into the history, the camera slot, where the virtual screen starts
 	// in the screen's image, the viewport's scale, and the history, depth and motion images
-	// (motion 0: none)
+	// (motion 0: none); Picture's distances are in `history`
 	jitter:    [2]f32,
 	previous:  [2]f32,
 	weight:    f32,

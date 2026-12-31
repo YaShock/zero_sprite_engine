@@ -112,21 +112,6 @@ void main() {
 }
 `
 
-// Linear light to display values, the copy of the screen drawn so far laid back over it
-// (set_layer_tone_map): exposure (u_exposure), a soft shoulder instead of clipping at 1
-// (1 - e^(-x)), then the display's gamma (1 / 2.2)
-@(private)
-TONE_MAP_SHADER :: `#version 330
-in vec2 fragTexCoord;
-out vec4 finalColor;
-uniform sampler2D texture0;
-uniform float u_exposure;
-void main() {
-	vec3 x = max(texture(texture0, fragTexCoord).rgb, 0.0);
-	finalColor = vec4(pow(1.0 - exp(-x * u_exposure), vec3(1.0 / 2.2)), 1.0);
-}
-`
-
 // Instance records of look draws (see vfx/glsl/vertex.glsl), in a uniform buffer: each draw
 // call binds a 64 KB window of it as its shader's `Instances` block, starting at its first
 // record: a call of one instance reads its parameters at constant indices, as cheaply as
