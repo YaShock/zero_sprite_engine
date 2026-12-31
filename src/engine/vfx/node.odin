@@ -135,6 +135,8 @@ Op :: enum u8 {
 	SceneShape, // the 3D scene (engine.set_scene_3d) as a shape: args[0] one object's distance
 	SceneObject, // count[0]: the offset in the scene object's record
 	SceneRecord, // count[0]: the offset in the record of the object args[0] numbers
+	LibraryCall, // count: the surface's kind and the kind under it (library_surface)
+	LibraryPart, // name: the part of args[0] (a LibraryCall) it reads
 }
 
 MAX_ARGS :: 10
@@ -366,6 +368,64 @@ instance4_of :: proc(records: ^Node, index: Expr, k: int, loc := #caller_locatio
 	n := new_node(.InstanceOf, .Vec4, records, index)
 	n.count = {k, 0}
 	return origin(n, loc)
+}
+
+// A face surface of the shared library (src/shared/surface: planks, setts, stones, shingles...),
+// as the 3D world draws it on its shapes' faces, through the same GLSL
+// (src/shared/surface/faces.glsl): on a box of half sizes `size` centered at the origin, its
+// axes x, y and z, at the point `p` on the face with the outward `normal` (both in the box's
+// frame, vec4s with w = 0). The surface's numbers are `settings`, a param_array holding a
+// material's blocks as the world lays them out (shared/surface's surface_blocks of the
+// surface's JSON; at least 2 + its own blocks values × 4); `kind` is its kind, a compile-time
+// number (surface_kind: 11 end_grain, 12 knob, 13 planks, 14 bars, 15 glass, 16 stones,
+// 17 limewash, 18 shingles, 19 setts), `under` that of the surface under it (a knob's planks
+// 13, the bars' glass 15; 0 none). `base` is the material's color (linear), `sun` and `view`
+// the directions towards the sun and the eye (unit, the box's frame; stones and shingles shade
+// their relief from the sun), `footprint` a pixel's width at p (the details too small for it
+// fade, as surface_pixel gives it) and `seed` the box's own number for its random choices.
+// The three parts share one call.
+LibrarySurface :: struct {
+	color:   ^Node, // albedo (linear rgb), roughness
+	normal:  ^Node, // the normal bent by the surface's relief (xyz), how much the relief lets the sun in (w)
+	through: ^Node, // what a glass lets through (rgb), 0 elsewhere
+}
+
+library_surface :: proc(
+	kind: int,
+	settings: ^Node,
+	base, p, normal, size, sun, view, footprint: Expr,
+	seed: Expr = f32(0),
+	under := 0,
+	loc := #caller_location,
+) -> LibrarySurface {
+	assert(
+		kind >= 11 && kind <= 19,
+		"vfx: library_surface draws the face surfaces, kinds 11 to 19",
+	)
+	assert(
+		settings.op == .ParamArray && settings.count[1] == 0,
+		"vfx: library_surface reads its settings from a param_array",
+	)
+	call := new_node(
+		.LibraryCall,
+		.Vec4,
+		settings,
+		base,
+		p,
+		normal,
+		size,
+		sun,
+		view,
+		footprint,
+		seed,
+	)
+	call.count = {kind, under}
+	part :: proc(call: ^Node, name: string, loc: runtime.Source_Code_Location) -> ^Node {
+		n := new_node(.LibraryPart, .Vec4, call)
+		n.name = name
+		return origin(n, loc)
+	}
+	return {part(call, "color", loc), part(call, "normal", loc), part(call, "through", loc)}
 }
 
 // Values `offset` ..< `offset` + 4 (a float rounded down) of a param_array, data_array or

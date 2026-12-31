@@ -119,3 +119,27 @@ material_surface :: proc(data, set: []byte, albedo: [3]f32) -> (m: Material_Surf
 	}
 	return
 }
+
+// A material's numbers as the engines read them (faces.glsl's SURFACE_BLOCK; the world's
+// materials buffer, a look's param array for vfx.library_surface): its surface ms, with the
+// surface `under` it (a knob's planks, the bars' glass; kind 0: none), and whether a knob is on
+// the left. Laid out as faces.glsl says:
+//   [0] kind, under's kind, mirror (-1 or 1), 0
+//   [1] the colour under it (ms.base, linear), the glass's haze
+//   [2..] ms's blocks, then under's
+surface_blocks :: proc(
+	ms: Material_Surface,
+	under: Material_Surface = {},
+	mirror := false,
+	allocator := context.allocator,
+) -> [][4]f32 {
+	b := make([][4]f32, 2 + len(ms.blocks) + len(under.blocks), allocator)
+	b[0] = {ms.kind, under.kind, -1 if mirror else 1, 0}
+	b[1] = {ms.base.x, ms.base.y, ms.base.z, max(ms.haze, under.haze)}
+	copy(b[2:], ms.blocks[:])
+	copy(b[2 + len(ms.blocks):], under.blocks[:])
+	return b
+}
+
+// Whether a surface kind is drawn on a face (faces.glsl: kinds 11 to 19)
+is_face_kind :: proc(kind: f32) -> bool {return kind > 10.5 && kind < 19.5}

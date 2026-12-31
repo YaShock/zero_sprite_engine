@@ -10,7 +10,56 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Draw the engine's layers over the 3D world with one AgX tone map
+## Draw the 3D world's face surfaces in looks and the editor
+
+Part 1 of step 5 of "Merging NME" in `docs/3D_TRANSITION.md` (step 5 is now three parts: surfaces in looks, looks as world materials, shapes as world objects).
+
+- Shared: the world's face surfaces (end grain, knob, planks, bars, glass, stones, limewash, shingles, setts) are picked and drawn by one dispatch, `face_surface`, moved from the world's `lib/faces.slang` into `src/shared/surface/faces.glsl`; it reads a material's blocks through `SURFACE_BLOCK(i)`, which each engine defines (the world: its materials buffer). `face_surface_of` takes the kinds as arguments, so a caller with constant kinds compiles only its surface. A material's blocks are packed by `surface_blocks` (`src/shared/surface/material.odin`), which the world's `faces.odin` now calls.
+- Look language: `library_surface(kind, settings, base, p, normal, size, sun, view, footprint, seed, under)` draws a face surface on a box through that dispatch, its numbers from a param array laid out as the world's materials, and returns three parts of one call (`color`: albedo and roughness; `normal`: the normal bent by the relief and how much it lets the sun in; `through`: what glass lets through): a `LibraryCall` node, whose GLSL type is the struct `LibrarySurface`, and `LibraryPart` nodes. Only looks that use it get `LIBRARY_GLSL` (the shared surface files, embedded with `#load`, `faces.glsl` and `glsl/library.glsl`), so every other look's source is unchanged. Engine: `set_material_param_array`, for previews.
+- Editor: opened on a surface's JSON (`odin run src/tools/editor -- src/shared/surface/planks.json`, `surface.odin`) it shows the surface on a box under a sun, from three quarters, with a slider for the color and for every number in the file; a slider writes its number into the text (`json_numbers` finds them, checked against the JSON parser on all 17 files), and ctrl+s saves the file the world reads. `--check` compiles the looks of the nine face surfaces.
+- Frames: town's frames differ from the previous build's no more than two runs of that build differ from each other (the street and the candle-lit room by a few pixels, the houses by day and the sun on the fire by 0.3 levels on average). Breakout's frame is byte for byte the previous build's (one run of 7 diverged in play, not drawing: a different score). Every demo, tool and the editor type-check, also for Windows.
+- Performance: no demo draws differently. The GPU's clock fell for the last run (old-2: Galcon 2.57 ms against 0.94–0.97 in the other three, Light Room 6.03 against 3.66–3.91), which makes every GPU column look 25–46% faster; the first old run and the two new ones agree. Town's startup -27% is the first old run compiling `scene_faces` again, whose cached SPIR-V was this change's.
+
+Measured alternately with d8aebae in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 76.5 | 12.30 / 18.86 / 31.51 | 7 | 0.97 | 95% | 35 | 0 (36 from manifest in 6–7 ms) |
+| Tower defense | 59.3 | 16.71 / 20.67 / 29.06 | 0 | 0.38 | 88% | 51 | 0 (42 from manifest in 8 ms) |
+| Galcon | 59.0 | 16.70 / 21.20 / 38.69 | 2 | 0.95 | 90% | 41 | 0 (29 from manifest in 4–9 ms) |
+| AlgoGame | 52.4 | 18.54 / 25.58 / 28.67 | 0 | 2.12 | 95% | 67 | 0 (24 from manifest in 4–8 ms) |
+| Light Room | 39.2 | 24.65 / 35.11 / 49.81 | 1 | 3.74 | 97% | 210 | 0 (37 from manifest in 20–24 ms) |
+| Town | 56.0 | 16.80 / 31.81 / 43.52 | 18 | 2.75 | 146% | 5559 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.51 ms, `brick_look` 0.38 ms; Tower defense: `terrain_look` 0.09 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.67 ms, `planet_look` 0.23 ms; AlgoGame: `unless_hidden` 0.42 ms, `light_splats_look` 0.41 ms, `jelly_look` 0.37 ms; Light Room: `surface_buffer_look` 0.86 ms, `room_look` 0.55 ms, `object_gbuffer_look` 0.48 ms; Town: `land` 0.77 ms, `scene_shade_land` 0.50 ms, `upscale_blend` 0.23 ms.
+
+Stress test, the average of two runs (step5a-old-1, step5a-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.2 | 21.7 (20.7) | 26.3 (24.6) |
+| 2. animated | 800 | 12.7 | 24.8 (27.0) | 32.2 (32.5) |
+| 3. movers and lights | 1,160 | 7.4 | 28.3 (29.3) | 32.8 (33.0) |
+| 4. spawn churn | 1,160 | 0 | 27.5 (30.7) | 34.3 (40.1) |
+| 5. double load | 1,860 | 18.9 | 29.3 (32.6) | 37.1 (40.3) |
+
+Over the whole run: draw calls per frame 596 → 603 on Vulkan; GPU 3.72 → 2.62 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 74.7 → 76.5 (+2%) | 1.11 → 0.97 (-12%) | 0.127 → 0.128 | 0.230 → 0.186 (-19%) | 12.20 → 11.88 (-3%) | 37 → 35 (-3%) |
+| Tower defense | 59.4 → 59.3 | 0.61 → 0.38 (-39%) | 0.052 → 0.053 (+4%) | 0.320 → 0.284 (-11%) | 14.41 → 14.11 (-2%) | 48 → 51 (+6%) |
+| Galcon | 56.6 → 59.0 (+4%) | 1.77 → 0.95 (-46%) | 0.140 → 0.141 | 0.410 → 0.376 (-9%) | 15.57 → 14.58 (-6%) | 37 → 41 (+12%) |
+| Stress test | 36.3 → 38.0 (+5%) | 3.72 → 2.62 (-29%) | 0.312 → 0.326 (+4%) | 1.794 → 1.767 (-2%) | 24.73 → 23.42 (-5%) | 79 → 84 (+6%) |
+| AlgoGame | 49.5 → 52.4 (+6%) | 2.98 → 2.12 (-29%) | 1.853 → 1.896 (+2%) | 0.938 → 0.786 (-16%) | 16.47 → 15.35 (-7%) | 74 → 67 (-9%) |
+| Light Room | 37.3 → 39.2 (+5%) | 4.97 → 3.74 (-25%) | 0.640 → 0.648 (+1%) | 0.630 → 0.565 (-10%) | 24.80 → 23.51 (-5%) | 205 → 210 (+3%) |
+| Town | 56.0 → 56.0 | 2.68 → 2.75 (+3%) | 0.887 → 0.887 | 0.155 → 0.163 (+5%) | 16.48 → 16.49 | 7612 → 5559 (-27%) |
+
+## d8aebae — Draw the engine's layers over the 3D world with one AgX tone map
 
 Step 4 of "Merging NME" in `docs/3D_TRANSITION.md`: the engine's layers and text over the world's picture, the world's depth for looks, and one tone map.
 

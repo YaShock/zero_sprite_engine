@@ -52,6 +52,13 @@ Gen :: struct {
 	in_object: bool, // emitting a scene object's function: its record starts at `o`
 	surface:   bool, // has a surface node: LOOK_PX scales with px_scale (see compile)
 	looks:     map[^Node]int, // looks evaluated elsewhere by at and surface: look_<id>(vec2 p)
+	library:   bool, // calls the shared library's surfaces (library_surface): LIBRARY_GLSL goes in
+}
+
+// The GLSL type of a node's value: a library surface's call holds all its parts
+@(private)
+glsl_type :: proc(n: ^Node) -> string {
+	return "LibrarySurface" if n.op == .LibraryCall else GLSL_TYPE[n.type]
 }
 
 // A shape's GLSL function `float shape_<id>(vec3 q, ...)`, and its march and normal (see
@@ -152,6 +159,9 @@ compile :: proc(root: Expr, allocator := context.allocator, bake_constants := fa
 		strings.write_string(&sb, "float px_scale = 1.0;\n#define LOOK_PX (u_px * px_scale)\n")
 	}
 	strings.write_string(&sb, PRELUDE)
+	if g.library {
+		strings.write_string(&sb, LIBRARY_GLSL)
+	}
 	strings.write_string(&sb, strings.to_string(g.funcs))
 	to_rgba := [Type]string {
 		.Float = "vec4(vec3(%s), 1.0)",
@@ -490,7 +500,7 @@ emit :: proc(g: ^Gen, n: ^Node) -> int {
 	g.ids[n] = id
 
 	sb := &g.funcs
-	fmt.sbprintf(sb, "%s n%d(vec2 p) {{ ", GLSL_TYPE[n.type], id)
+	fmt.sbprintf(sb, "%s n%d(vec2 p) {{ ", glsl_type(n), id)
 	if n.op == .Gate {
 		// The value's function is only called past the test
 		fmt.sbprintf(sb, "if (%s <= 0.0) return %s(0.0); ", args[0], GLSL_TYPE[n.type])
@@ -521,7 +531,7 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 	if name, ok := l.names[n]; ok {
 		return name
 	}
-	type := GLSL_TYPE[n.type]
+	type := glsl_type(n)
 	name: string
 	#partial switch n.op {
 	case .At, .Surface:
@@ -718,7 +728,7 @@ emit_shape :: proc(g: ^Gen, shape: ^Node, use: Op) -> ^ShapeFunction {
 		for h, i in fn.hoisted {
 			name := fmt.tprintf("a%d", i)
 			l.names[h] = name
-			fmt.sbprintf(&params, ", %s %s", GLSL_TYPE[h.type], name)
+			fmt.sbprintf(&params, ", %s %s", glsl_type(h), name)
 		}
 		fn.params = strings.to_string(params)
 		was := g.in_shape
@@ -787,7 +797,7 @@ emit_scene :: proc(g: ^Gen, object: ^Node) -> ^ShapeFunction {
 	for h, i in fn.hoisted {
 		name := fmt.tprintf("a%d", i)
 		l.names[h] = name
-		fmt.sbprintf(&params, ", %s %s", GLSL_TYPE[h.type], name)
+		fmt.sbprintf(&params, ", %s %s", glsl_type(h), name)
 	}
 	fn.params = strings.to_string(params)
 	was_shape, was_object := g.in_shape, g.in_object
@@ -1238,6 +1248,26 @@ node_code :: proc(
 		// As a value it reads as its first number; its readers index the slots directly.
 		offset, get := array_offset(g, n)
 		body = fmt.tprintf("%s(%d)", get, offset)
+	case .LibraryCall:
+		assert(!g.in_shape, "vfx: library_surface can't depend on a shape's point")
+		offset, _ := array_offset(g, n.args[0])
+		g.library = true
+		body = fmt.tprintf(
+			"library_surface(%d, %d, %d, %s, %s, %s, %s, %s, %s, %s, %s)",
+			n.count[0],
+			n.count[1],
+			offset,
+			xyz_of(n.args[1].type, args[1]),
+			xyz_of(n.args[2].type, args[2]),
+			xyz_of(n.args[3].type, args[3]),
+			xyz_of(n.args[4].type, args[4]),
+			xyz_of(n.args[5].type, args[5]),
+			xyz_of(n.args[6].type, args[6]),
+			args[7],
+			args[8],
+		)
+	case .LibraryPart:
+		body = fmt.tprintf("%s.%s", args[0], n.name)
 	case .Array4:
 		offset, get := array_offset(g, n.args[0])
 		body = fmt.tprintf("%s4(%d + int(%s))", get, offset, args[1])

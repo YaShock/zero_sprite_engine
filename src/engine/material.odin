@@ -335,6 +335,18 @@ set_param_array :: proc(id: int, name: string, values: []f32) {
 	write_array(&get_entity(id).drawable.(Material), slot, values)
 }
 
+// The same for a material outside the scene (tool previews, see draw_material_at). Returns
+// false if it has no such array.
+set_material_param_array :: proc(m: ^Material, name: string, values: []f32) -> bool {
+	for s in material_params(m^) {
+		if s.name == name && s.count > 0 {
+			write_array(m, s, values)
+			return true
+		}
+	}
+	return false
+}
+
 @(private)
 write_array :: proc(m: ^Material, slot: vfx.ParamSlot, values: []f32) {
 	if slot.texture {

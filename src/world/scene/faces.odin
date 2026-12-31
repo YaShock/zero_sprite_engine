@@ -7,8 +7,8 @@
 //   ground    the surface under it, if not under's (the bars' glass)
 //   mirror    a knob on the left
 // The surfaces' blocks go after the materials (gpu.odin's materials_pack, a material's first block
-// in its e1's bits 16..30), in one layout, read by scene_shade (solid surfaces: char, rock) and
-// lib/faces.slang (face surfaces: all the rest):
+// in its e1's bits 16..30), in one layout (shared/surface's surface_blocks), read by scene_shade
+// (solid surfaces: char, rock) and shared/surface/faces.glsl (face surfaces: all the rest):
 //   [0] kind (shared/surface/material.odin), the ground's kind under it (0 none), mirror (-1), 0
 //   [1] the base colour (linear rgb: the "under" material's: a knob's planks, the bars' wood), the glass's haze
 //   [2..] the surface's blocks, then the ground's
@@ -154,11 +154,7 @@ material_look :: proc(
 		if gdata, gset, gok := surface_read(s, path, ge); gok do gs = surface.material_surface(gdata, gset, uc)
 	}
 	b.mean = ms.mean if ms.kind == surface.SETTS_KIND else shade.linear(m.albedo)
-	b.blocks = make([][4]f32, 2 + len(ms.blocks) + len(gs.blocks))
-	b.blocks[0] = {ms.kind, gs.kind, -1 if (e["mirror"].(json.Boolean) or_else false) else 1, 0}
-	b.blocks[1] = {ms.base.x, ms.base.y, ms.base.z, max(ms.haze, gs.haze)}
-	copy(b.blocks[2:], ms.blocks[:])
-	copy(b.blocks[2 + len(ms.blocks):], gs.blocks[:])
+	b.blocks = surface.surface_blocks(ms, gs, e["mirror"].(json.Boolean) or_else false)
 	return
 }
 

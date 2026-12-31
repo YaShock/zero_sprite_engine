@@ -8,8 +8,12 @@ package main
 //
 //     odin run src/tools/editor                  open the editor (on the first preset)
 //     odin run src/tools/editor -- FILE.look     open the editor on a look script
+//     odin run src/tools/editor -- src/shared/surface/planks.json
+//                                                open it on a face surface of the shared library,
+//                                                shown on a box as the 3D world draws it (surface.odin)
 //     odin run src/tools/editor -- --check       compile the look library, every preset and the
-//                                                3D world's shaders, and exit (non-zero on errors)
+//                                                3D world's shaders and the face surfaces' looks,
+//                                                and exit (non-zero on errors)
 
 import eng "../../engine"
 import fx "../../engine/vfx"
@@ -43,12 +47,15 @@ ParamState :: struct {
 	spec:    fx.ScriptParam, // name owned
 	value:   [4]f32,
 	playing: bool, // animated params can be held still to tweak them
+	json:    bool, // a number of a surface file (surface.odin), not a param of the look
 }
 
 App :: struct {
 	editor:       TextEditor,
 	path:         string, // owned
 	modified:     bool,
+	surface:      bool, // a surface file (surface.odin) instead of a look script
+	surface_key:  [3]int, // the surface look's kind, kind under it and number of values
 	presets:      [dynamic]string, // owned paths
 	pending_open: int, // preset clicked while there were unsaved changes
 	// Current look
@@ -152,6 +159,7 @@ check_presets :: proc() -> bool {
 	}
 	fmt.println("ok   glsl library")
 	all_ok := check_world_shaders()
+	if !check_surfaces() do all_ok = false
 	for path in app.presets {
 		data, err := os.read_entire_file(path, context.temp_allocator)
 		if err != nil {
@@ -224,9 +232,10 @@ open_file :: proc(path: string) {
 	editor_set_text(&app.editor, string(data))
 	set_owned(&app.path, path)
 	app.modified = false
+	app.surface, app.surface_key = is_surface_file(path), {}
 	app.pending_open = -1
 	app.zoom = 1
-	app.orbit, app.distance = {}, PREVIEW_DISTANCE
+	reset_orbit()
 	recompile()
 	restart()
 }
@@ -246,6 +255,7 @@ new_file :: proc() {
 		"// A new look\nsize 160 160\nparam radius = 50 in [10, 80] animate 3\n\nlet d = sd_circle(coord, radius)\nstack(mask(#ff8a3c, glow(d, 16)), mask(#fff3c4, fill(d)))\n",
 	)
 	app.modified = true
+	app.surface = false
 	recompile()
 	restart()
 }
@@ -261,6 +271,13 @@ save_file :: proc() {
 	show_status(fmt.tprintf("saved %s", filepath.base(app.path)))
 }
 
+// The orbit camera where it starts: in front of a look, at three quarters above a surface's box
+// (its sun's side), so three faces show
+reset_orbit :: proc() {
+	app.orbit, app.distance = {}, PREVIEW_DISTANCE
+	if app.surface do app.orbit, app.distance = SURFACE_ORBIT, SURFACE_DISTANCE
+}
+
 // Restarts age() for one-shot effects.
 restart :: proc() {
 	app.spawn_time = eng.time()
@@ -269,6 +286,10 @@ restart :: proc() {
 // Parses and compiles the script. On failure the previous look stays and the error is shown.
 recompile :: proc() {
 	app.dirty = false
+	if app.surface {
+		surface_recompile()
+		return
+	}
 	script, err, ok := fx.parse_script(editor_text(&app.editor))
 	if !ok {
 		set_owned(&app.error, err.message)
@@ -327,6 +348,7 @@ recompile :: proc() {
 
 apply_params :: proc() {
 	for p in app.params {
+		if p.json do continue
 		eng.set_material_param(&app.material, p.spec.name, p.value)
 	}
 }
@@ -522,7 +544,7 @@ draw_preview :: proc(r: eng.Rectangle) {
 			app.dragging, app.drag_from = true, eng.mouse_position()
 		}
 		if app.is_3d && eng.mouse_pressed(.RIGHT) {
-			app.orbit, app.distance = {}, PREVIEW_DISTANCE
+			reset_orbit()
 		}
 	}
 	if app.dragging {
@@ -666,6 +688,11 @@ draw_params :: proc(r: eng.Rectangle) {
 		}
 		if p.value != before {
 			p.playing = false // dragging an animated param's slider holds it there
+			if p.json {
+				surface_number_changed(p.spec.name, p.value[0])
+			} else if app.surface {
+				surface_repack() // the color: under the setts, a knob and bars too
+			}
 		}
 		y += 30
 	}
