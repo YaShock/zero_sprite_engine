@@ -10,7 +10,52 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Follow Light Room's moving objects in the temporal anti-aliasing
+## Probe Light Room's object occlusion in their G-buffer
+
+The objects' ambient occlusion (5 probes of the scene's exact shapes along the normal) moves from every pixel of every object's quad at full resolution into the objects' half-resolution G-buffer (phase 3 of `docs/3D_TRANSITION.md`).
+
+- Light Room: `object_gbuffer_look` probes it and stores it in the fraction of the object's number (number + 1 + occlusion × `GBUFFER_OCCLUSION`, 0.45, so the number still rounds to itself and the temporal layer still tells set pixels by a > 0.5). `object_look` reads it back with its shadows (`buffered_shadows` became `buffered_surface`), from the four buffer pixels that hold the same object at about the same distance; the floor's contact darkening stays per pixel. `ROOM_AO=full` probes it per pixel as before (`Effects.buffered_occlusion`).
+- GPU: `object_look` 0.65 → 0.44–0.46 ms, `object_gbuffer_look` 0.16 → 0.21–0.22 ms (overlapping quads all probe there, since writing depth from the shader rules out early depth tests). Light Room 3.92 → 3.84–3.88 ms against the first old run; the second old run (5.66 ms) ran on a slower GPU clock throughout (`shadow_buffer_look`, which the change doesn't touch, 0.76 ms against 0.55), so the table's 4.79 → 3.86 overstates the gain. An A/B against `ROOM_AO=full` on one clock gave 3.79 → 3.69 ms (the objects and their G-buffer 0.79 → 0.65 ms). The other demos' differences are the GPU clock (tower defense: 0.37, 0.38 / 0.38, 0.63 ms); their code and frames are unchanged.
+- Frames: against `ROOM_AO=full`, 0.01 channel values on average (at most 6) in scene 1, 0.00 in the flood and the deep; the occlusion as a whole changes scene 1 by 1.02. No validation messages; `editor --check` passes, and every demo and the editor type-check, also for Windows.
+
+Measured alternately with 6397da4 in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 78.6 | 12.18 / 17.65 / 24.53 | 0 | 0.97 | 96% | 33 | 0 (36 from manifest in 6 ms) |
+| Tower defense | 59.5 | 16.73 / 18.98 / 46.04 | 1 | 0.51 | 88% | 45 | 0 (42 from manifest in 8 ms) |
+| Galcon | 59.5 | 16.74 / 18.85 / 30.09 | 0 | 1.03 | 89% | 30 | 0 (29 from manifest in 4 ms) |
+| AlgoGame | 53.5 | 18.35 / 24.29 / 30.82 | 0 | 2.16 | 96% | 70 | 0 (24 from manifest in 4 ms) |
+| Light Room | 41.0 | 23.71 / 33.47 / 37.61 | 0 | 3.86 | 98% | 227 | 0 (43 from manifest in 24 ms) |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.49 ms, `brick_look` 0.37 ms; Tower defense: `terrain_look` 0.13 ms, `enemy_look` 0.10 ms; Galcon: `space_look` 0.73 ms, `planet_look` 0.25 ms; AlgoGame: `unless_hidden` 0.44 ms, `light_splats_look` 0.42 ms, `jelly_look` 0.38 ms; Light Room: `shadow_buffer_look` 0.57 ms, `logo_look` 0.54 ms, `room_look` 0.49 ms.
+
+Stress test, the average of two runs (aoprev-1, aoprev-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.8 | 20.4 (20.9) | 23.0 (26.0) |
+| 2. animated | 800 | 12.2 | 24.7 (24.6) | 28.0 (28.2) |
+| 3. movers and lights | 1,160 | 8.0 | 24.8 (27.9) | 29.6 (35.6) |
+| 4. spawn churn | 1,160 | 0 | 27.4 (27.8) | 33.0 (36.1) |
+| 5. double load | 1,860 | 19.2 | 28.9 (28.4) | 37.2 (34.7) |
+
+Over the whole run: draw calls per frame 601 → 600 on Vulkan; GPU 2.47 → 2.56 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 81.8 → 78.6 (-4%) | 1.00 → 0.97 (-4%) | 0.132 → 0.135 (+2%) | 0.192 → 0.185 (-3%) | 11.01 → 11.42 (+4%) | 31 → 33 (+5%) |
+| Tower defense | 59.5 → 59.5 | 0.37 → 0.51 (+35%) | 0.054 → 0.054 | 0.272 → 0.299 (+10%) | 13.79 → 13.94 (+1%) | 45 → 45 (-1%) |
+| Galcon | 58.6 → 59.5 (+2%) | 0.97 → 1.03 (+7%) | 0.167 → 0.177 (+6%) | 0.367 → 0.378 (+3%) | 14.36 → 13.94 (-3%) | 31 → 30 (-3%) |
+| Stress test | 38.4 → 39.5 (+3%) | 2.47 → 2.56 (+4%) | 0.350 → 0.343 (-2%) | 2.069 → 2.014 (-3%) | 22.71 → 22.12 (-3%) | 65 → 67 (+3%) |
+| AlgoGame | 53.5 → 53.5 | 2.12 → 2.16 (+2%) | 1.982 → 2.002 (+1%) | 0.793 → 0.790 | 14.79 → 14.78 | 68 → 70 (+2%) |
+| Light Room | 39.2 → 41.0 (+4%) | 4.79 → 3.86 (-19%) | 0.689 → 0.694 (+1%) | 0.609 → 0.568 (-7%) | 23.39 → 22.34 (-5%) | 225 → 227 (+1%) |
+
+## 6397da4 — Follow Light Room's moving objects in the temporal anti-aliasing
 
 The temporal layer learns how objects that move on their own moved (`docs/3D_TRANSITION.md`, blocker 9), so the turning and tumbling objects in Light Room keep their detail instead of having their history clamped away.
 

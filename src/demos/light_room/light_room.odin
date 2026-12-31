@@ -38,6 +38,8 @@ package main
 //   ROOM_SEED=123 ...                                     a given room
 //   ROOM_OBJECTS=40 ROOM_LIGHTS=8 ...                     how many objects (1..256) and lights (1..24)
 //   ROOM_SHADOWS=off ROOM_AO=off ...                      without some of the effects
+//   ROOM_AO=full ...                                      the objects' occlusion probed at every pixel
+//                                                         instead of in their half-resolution G-buffer
 //   ROOM_HAZE=on ...                                      with haze in the air (off by default)
 //   ROOM_REFLECTIONS=off ROOM_BLOOM=off ...               without reflections in the floor, bloom
 //   ROOM_TEMPORAL=off ...                                 the room's shadows of all four lights
@@ -145,6 +147,9 @@ LIGHT_SIZE :: 0.3
 NEIGHBORS :: 6
 SHADOW_BUFFER_DIVISOR :: 2
 OBJECT_SHADOW_DIVISOR :: 2 // the objects' G-buffer and shadow buffer (object_shadow_look)
+// The objects' occlusion in their G-buffer, on the object's number: number + 1 + occlusion ×
+// this (object_gbuffer_look), below 0.5 so the number still rounds to itself
+GBUFFER_OCCLUSION :: 0.45
 // The engine's 3D scene (update_scene, room_scene), which the shadows are traced through: a
 // record per object, cells this wide, and what it sees around each point (at least the
 // lights' size, for their penumbra)
@@ -227,7 +232,7 @@ FOIL_SHININESS :: 200
 // Drawing layers, back to front
 LAYER_SHADOW_BUFFER :: 0 // never shown: read by the room look; keeps its last frame (shadow_buffer_look)
 LAYER_AIR_BUFFER :: 1 // never shown: read by the room look
-LAYER_OBJECT_GBUFFER :: 2 // never shown: the objects' surfaces and motion (object_gbuffer_look)
+LAYER_OBJECT_GBUFFER :: 2 // never shown: the objects' surfaces, motion and occlusion (object_gbuffer_look)
 LAYER_OBJECT_SHADOWS :: 3 // never shown: their shadows, read by the objects; keeps its last frame (object_shadow_look)
 LAYER_SEA :: 4 // the deep's background (AlgoGame's fog), out of focus
 LAYER_JELLY :: 5 // its jellyfish: three out-of-focus layers, far to near
@@ -1232,9 +1237,9 @@ build_room :: proc() {
 		)
 	}
 	room.object_gbuffer, room.object_shadows = -1, -1
-	if (fx_on.shadows && fx_on.temporal) || fx_on.motion {
+	if (fx_on.shadows && fx_on.temporal) || fx_on.motion || gbuffer_occlusion(fx_on) {
 		room.object_gbuffer = eng.add_entity(
-			object_gbuffer_look(fx_on.motion),
+			object_gbuffer_look(fx_on.motion, gbuffer_occlusion(fx_on)),
 			{},
 			{1, 1},
 			{z_index = LAYER_OBJECT_GBUFFER, blend = .Replace},
@@ -2070,6 +2075,7 @@ main :: proc() {
 		bloom       = os.get_env("ROOM_BLOOM", context.temp_allocator) != "off",
 		temporal    = os.get_env("ROOM_TEMPORAL", context.temp_allocator) != "off",
 	}
+	room.effects.buffered_occlusion = os.get_env("ROOM_AO", context.temp_allocator) != "full"
 
 	eng.init_context(
 		eng.InitOptions {
