@@ -1,13 +1,14 @@
-// What the prelude reads, for looks compiled as the 3D world's materials (vfx.world_source):
-// in place of header.glsl, Slang after `import glsl;`, in a compute shader of the world's
-// (src/world/shaders/scene_faces_look.slang). A world material's look is a function of the
-// point on a face; the caller sets the values below before calling look_color. There is no
-// screen, camera, layer or light here: what reads them sees zeros (world_function turns down
-// the looks that would need them). The includer defines LOOK_BLOCK(i), the material's vec4
-// number i (its slots), before this.
+// What the prelude reads, for looks compiled for the 3D world (vfx.world_source): in place of
+// header.glsl, Slang after `import glsl;`, inside the namespace of one set of looks (its
+// materials' in scene_faces_look.slang, its shapes' in every shader that includes
+// lib/scene.slang). A material's look is a function of the point on a face, a shape's of the
+// point in it; the entries world_source writes set the values below before calling a look. There
+// is no screen, camera, layer or light here: what reads them sees zeros (world_function turns
+// down the looks that would need them). world_source defines LOOK_BLOCK(i), the vec4 number i
+// of the look's slots, before this.
 
-static float u_time = 0.0;   // the world's time (s)
-static float u_px = 1.0;     // look units across the pixel's footprint on the face
+static float u_time = 0.0;   // the world's time (s); 0 in shapes
+static float u_px = 1.0;     // look units across the pixel's footprint on the face; 1 in shapes
 static float px_scale = 1.0; // (vfx.surface: the pixel size of the look it calls)
 #define LOOK_PX (u_px * px_scale)
 static float u_age = 0.0;

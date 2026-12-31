@@ -1,5 +1,5 @@
 {
-	"about": "town_cycle_40.json (the town by day) with its courtyard walls in brick: the plaster material wears the look src/shared/looks/brick.look (a vfx look as a world material, step 5 of \"Merging NME\", docs/3D_TRANSITION.md)",
+	"about": "town_cycle_40.json (the town by day) with its courtyard walls in brick: the plaster material wears the look src/shared/looks/brick.look (a vfx look as a world material), and before its north wall a column whose shape is the look src/shared/looks/column.look (a vfx distance as a world shape); step 5 of \"Merging NME\", docs/3D_TRANSITION.md",
 	"fixed_dt": 0.016667,
 	"materials": {
 		"paving": {
@@ -453,6 +453,27 @@
 			"yaw": 30.0,
 			"material": "wood",
 			"note": "yaw: degrees about +y"
+		},
+		{
+			"name": "twisted_column",
+			"shape": "look",
+			"look": "column",
+			"center": [
+				-1.5,
+				1.6,
+				-8.0
+			],
+			"size": [
+				1.2,
+				3.2,
+				1.2
+			],
+			"yaw": 20.0,
+			"material": "stone",
+			"note": "the look's shape (a distance in metres, scale 1) in this box, turned yaw degrees about +y; set changes its params",
+			"set": {
+				"twist": 1.2
+			}
 		},
 		{
 			"name": "window_0_0",
@@ -1423,6 +1444,19 @@
 				-1.0,
 				2.2,
 				-10.25
+			]
+		},
+		{
+			"name": "shape_column",
+			"eye": [
+				-3.5,
+				1.7,
+				-4.0
+			],
+			"look_at": [
+				-1.5,
+				1.6,
+				-8.0
 			]
 		},
 		{

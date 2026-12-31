@@ -42,9 +42,13 @@ MAP_LIFT :: f32(0.004) // m: `closed` this much deeper, for rounding
 
 // An entry: its first row (22 bits), its planes' number (8), a round shape, a pane. A box is three rows, a pair of
 // faces each (two reads fewer a pair than a plane a face); a convex shape's planes follow its box's; a round
-// shape is two rows: an end and its radius, the other end
+// shape is two rows: an end and its radius, the other end. A shape that is a vfx look (looks.odin) is its box's
+// rows, then LOOK_ROWS more (planes' number 255, MAP_LOOK): its centre and look units a metre, its three axes with
+// its look's number and where its slots are (bits), its half sizes; the shaders sphere trace it within its box.
 MAP_ROUND :: u32(1) << 30
 MAP_PANE :: u32(1) << 31
+MAP_LOOK :: u32(255) << 22
+LOOK_ROWS :: 5
 
 // The tiles (shaders/lib/shape_map.slang has the same numbers)
 MAP_TILE :: 64 // texels a side
@@ -205,7 +209,8 @@ frame64 :: proc(p, u, v, h: [3]f32) -> (q: [3]f64) {
 // and radius, then its other end
 @(private)
 Solid :: struct {
-	entry:    u32, // MAP_ROUND, MAP_PANE
+	entry:    u32, // MAP_ROUND, MAP_PANE, MAP_LOOK
+	look:     [LOOK_ROWS][4]f32, // a look's shape: its rows (MAP_LOOK), in the world
 	first, n: int,
 	lo, hi:   [3]f32, // the box round it
 	closes:   bool,
@@ -287,7 +292,16 @@ solids_in :: proc(
 			}
 			for pl in shape.planes do plane(planes, turn * pl.xyz, at, pl.w)
 			so.lo, so.hi = at - half, at + half
-			if shape.kind == .Box && shape.material < len(glass) && glass[shape.material] do so.entry = MAP_PANE
+			if shape.look > 0 { 	// (never closes: its box isn't all of it)
+				so.entry, so.closes = MAP_LOOK, false
+				so.look = {
+					{at.x, at.y, at.z, shape.look_scale},
+					{turn[0, 0], turn[1, 0], turn[2, 0], transmute(f32)u32(shape.look - 1)},
+					{turn[0, 1], turn[1, 1], turn[2, 1], transmute(f32)shape.look_first},
+					{turn[0, 2], turn[1, 2], turn[2, 2], 0},
+					{shape.size.x, shape.size.y, shape.size.z, 0},
+				}
+			} else if shape.kind == .Box && shape.material < len(glass) && glass[shape.material] do so.entry = MAP_PANE
 		}
 		so.n = len(planes) - so.first
 		assert(so.first < 1 << 22 && so.n < 256)
@@ -346,6 +360,16 @@ cast_make :: proc(
 				if i < 6 && i % 2 == 0 do append(&c.rows, [4]f32{face.x, face.y, ((pl.w - own[i + 1].w) / 2 - (n.z - z) * mid.z) / z, (pl.w + own[i + 1].w) / 2 / abs(z)})
 				if i >= 6 do append(&c.rows, face)
 			}
+			if so.entry & MAP_LOOK == MAP_LOOK { 	// its centre and axes in the map's frame
+				l := so.look
+				at := frame(l[0].xyz, u, v, h)
+				append(&c.rows, [4]f32{at.x, at.y, at.z, l[0].w})
+				for a in l[1:4] {
+					axis := frame(a.xyz, u, v, h)
+					append(&c.rows, [4]f32{axis.x, axis.y, axis.z, a.w})
+				}
+				append(&c.rows, l[4])
+			}
 			k.lo, k.hi, k.top = mid.xy - half.xy, mid.xy + half.xy, mid.z + half.z
 		}
 		k.n_rows = len(c.rows) - k.row
@@ -359,6 +383,22 @@ cast_delete :: proc(c: ^Cast) {
 	delete(c.casters)
 	delete(c.planes)
 	delete(c.rows)
+}
+
+// An entry's rows counted from another corner (shift), into out: a look's own (MAP_LOOK) its centre alone
+@(private = "file")
+shift_rows :: proc(out: ^[dynamic][4]f32, rows: [][4]f32, entry: u32, by: [3]f32) {
+	look := entry & MAP_LOOK == MAP_LOOK
+	for row, i in rows {
+		switch {
+		case !look || i < 3:
+			append(out, shift(row, entry & MAP_ROUND != 0, by))
+		case i == 3:
+			append(out, shift(row, true, by))
+		case:
+			append(out, row)
+		}
+	}
 }
 
 // A row or a plane counted from another corner: by how far the thing stands from it
@@ -505,7 +545,7 @@ tile_make :: proc(t: ^Made_Tile, casts: []Cast) {
 		rows[k] = i32(len(t.rows))
 		from := &casts[c.from]
 		by := [3]f32{f32(from.base.x - f64(t.x) * f64(side)), f32(from.base.y - f64(t.y) * f64(side)), f32(from.base.z)}
-		for row in from.rows[c.row:][:c.n_rows] do append(&t.rows, shift(row, c.entry & MAP_ROUND != 0, by))
+		shift_rows(&t.rows, from.rows[c.row:][:c.n_rows], c.entry, by)
 		t.owners[len(t.owners) - 1].n = len(t.rows) - t.owners[len(t.owners) - 1].first
 	}
 	total: u32
@@ -1083,7 +1123,7 @@ shape_map_moves :: proc(g: ^eng.Gpu, m: ^Shape_Map, s: ^Scene) {
 			by := away(&c, corner)
 			for k in c.casters {
 				at := u32(len(rows))
-				for row in c.rows[k.row:][:k.n_rows] do append(&rows, shift(row, k.entry & MAP_ROUND != 0, by))
+				shift_rows(&rows, c.rows[k.row:][:k.n_rows], k.entry, by)
 				p, q := span(k, by, size)
 				for y in p.y ..= q.y do for x in p.x ..= q.x {
 					i := y * MAP_TILE + x

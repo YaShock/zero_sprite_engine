@@ -10,7 +10,59 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Draw vfx looks as materials of the 3D world, in a pass of their own
+## Make vfx looks' 3D shapes objects of the 3D world
+
+Part 3 of step 5 of "Merging NME" in `docs/3D_TRANSITION.md`: shapes as world objects.
+
+- Scenes: a prop can be a look's shape: `"shape": "look"`, `"look"` (as a material's), its box (`"center"`, `"size"`, `"yaw"`), `"scale"` (look units a metre, 1) and `"set"` (`look_shape` in `src/world/scene/looks.odin`). The look is a 3D shape, a float of `point3` (y up, the origin at the box's middle). To the CPU it is its box (collisions, picking, bounds); to the GPU shape kind 5, its record carrying the look's number, its scale and where its slots are in the planes buffer (`shape_pack`, `upload`, `Shape.look_first`; a world shape rewritten while running keeps its slots).
+- Look language: `world_function(look, size, shape = true)` compiles a shape into `float dist(vec3 q)` through the shape codegen `march` uses (`is_shape_look`, `emit_shape`). `world_source(looks, space, block)` writes a set of looks into a namespace of its own with its own prelude (`vfx_materials` over the materials buffer, `look_color(index, base, p, px, time)`; `vfx_shapes` over the planes, `VFX_SHAPES` and `look_shape_dist(index, base, q)`), so both sets can share a shader.
+- World shaders: every shader that includes `lib/scene.slang` includes `shapes.slang`, a stand-in that defines nothing (`src/world/shaders/shapes/`, on every shader's include path) or the scene's own in a generated folder (`gpu.set_shapes_folder`, set when the world opens; the shaders whose stand-in SPIR-V read it, 33, compile again at once). `shape_dist` and `shape_hit` sphere trace kind 5 inside its box (the bricks' distances, GI, the march, the raster outline, `scene_resolve`); the outline draws its box, meets the shape to a quarter of a pixel and hands `scene_resolve` its distance in the id's upper half, as the goblins' bodies do.
+- Shadows: the sun's and the lamps' shape maps list a look's shape as a new entry (planes' number 255, `MAP_LOOK`: its box's rows, then its frame, its look and its half sizes), which `look_shape_met` traces along the light within the box's span; its box never closes a texel. Before this the column cast its box's shadow, and shadowed itself.
+- Town: `scenes/town_looks.json` stands `src/shared/looks/column.look` (a twisted column with a melted ring and a bumpy skin) before the courtyard's north wall, `TOWN=column` (view `shape_column`). It costs about 0.6 ms of GPU time a frame at 1600×900 where it covers a tenth of the frame (alternate runs with and without it: 4.25 and 4.10 against 3.81 and 3.38 ms), at its own pixels: the outline 0.12 → 0.43 ms, `scene_resolve` 0.37 → 0.98 ms. Out of view it costs `scene_resolve` 0.02 to 0.05 ms.
+- Editor: `--check` compiles every shape look of `src/shared/looks` into six shaders that meet shapes (`WORLD_SHAPE_SHADERS`, 3.3 s).
+- Frames: scenes without shapes are unchanged: town's haze preset differs from the previous build's no more than two runs of that build differ from each other (0.383 against 0.376 levels on average). Every demo, tool and the editor type-check, also for Windows. Three of NME's shaders keep their CRLF line endings.
+- Performance: no 2D demo's code changed. The GPU clock ran high in the first new run (Galcon 2.59 ms, the stress test 4.85, Breakout 1.97, against 0.95, 2.55 and 1.19 in the second); the second new run matches the second old one within 5% on every GPU column but Breakout's (Breakout 1.19 against 0.99 ms, matching the first old run's 1.18; Galcon 0.95 against 0.97, Light Room 3.66 against 3.66, the stress test 2.55 against 2.61, AlgoGame 2.23 against 2.33, town 2.71 against 2.72). Town's startup +33% is the first new run compiling the world's shaders again (12.3 s): their cache keys now include the stand-in's include path. The second new run starts in 5.70 s against the second old run's 5.63 s.
+
+Measured alternately with 2a86ed8 in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 76.5 | 13.19 / 18.56 / 33.71 | 5 | 1.58 | 96% | 42 | 0 (36 from manifest in 6–7 ms) |
+| Tower defense | 59.2 | 16.71 / 21.87 / 33.88 | 1 | 0.61 | 90% | 52 | 0 (42 from manifest in 8–9 ms) |
+| Galcon | 57.0 | 17.64 / 21.06 / 34.42 | 1 | 1.77 | 92% | 37 | 0 (29 from manifest in 4–5 ms) |
+| AlgoGame | 49.5 | 20.54 / 27.26 / 36.81 | 0 | 2.99 | 96% | 65 | 0 (24 from manifest in 4 ms) |
+| Light Room | 39.0 | 24.87 / 35.83 / 57.91 | 1 | 3.88 | 98% | 209 | 0 (37 from manifest in 18 ms) |
+| Town | 57.0 | 16.78 / 28.01 / 39.35 | 6 | 2.69 | 146% | 9020 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.82 ms, `brick_look` 0.60 ms; Tower defense: `terrain_look` 0.15 ms, `enemy_look` 0.12 ms; Galcon: `space_look` 1.26 ms, `planet_look` 0.43 ms; AlgoGame: `unless_hidden` 0.62 ms, `jelly_look` 0.58 ms, `light_splats_look` 0.57 ms; Light Room: `surface_buffer_look` 0.90 ms, `room_look` 0.56 ms, `object_gbuffer_look` 0.50 ms; Town: `land` 0.76 ms, `scene_shade_land` 0.45 ms, `upscale_blend` 0.23 ms.
+
+Stress test, the average of two runs (step5c-old-1, step5c-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.1 | 20.9 (23.1) | 26.8 (35.5) |
+| 2. animated | 800 | 11.8 | 26.2 (26.9) | 29.6 (37.3) |
+| 3. movers and lights | 1,160 | 7.4 | 28.7 (28.3) | 32.0 (39.0) |
+| 4. spawn churn | 1,160 | 0 | 30.3 (30.1) | 37.5 (44.4) |
+| 5. double load | 1,860 | 17.9 | 31.8 (31.2) | 39.4 (39.4) |
+
+Over the whole run: draw calls per frame 602 → 598 on Vulkan; GPU 3.20 → 3.70 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 79.4 → 76.5 (-4%) | 1.08 → 1.58 (+46%) | 0.126 → 0.124 (-1%) | 0.233 → 0.255 (+9%) | 11.38 → 11.85 (+4%) | 45 → 42 (-8%) |
+| Tower defense | 59.1 → 59.2 | 0.42 → 0.61 (+45%) | 0.052 → 0.051 (-3%) | 0.303 → 0.306 (+1%) | 14.24 → 14.44 (+1%) | 55 → 52 (-4%) |
+| Galcon | 57.6 → 57.0 (-1%) | 0.98 → 1.77 (+80%) | 0.139 → 0.137 (-2%) | 0.381 → 0.395 (+4%) | 15.28 → 15.34 | 44 → 37 (-17%) |
+| Stress test | 36.0 → 36.8 (+2%) | 3.20 → 3.70 (+16%) | 0.328 → 0.308 (-6%) | 1.849 → 1.796 (-3%) | 24.75 → 24.29 (-2%) | 79 → 76 (-4%) |
+| AlgoGame | 51.0 → 49.5 (-3%) | 2.56 → 2.99 (+17%) | 1.897 → 1.865 (-2%) | 0.863 → 0.946 (+9%) | 15.77 → 16.43 (+4%) | 72 → 65 (-10%) |
+| Light Room | 39.0 → 39.0 | 4.27 → 3.88 (-9%) | 0.634 → 0.655 (+3%) | 0.590 → 0.582 (-1%) | 23.70 → 23.61 | 213 → 209 (-2%) |
+| Town | 54.9 → 57.0 (+4%) | 2.71 → 2.69 (-1%) | 0.947 → 0.892 (-6%) | 0.164 → 0.161 (-2%) | 16.80 → 16.18 (-4%) | 6766 → 9020 (+33%) |
+
+## 2a86ed8 — Draw vfx looks as materials of the 3D world, in a pass of their own
 
 Part 2 of step 5 of "Merging NME" in `docs/3D_TRANSITION.md`: looks as world materials.
 

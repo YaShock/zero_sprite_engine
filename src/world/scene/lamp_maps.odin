@@ -109,6 +109,7 @@ rows_of :: proc(solids: []Solid, planes: [][4]f32, base: int, rows: ^[dynamic][4
 			append(rows, [4]f32{a.x / size, a.y / size, a.z / size, (b.w - a.w) / 2 / size})
 		}
 		append(rows, ..own[6:])
+		if so.entry & MAP_LOOK == MAP_LOOK do append(rows, ..so.look[:]) // (a look's shape: shape_map.odin)
 	}
 }
 

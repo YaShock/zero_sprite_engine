@@ -81,6 +81,8 @@ upload :: proc(g: ^eng.Gpu, s: ^Scene) -> (out: Gpu_Scene) {
 			append(&shapes, shape_pack(shape, u32(len(planes)), u32(k)))
 			if shape.kind == .Box && shape.material < len(s.material_names) && glass_material(s, s.material_names[shape.material]) do shapes[len(shapes) - 1].core = GLASS_CORE
 			if len(shape.bones) == 0 do append(&planes, ..shape.planes)
+			if shape.look > 0 do s.protos[pi].shapes[k].look_first = u32(len(planes)) // (the shape maps' rows name it)
+			append(&planes, ..shape.look_slots)
 			for i := 0; i < len(shape.bones); i += 3 do bone_pack(&planes, shape.bones[i], shape.bones[i + 1], shape.bones[i + 2])
 		}
 		if pi == 0 && p.exact {
@@ -135,15 +137,15 @@ shape_pack :: proc(shape: sh.Shape, plane_first: u32, number: u32) -> Gpu_Shape 
 	lo, hi := shape_bounds(shape)
 	return {
 		center      = shape.center,
-		kind        = u32(shape.kind) if len(shape.bones) == 0 else 4, // (lib/figure.slang)
+		kind        = 5 if shape.look > 0 else u32(shape.kind) if len(shape.bones) == 0 else 4, // (lib/figure.slang; 5: a look, lib/scene.slang)
 		size        = shape.size,
 		material    = u32(shape.material),
 		t0          = {t[0, 0], t[1, 0], t[2, 0]},
 		t1          = {t[0, 1], t[1, 1], t[2, 1]},
 		t2          = {t[0, 2], t[1, 2], t[2, 2]},
-		round       = shape.round,
-		plane_first = plane_first,
-		plane_count = u32(len(shape.bones) / 3 * 2 if len(shape.bones) > 0 else len(shape.planes)),
+		round       = shape.look_scale if shape.look > 0 else shape.round, // (a look's: its look units a metre)
+		plane_first = plane_first, // (a look's: its slots)
+		plane_count = u32(shape.look - 1) if shape.look > 0 else u32(len(shape.bones) / 3 * 2 if len(shape.bones) > 0 else len(shape.planes)), // (a look's: its number)
 		lo          = lo,
 		hi          = hi,
 		core        = bones_melt(shape.bones) if len(shape.bones) > 0 else transmute(u32)[2]f16{f16(shape.bend.x), f16(shape.bend.y)} if shape.bend.y != 0 else u32(shape.core),
@@ -255,7 +257,7 @@ instance_flags :: proc(s: ^Scene, inst: Instance) -> (f: u32) {
 	if inst.proto == 0 && inst.count == 1 && inst.first < len(s.lights_pass) && s.lights_pass[inst.first] do f |= INSTANCE_LIGHTS_PASS
 	if inst.count != 1 || inst.turn != linalg.MATRIX3F32_IDENTITY do return
 	shape := p.shapes[inst.first]
-	if shape.kind == .Box && shape.round == 0 && (shape.turn == {} || shape.turn == linalg.MATRIX3F32_IDENTITY) do f |= INSTANCE_BOX
+	if shape.kind == .Box && shape.round == 0 && shape.look == 0 && (shape.turn == {} || shape.turn == linalg.MATRIX3F32_IDENTITY) do f |= INSTANCE_BOX
 	return
 }
 

@@ -11,7 +11,10 @@
 // shaders/terrain/<n>.slang and shaders/wood/<n>.slang; SHADER_RULES names the others and the
 // defines they are compiled with (NME's build.bat, run_terrain.bat and run_wood.bat had them).
 // A few sources (GENERATED_SOURCES) include a file the program writes (generated_folder: the
-// world materials' looks), found through the folder it is in (shader_spirv's `include`).
+// world materials' looks), found through the folder it is in (shader_spirv's `include`). Every
+// shader that includes lib/scene.slang includes shapes.slang, the shapes of looks: a stand-in
+// (SHAPES_STAND_IN) that defines none, or the scene's own (set_shapes_folder), for the shaders
+// that read it.
 package gpu
 
 import zse "../../engine"
@@ -102,7 +105,7 @@ Shader_Job :: struct {
 }
 
 @(private)
-shader_job :: proc(file: string, include := "") -> (job: Shader_Job) {
+shader_job :: proc(file: string, include := "", shapes := "") -> (job: Shader_Job) {
 	job.file = file
 	name, stage, entry := file, "compute", "main"
 	switch {
@@ -157,7 +160,25 @@ shader_job :: proc(file: string, include := "") -> (job: Shader_Job) {
 	)
 	for d in defines do append(&args, fmt.tprintf("-D%s", d))
 	if include != "" do append(&args, "-I", include)
+	// lib/scene.slang's shapes.slang: the stand-in, unless the scene has shapes of looks and the
+	// shader reads them (its SPIR-V with the stand-in read shapes.slang; or that isn't there yet)
+	n := len(args)
+	append(&args, "-I", SHAPES_STAND_IN)
 	job.args = args[:]
+	job_paths(&job)
+	folder := shapes
+	if folder == "" && shapes_folder != "" && reads_shapes(&job) do folder = shapes_folder
+	if folder != "" {
+		args[n + 1] = folder
+		job_paths(&job)
+	}
+	return
+}
+
+// The job's SPIR-V and list of files in the cache, named by a hash of its source, arguments and
+// Slang's version
+@(private)
+job_paths :: proc(job: ^Shader_Job) {
 	key := xxhash.XXH3_64(
 		transmute([]byte)strings.join(
 			{job.source, strings.join(job.args, " ", context.temp_allocator), zse.slang_version()},
@@ -166,9 +187,35 @@ shader_job :: proc(file: string, include := "") -> (job: Shader_Job) {
 		),
 	)
 	dir := cache_path("shaders")
-	job.out = fmt.tprintf("%s/%s-%016x.spv", dir, strings.trim_suffix(file, ".spv"), key)
+	job.out = fmt.tprintf("%s/%s-%016x.spv", dir, strings.trim_suffix(job.file, ".spv"), key)
 	job.files = fmt.tprintf("%s.files", job.out)
-	return
+}
+
+// The folder Slang finds lib/scene.slang's shapes.slang in when the scene has no shapes of looks:
+// a stand-in that defines none
+SHAPES_STAND_IN :: "src/world/shaders/shapes"
+
+// The folder of the scene's shapes.slang (set_shapes_folder; "": the stand-in's)
+@(private)
+shapes_folder := ""
+
+// The shaders asked for from now on read the shapes of looks from shapes.slang in `dir` (a
+// generated_folder; "" for none: the stand-in). Kept, not copied: the caller keeps it alive.
+set_shapes_folder :: proc(dir: string) {
+	shapes_folder = dir
+}
+
+// Whether the job (with the stand-in) read shapes.slang when it was compiled: true too if it
+// hasn't been, so a shader that includes lib/scene.slang always gets the scene's shapes
+@(private)
+reads_shapes :: proc(job: ^Shader_Job) -> bool {
+	files, err := os.read_entire_file(job.files, context.temp_allocator)
+	if err != nil do return true
+	for path in strings.split_lines(string(files), context.temp_allocator) {
+		dir := filepath.dir(path)
+		if filepath.base(path) == "shapes.slang" && filepath.base(dir) == "shapes" do return true
+	}
+	return false
 }
 
 // Whether the job's SPIR-V is missing or older than its source or anything it includes
@@ -325,10 +372,11 @@ generated_folder :: proc(name, text: string, allocator := context.temp_allocator
 @(private)
 GENERATED_SOURCES := [?]string{"scene_faces_look.slang"}
 
-// Compiles one world shader afresh with a generated folder, keeping nothing: Slang's log if it
-// doesn't compile ("" if it does; temporary allocator)
-check_shader :: proc(file, include: string) -> string {
-	job := shader_job(file, include)
+// Compiles one world shader afresh with a generated folder (`include`, and `shapes` for its
+// shapes.slang; "": none), keeping nothing: Slang's log if it doesn't compile ("" if it does;
+// temporary allocator)
+check_shader :: proc(file, include: string, shapes := "") -> string {
+	job := shader_job(file, include, shapes)
 	session := zse.slang_open()
 	defer zse.slang_close(&session)
 	shader_compile(&job, &session, false)

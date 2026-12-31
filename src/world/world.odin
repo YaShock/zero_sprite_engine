@@ -160,6 +160,7 @@ World :: struct {
 	faces_pass:                                                                                         eng.Compute, // the houses' surfaces
 	look_pass:                                                                                          eng.Compute, // the materials whose surface is a look (scene_faces_look)
 	looks_folder:                                                                                       string, // the generated folder of its looks.slang (scene.looks_source)
+	shapes_folder:                                                                                      string, // the generated folder of its shapes.slang (scene.shapes_source; "": none)
 	rock_pass:                                                                                          eng.Compute, // basalt and banners (2026-12-25: a program each, only where a scene has them)
 	stone_pass:                                                                                         eng.Compute, // split field stone (2026-12-25)
 	signs:                                                                                              eng.Image, // the banners' signs, painted once (banner_paint.slang; 1 texel without any)
@@ -945,6 +946,17 @@ open_scene :: proc(
 	w.g = g
 	screen_open(w)
 	w.s = s
+	// its shapes that are looks, in every shader that meets shapes from now on (step 5 of
+	// "Merging NME"): those it reads compiled again with them, all at once
+	if len(w.s.shape_looks) > 0 {
+		w.shapes_folder = eng.generated_folder(
+			"shapes.slang",
+			scene.shapes_source(&w.s),
+			context.allocator,
+		)
+		eng.set_shapes_folder(w.shapes_folder)
+		eng.precompile_shaders(eng.all_shader_files())
+	}
 	w.sun_file = s.file.sun.to_sun
 	if day, ok := w.day.?; ok do turn_sun(w, day)
 	if v, ok := strconv.parse_f32(eng.env("NME_FOV")); ok && v > 0 && v < 170 do w.s.file.camera.fov_y = v
@@ -1751,6 +1763,11 @@ close :: proc(w: ^World) {
 	delete(w.unsolid)
 	query_destroy(&w.query)
 	delete(w.lights)
+	if w.shapes_folder != "" {
+		eng.set_shapes_folder("")
+		delete(w.shapes_folder)
+		w.shapes_folder = ""
+	}
 }
 
 // ---------------------------------------------------------------- objects
@@ -2020,10 +2037,13 @@ flush :: proc(w: ^World) {
 	g := w.g
 	eng.writes_begin(g)
 	for slot in w.new_shapes {
-		shape := w.s.protos[0].shapes[slot]
+		shape := &w.s.protos[0].shapes[slot]
 		plane_first := w.gs.world_planes + slot * scene.WORLD_PLANES
-		if len(shape.planes) > 0 do eng.buffer_write(g, &w.gs.planes, plane_first * 16, slice.to_bytes(shape.planes))
-		gshape := scene.shape_pack(shape, u32(plane_first), u32(slot))
+		own := shape.look_slots if shape.look > 0 else shape.planes // (a look's slots: its room as a convex shape's planes)
+		assert(len(own) <= scene.WORLD_PLANES)
+		if len(own) > 0 do eng.buffer_write(g, &w.gs.planes, plane_first * 16, slice.to_bytes(own))
+		if shape.look > 0 do shape.look_first = u32(plane_first)
+		gshape := scene.shape_pack(shape^, u32(plane_first), u32(slot))
 		bytes := ([^]byte)(&gshape)[:size_of(scene.Gpu_Shape)]
 		eng.buffer_write(g, &w.gs.shapes, slot * size_of(scene.Gpu_Shape), bytes)
 	}

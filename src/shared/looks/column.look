@@ -1,0 +1,15 @@
+// A twisted column with a ring melted onto it and a weathered skin, as a shape of the 3D world:
+// a distance in metres, a float expression of point3 (y up, the origin at the middle of the box
+// of a scene's prop of shape "look" that wears it; the box cuts it off). Shapes have no time.
+size 100 100
+param twist = 1.2 in [0, 3]
+param melt = 0.12 in [0.01, 0.4]
+param tilt = 1.1 in [0, 1.57]
+param bumps = 0.03 in [0, 0.08]
+
+let p = point3
+let shaft = sd_box3(rotate_y(p, p.y * twist), [0.22, 1.45, 0.22, 0], 0.04)
+let ring = sd_torus(rotate_x(p - [0, 0.35, 0, 0], tilt), 0.42, 0.08)
+let body = smooth_union(shaft, ring, melt) + (fbm(p * 6, 3) - 0.5) * bumps
+// The twist and the bumps stretch distances: scaled down so that no step passes the surface
+body * 0.75

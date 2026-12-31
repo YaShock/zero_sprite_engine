@@ -1,5 +1,5 @@
 // The camera's visibility drawn, not marched (NME_PRIMARY=raster): every placed shape draws the
-// front faces of its box (a turned box for boxes and convex shapes, the prototype-frame bounds
+// front faces of its box (a turned box for boxes, convex shapes and looks' shapes, the prototype-frame bounds
 // for spheres and capsules; a quarter of a pixel out), and each fragment meets the shape exactly
 // along its pixel's ray. Depth is reversed (near / view depth, test GREATER); a fragment writes
 // its hit's depth, never above the box face's (conservative depth, so the GPU still rejects
@@ -81,7 +81,7 @@ VOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.id = pl;
     Instance I = instance_at(pl.x);
     Shape s = shape_read(shapes, I.first_shape + (pl.y & 0xffffu)); // (above: raster/fade.slang's)
-    if (s.kind == 0u || s.kind == 3u) {
+    if (s.kind == 0u || s.kind == 3u || s.kind == 5u) { // (5: a look's shape, inside its turned box)
         c = s.center; h = s.size; A[0] = s.t0; A[1] = s.t1; A[2] = s.t2;
     } else {
         c = 0.5 * (s.lo + s.hi); h = 0.5 * (s.hi - s.lo); A[0] = float3(1, 0, 0); A[1] = float3(0, 1, 0); A[2] = float3(0, 0, 1);
@@ -173,7 +173,12 @@ FOut fs_main(VOut i) {
 #endif
     // two shapes that share a face: the lower number shows, whatever order they are drawn in (2026-12-27: that order had decided, and
     // changed while one walked). A few millionths of the distance, further away: never above the box's
-    if (shape_hit(s, lo_, ld, 0.0, 1e30, t, n)) o.depth = NEAR / max(t * dot(d, looks()), NEAR) * (1.0 - float((o.id.y + 7u * o.id.x) & 63u) * 1.1920929e-7);
+    // A vfx look's shape (lib/hit.slang's look_shape_hit): met to a quarter of a pixel, and scene_resolve starts there
+    look_cone = 0.5 / (p.forward.w * size.y);
+    if (shape_hit(s, lo_, ld, 0.0, 1e30, t, n)) {
+        o.depth = NEAR / max(t * dot(d, looks()), NEAR) * (1.0 - float((o.id.y + 7u * o.id.x) & 63u) * 1.1920929e-7);
+        if (s.kind == 5u) o.id.y |= half_write(t) << 16;
+    }
     return o;
 #endif
 }

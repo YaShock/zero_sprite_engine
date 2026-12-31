@@ -200,9 +200,10 @@ compile :: proc(root: Expr, allocator := context.allocator, bake_constants := fa
 	)
 }
 
-// A look compiled as one of the 3D world's materials (see world_source)
+// A look compiled for the 3D world (see world_source): one of its materials, or one of its shapes
 WorldFunction :: struct {
-	code:     string, // the look's functions and `vec4 color(vec2 p)`, its color at p
+	code:     string, // the look's functions and `vec4 color(vec2 p)`, its color at p; a shape's `float dist(vec3 q)`, its distance at q
+	shape:    bool, // a shape (world_function's `shape`)
 	size:     [2]f32, // what the look's size() is (a script's `size`)
 	defaults: []f32, // its slots' initial values, padded to a multiple of 4 (Program.defaults)
 	params:   []ParamSlot, // its named slots
@@ -210,8 +211,8 @@ WorldFunction :: struct {
 	error:    string, // why the world can't draw it ("": it can)
 }
 
-// The nodes a world material can't have: there is no screen, camera, layer, light or 3D scene
-// where the world calls its look, only a point on a face
+// The nodes the world's looks can't have: there is no screen, camera, layer, light or 3D scene
+// where the world calls a look, only a point on a face or in a shape
 @(private)
 world_unsupported :: proc(n: ^Node, seen: ^map[^Node]bool) -> string {
 	if n == nil || n in seen^ do return ""
@@ -222,9 +223,9 @@ world_unsupported :: proc(n: ^Node, seen: ^map[^Node]bool) -> string {
 	case .LitScene:
 		return "lit_scene (the world lights its materials itself)"
 	case .LayerSample:
-		return "layer_sample (no layers in the world's materials)"
+		return "layer_sample (no layers in the world's looks)"
 	case .Camera, .PreviousScreen, .FrameNumber:
-		return "a camera node (a material sees no camera)"
+		return "a camera node (the world's looks see no camera)"
 	case .SceneShape, .SceneObject, .SceneRecord:
 		return "the engine's 3D scene"
 	case .LibraryCall:
@@ -240,28 +241,51 @@ world_unsupported :: proc(n: ^Node, seen: ^map[^Node]bool) -> string {
 	return ""
 }
 
-// Compiles a look for the 3D world's materials: a function of the point on a face in look units
-// (y down, as everywhere in looks), its constants baked in, its slots read from the material's
-// blocks (world.glsl's LOOK_BLOCK). Put together with others by world_source. Everything is
-// allocated with `allocator`.
+// Whether a look is a 3D shape: a distance (a float) in terms of point3(), as the world's shapes
+// are (world_function's `shape`) and the editor previews them
+is_shape_look :: proc(root: Expr) -> bool {
+	has_point :: proc(n: ^Node, seen: ^map[^Node]bool) -> bool {
+		if n == nil || n in seen^ do return false
+		seen[n] = true
+		if n.op == .Point3 do return true
+		for i in 0 ..< n.nargs do if has_point(n.args[i], seen) do return true
+		return false
+	}
+	context.allocator = context.temp_allocator
+	r := to_node(root)
+	seen: map[^Node]bool
+	return r.type == .Float && has_point(r, &seen)
+}
+
+// Compiles a look for the 3D world, its constants baked in, its slots read from the world's
+// buffers (world.glsl's LOOK_BLOCK): a material's, a function of the point on a face in look units
+// (y down, as everywhere in looks), or with `shape` a shape's, the distance at a point in its own
+// space (y up), a float expression of point3(). Put together with others by world_source.
+// Everything is allocated with `allocator`.
 world_function :: proc(
 	root: Expr,
 	size := [2]f32{160, 160},
+	shape := false,
 	allocator := context.allocator,
 ) -> (
 	f: WorldFunction,
 ) {
 	context.allocator = context.temp_allocator
 	f.size = size
+	f.shape = shape
 	r := to_node(root)
 	seen: map[^Node]bool
 	if why := world_unsupported(r, &seen); why != "" {
 		f.error = strings.clone(why, allocator)
 		return
 	}
+	if shape && r.type != .Float {
+		f.error = strings.clone("a shape is a distance: a float expression of point3", allocator)
+		return
+	}
 	w := walk_tree(r, true)
 	if w.data_size > 0 {
-		f.error = strings.clone("data_array (a material has no texture)", allocator)
+		f.error = strings.clone("data_array (the world gives a look no texture)", allocator)
 		return
 	}
 	g := Gen {
@@ -272,18 +296,33 @@ world_function :: proc(
 	strings.builder_init(&g.funcs)
 	locals: Locals
 	strings.builder_init(&locals.sb)
-	value := emit_local(&g, &locals, r)
-	to_rgba := [Type]string {
-		.Float = "vec4(vec3(%s), 1.0)",
-		.Vec2  = "vec4(%s, 0.0, 1.0)",
-		.Vec4  = "%s",
+	code: string
+	if shape {
+		// the shape's function, with what doesn't depend on the point computed once by its caller
+		fn := emit_shape(&g, r, .ShapeAt)
+		args := strings.builder_make()
+		for h in fn.hoisted do fmt.sbprintf(&args, ", %s", emit_local(&g, &locals, h))
+		code = fmt.tprintf(
+			"%sfloat dist(vec3 q) {{\n%s\treturn shape_%d(q%s);\n}}\n",
+			strings.to_string(g.funcs),
+			strings.to_string(locals.sb),
+			fn.id,
+			strings.to_string(args),
+		)
+	} else {
+		value := emit_local(&g, &locals, r)
+		to_rgba := [Type]string {
+			.Float = "vec4(vec3(%s), 1.0)",
+			.Vec2  = "vec4(%s, 0.0, 1.0)",
+			.Vec4  = "%s",
+		}
+		code = fmt.tprintf(
+			"%svec4 color(vec2 p) {{\n%s\treturn %s;\n}}\n",
+			strings.to_string(g.funcs),
+			strings.to_string(locals.sb),
+			fmt.tprintf(to_rgba[r.type], value),
+		)
 	}
-	code := fmt.tprintf(
-		"%svec4 color(vec2 p) {{\n%s\treturn %s;\n}}\n",
-		strings.to_string(g.funcs),
-		strings.to_string(locals.sb),
-		fmt.tprintf(to_rgba[r.type], value),
-	)
 	f.code = strings.clone(code, allocator)
 	f.defaults = make([]f32, len(w.values), allocator)
 	copy(f.defaults, w.values[:])
@@ -296,31 +335,73 @@ world_function :: proc(
 	return
 }
 
-// The 3D world's include of its materials' looks (world_function's): world.glsl, the prelude,
-// each look in a namespace of its own (look_<i>) and `vec4 look_color(int index, vec2 p)`, the
-// color of look `index` at p (magenta for an index it doesn't have), which sets the look's size
-// first. The macros that stand in for the screen's inputs are undefined at the end.
-world_source :: proc(looks: []WorldFunction, allocator := context.allocator) -> string {
+// The 3D world's include of a set of its looks (world_function's, all materials or all shapes):
+// `import glsl;`, then in the namespace `space` world.glsl, the prelude and each look in a namespace
+// of its own (look_<i>), their slots read from `block`[look_base + i] (`block`: the world's buffer
+// of float4s that holds them, a global of the includer). Then the entry, outside it:
+//   materials: `vec4 look_color(int index, uint base, vec2 p, float px, float time)`, the color of
+//     look `index` at p, its slots from block[base], px look units a pixel (magenta for an index
+//     it doesn't have)
+//   shapes: `float look_shape_dist(int index, uint base, vec3 q)`, the distance of shape `index`
+//     at q (1e30 for an index it doesn't have), and the macro VFX_SHAPES
+// Each set has its own copy of the prelude, so a shader can include both. The macros that stand in
+// for the screen's inputs are undefined at the end.
+world_source :: proc(
+	looks: []WorldFunction,
+	space, block: string,
+	allocator := context.allocator,
+) -> string {
+	shapes := len(looks) > 0 && looks[0].shape
 	sb := strings.builder_make(allocator)
+	fmt.sbprintf(
+		&sb,
+		"import glsl;\nnamespace %s {{\nstatic uint look_base = 0u;\n#define LOOK_BLOCK(i) %s[look_base + uint(i)]\n",
+		space,
+		block,
+	)
 	strings.write_string(&sb, WORLD_HEADER)
 	strings.write_string(&sb, PRELUDE)
 	for f, i in looks {
+		assert(f.shape == shapes, "vfx.world_source: materials and shapes in one set")
 		fmt.sbprintf(&sb, "namespace look_%d {{\n%s}}\n", i, f.code)
 	}
-	strings.write_string(&sb, "vec4 look_color(int index, vec2 p) {\n")
-	for f, i in looks {
+	strings.write_string(&sb, "}\n")
+	if shapes {
 		fmt.sbprintf(
 			&sb,
-			"\tif (index == %d) {{ u_size = %s; u_extent = u_size; return look_%d::color(p); }}\n",
-			i,
-			literal({f.size.x, f.size.y, 0, 0}, .Vec2),
-			i,
+			"#define VFX_SHAPES\nfloat look_shape_dist(int index, uint base, vec3 q) {{\n\t%s::look_base = base;\n",
+			space,
 		)
+		for _, i in looks {
+			fmt.sbprintf(&sb, "\tif (index == %d) return %s::look_%d::dist(q);\n", i, space, i)
+		}
+		strings.write_string(&sb, "\treturn 1e30;\n}\n")
+	} else {
+		fmt.sbprintf(
+			&sb,
+			"vec4 look_color(int index, uint base, vec2 p, float px, float time) {{\n\t%s::look_base = base;\n\t%s::u_px = px;\n\t%s::u_time = time;\n",
+			space,
+			space,
+			space,
+		)
+		for f, i in looks {
+			fmt.sbprintf(
+				&sb,
+				"\tif (index == %d) {{ %s::u_size = %s; %s::u_extent = %s::u_size; return %s::look_%d::color(p); }}\n",
+				i,
+				space,
+				literal({f.size.x, f.size.y, 0, 0}, .Vec2),
+				space,
+				space,
+				space,
+				i,
+			)
+		}
+		strings.write_string(&sb, "\treturn vec4(1.0, 0.0, 1.0, 1.0);\n}\n")
 	}
-	strings.write_string(&sb, "\treturn vec4(1.0, 0.0, 1.0, 1.0);\n}\n")
 	strings.write_string(
 		&sb,
-		"#undef u_p\n#undef gl_SampleMask\n#undef dFdxFine\n#undef dFdyFine\n#undef texelFetch\n",
+		"#undef LOOK_BLOCK\n#undef LOOK_PX\n#undef u_p\n#undef gl_SampleMask\n#undef dFdxFine\n#undef dFdyFine\n#undef texelFetch\n",
 	)
 	return strings.to_string(sb)
 }

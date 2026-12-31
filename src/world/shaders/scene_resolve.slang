@@ -123,7 +123,7 @@ uint4 resolve(uint2 id, float2 size, out float3 d, out float3 n, out float off) 
 #endif
     if (seen.x != NONE) {
         Instance I = instance_at(seen.x);
-        float from = half_read(seen.y >> 16); // a body's pixel: about how far (raster/figure.slang)
+        float from = half_read(seen.y >> 16); // a body's or a vfx look's pixel: about how far (raster/figure.slang, raster/outline.slang)
         seen.y &= 0xffffu;
         if ((p.counts.z & 16384u) != 0u && ((id.x & 1u) | ((id.y & 1u) << 1)) == (p.counts.w & 3u)) shape_seen[shape_bases[seen.x] + seen.y] = p.counts.w; // (a pixel in four, another each frame)
         Shape s = shape_read(shapes, I.first_shape + seen.y);
@@ -135,7 +135,7 @@ uint4 resolve(uint2 id, float2 size, out float3 d, out float3 n, out float off) 
             t = from + figure_dist(s, lo_ + ld * from, (1u << (s.plane_count / 2u)) - 1u, nl);
             nl -= ld * max(dot(nl, ld) + 0.01, 0.0); // (a rim's pixel, met a hair off it: square to the ray, not flipped)
             met = t < tmax;
-        } else met = shape_hit(s, lo_, ld, 0.0, tmax, t, nl, inner);
+        } else met = shape_hit(s, lo_, ld, s.kind == 5u ? max(from * 0.998 - 0.002, 0.0) : 0.0, tmax, t, nl, inner); // (a look's: from just before where the outline met it)
         if (s.kind == 3u && s.core > 0xffffu && nl.z > 0.5) // a cloth's strip (Shape.bend): its light as one bent cloth's
             nl = normalize(nl + float3(nl.z, 0.0, -nl.x) * (half_read(s.core & 0xffffu) + half_read(s.core >> 16) * (lo_.x + ld.x * t)));
         if (met) {

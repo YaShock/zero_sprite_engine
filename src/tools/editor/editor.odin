@@ -197,18 +197,29 @@ check_presets :: proc() -> bool {
 	return all_ok
 }
 
-// The world materials' looks (src/shared/looks): each compiled for the world
-// (fx.world_function), all of them into the 3D world's scene_faces_look, as a scene wearing them
-// all would have it
+// The world's looks (src/shared/looks): each compiled for the world (fx.world_function), the
+// materials all into the 3D world's scene_faces_look and the shapes (a distance of point3) all
+// into the shaders that meet shapes (WORLD_SHAPE_SHADERS: the march, the camera's hits and the
+// shape maps' shadows, the bricks, GI, the raster outline), as a scene wearing them all would have them
 WORLD_LOOKS :: "src/shared/looks"
+WORLD_SHAPE_SHADERS :: [?]string {
+	"scene_march.spv",
+	"scene_resolve.spv",
+	"scene_faces_near.spv",
+	"brick_fill.spv",
+	"gi_gather.spv",
+	"outline.frag.spv",
+}
 check_world_looks :: proc() -> bool {
 	entries, err := os.read_all_directory_by_path(WORLD_LOOKS, context.temp_allocator)
 	if err != nil {
 		fmt.eprintln("FAIL", WORLD_LOOKS, err)
 		return false
 	}
-	looks := make([dynamic]fx.WorldFunction, context.temp_allocator)
-	names := make([dynamic]string, context.temp_allocator)
+	looks, shapes: [dynamic]fx.WorldFunction
+	look_names, shape_names: [dynamic]string
+	looks.allocator, shapes.allocator = context.temp_allocator, context.temp_allocator
+	look_names.allocator, shape_names.allocator = context.temp_allocator, context.temp_allocator
 	ok := true
 	for e in entries {
 		if filepath.ext(e.name) != ".look" do continue
@@ -230,30 +241,62 @@ check_world_looks :: proc() -> bool {
 			ok = false
 			continue
 		}
-		look := fx.world_function(script.look, script.size, context.temp_allocator)
+		shape := fx.is_shape_look(script.look)
+		look := fx.world_function(
+			script.look,
+			script.size,
+			shape,
+			allocator = context.temp_allocator,
+		)
 		if look.error != "" {
-			fmt.eprintf("FAIL %s: not a world material: %s\n", e.name, look.error)
+			fmt.eprintf(
+				"FAIL %s: not a world %s: %s\n",
+				e.name,
+				"shape" if shape else "material",
+				look.error,
+			)
 			ok = false
 			continue
 		}
-		append(&looks, look)
-		append(&names, e.name)
+		append(&shapes if shape else &looks, look)
+		append(&shape_names if shape else &look_names, e.name)
 	}
-	if len(looks) == 0 do return ok
-	start := time.now()
-	folder := world.generated_folder(
-		"looks.slang",
-		fx.world_source(looks[:], context.temp_allocator),
-	)
-	if log := world.check_shader("scene_faces_look.spv", folder); log != "" {
-		fmt.eprintf("FAIL world looks (%s)\n%s", WORLD_LOOKS, log)
-		return false
+	if len(looks) > 0 {
+		start := time.now()
+		folder := world.generated_folder(
+			"looks.slang",
+			fx.world_source(looks[:], "vfx_materials", "materials", context.temp_allocator),
+		)
+		if log := world.check_shader("scene_faces_look.spv", folder); log != "" {
+			fmt.eprintf("FAIL world looks (%s)\n%s", WORLD_LOOKS, log)
+			ok = false
+		} else {
+			fmt.printfln(
+				"ok   world looks      %s in scene_faces_look (%.1f s)",
+				strings.join(look_names[:], ", ", context.temp_allocator),
+				time.duration_seconds(time.since(start)),
+			)
+		}
 	}
-	fmt.printfln(
-		"ok   world looks      %s in scene_faces_look (%.1f s)",
-		strings.join(names[:], ", ", context.temp_allocator),
-		time.duration_seconds(time.since(start)),
-	)
+	if len(shapes) > 0 {
+		start := time.now()
+		folder := world.generated_folder(
+			"shapes.slang",
+			fx.world_source(shapes[:], "vfx_shapes", "planes", context.temp_allocator),
+		)
+		shaders := WORLD_SHAPE_SHADERS
+		failed := false
+		for f in shaders {
+			if log := world.check_shader(f, "", folder); log != "" {
+				fmt.eprintf("FAIL world shapes (%s)\n%s", WORLD_LOOKS, log)
+				failed = true
+			}
+		}
+		if failed do ok = false
+		else {
+			fmt.printfln("ok   world shapes     %s in %s (%.1f s)", strings.join(shape_names[:], ", ", context.temp_allocator), strings.join(shaders[:], ", ", context.temp_allocator), time.duration_seconds(time.since(start)))
+		}
+	}
 	return ok
 }
 

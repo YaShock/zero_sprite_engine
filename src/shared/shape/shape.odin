@@ -48,6 +48,13 @@ Shape :: struct {
 	// 2026-12-24, NME only: a flat strip of a bent cloth (gen/banner.odin): how far its front's normal turns, as a
 	// tangent: bend.x + bend.y × its prototype's x, so it meets its neighbours' without a crease
 	bend:       [2]f32,
+	// 2026-12-31, NME only: 1 + its number among the scene's shapes that are vfx looks (0: none), sphere traced inside
+	// its box by the GPU (the box: size and turn) and the box itself to the CPU; its look units a metre and its
+	// slots (src/world/scene/looks.odin), and where those are in the GPU's planes (set by scene.upload)
+	look:       int,
+	look_scale: f32,
+	look_slots: [][4]f32,
+	look_first: u32,
 }
 
 // An integer hash (pcg), so other programs (Python, GDScript) can repeat the same random choices.

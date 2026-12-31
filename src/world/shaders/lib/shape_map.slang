@@ -8,7 +8,7 @@ struct Shape_Map_Head {
 };
 [[vk::binding(MAP_AT, 0)]] ConstantBuffer<Shape_Map_Head> map_head;
 [[vk::binding(MAP_AT + 1, 0)]] Buffer<uint2> map_texels; // the table: a tile's first unit (16 bytes), its lists' first; a tile's texels: first entry (24 bits) and their number, closed below this height
-[[vk::binding(MAP_AT + 2, 0)]] Buffer<uint> map_ids;     // first row (22 bits), its planes' number (8), a round shape, a pane
+[[vk::binding(MAP_AT + 2, 0)]] Buffer<uint> map_ids;     // first row (22 bits), its planes' number (8; 255: a look's shape), a round shape, a pane
 [[vk::binding(MAP_AT + 3, 0)]] Buffer<float4> map_planes; // rows: a pair of faces (h = x u + y v + z, w up and down), a plane (w 1 from above, -1 from below), a round shape's two (an end, w its radius; the other)
 
 static const uint MAP_TILE = 64u, MAP_AROUND = 64u, MAP_LEVELS = 8u, MAP_TEXELS = 2048u, MOVE_PLANES = 32768u;
@@ -25,13 +25,22 @@ bool shape_map_list(uint list, uint ids, uint rows, float3 q, inout uint panes) 
             float4 a = map_planes[at], b = map_planes[at + 1u], c = map_planes[at + 2u]; // a box's pairs of faces
             float3 mid = float3(dot(a.xyz, float3(q.xy, 1.0)), dot(b.xyz, float3(q.xy, 1.0)), dot(c.xyz, float3(q.xy, 1.0))), r = float3(a.w, b.w, c.w), lo = mid - r, hi = mid + r;
             float2 span = float2(max(q.z, max(lo.x, max(lo.y, lo.z))), min(hi.x, min(hi.y, hi.z)));
-            for (uint i = at + 3u; i < at + 3u + n; i++) { // a convex shape's own
-                float4 pl = map_planes[i];
-                float z = pl.x * q.x + pl.y * q.y + pl.z;
-                if (pl.w > 0.0) span.y = min(span.y, z);
-                else span.x = max(span.x, z);
+            if (n == 255u) { // a vfx look's shape (scene/shape_map.odin's MAP_LOOK): traced up h within its box
+                met = span.x < span.y;
+#ifdef VFX_SHAPES
+                float4 o = map_planes[at + 3u], a0 = map_planes[at + 4u], a1 = map_planes[at + 5u], a2 = map_planes[at + 6u];
+                float3 rel = q - o.xyz;
+                met = met && look_shape_met(asint(a0.w), asuint(a1.w), o.w, map_planes[at + 7u].xyz, float3(dot(a0.xyz, rel), dot(a1.xyz, rel), dot(a2.xyz, rel)), float3(a0.z, a1.z, a2.z), span.x - q.z, span.y - q.z, span.x <= q.z);
+#endif
+            } else {
+                for (uint i = at + 3u; i < at + 3u + n; i++) { // a convex shape's own
+                    float4 pl = map_planes[i];
+                    float z = pl.x * q.x + pl.y * q.y + pl.z;
+                    if (pl.w > 0.0) span.y = min(span.y, z);
+                    else span.x = max(span.x, z);
+                }
+                met = span.x < span.y;
             }
-            met = span.x < span.y;
         } else { // a sphere or a capsule: the ray's nearest way past its middle line
             float4 a = map_planes[at];
             float3 ba = map_planes[at + 1u].xyz - a.xyz, w = q - a.xyz;

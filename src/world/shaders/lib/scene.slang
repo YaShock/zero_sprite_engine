@@ -127,6 +127,45 @@ float box_box_dist(float3 alo, float3 ahi, float3 blo, float3 bhi) {
     return length(max(max(alo - bhi, blo - ahi), 0.0));
 }
 
+// 2026-12-31 (step 5 of "Merging NME"): the scene's shapes that are vfx looks, kind 5 (scene/gpu.odin's
+// shape_pack): a box (center, size, t0..t2) holding the look's shape, round_ its look units a metre, its
+// look's number in plane_count and its slots at plane_first in `planes`. The scene's file defines
+// VFX_SHAPES and look_shape_dist (vfx.world_source); the stand-in (shaders/shapes/shapes.slang) nothing.
+#include "shapes.slang"
+#ifdef VFX_SHAPES
+// The distance at q (the shape's own frame: from its centre along its axes, metres) to look number index
+// (its slots at base in planes, scale look units a metre), cut to its box of half sizes size
+float look_shape_at(int index, uint base, float scale, float3 size, float3 q) {
+    float3 e = abs(q) - size;
+    float box = length(max(e, 0.0)) + min(max(e.x, max(e.y, e.z)), 0.0);
+    return max(box, look_shape_dist(index, base, q * scale) / scale);
+}
+float look_shape_local(Shape s, float3 q) { return look_shape_at(int(s.plane_count), s.plane_first, s.round_, s.size, q); }
+
+// Whether such a shape lies on the way o + d t, t0 < t < t1 (its own frame; d of any length): the shape
+// maps' shadows (lib/shape_map.slang, lib/lamp_maps.slang). leave: the way starts on a surface, maybe its
+// own: out of the shape first, so that it doesn't shadow itself.
+static const uint LOOK_SHADOW_STEPS = 64;
+bool look_shape_met(int index, uint base, float scale, float3 size, float3 o, float3 d, float t0, float t1, bool leave) {
+    float len = length(d);
+    if (len < 1e-9 || t0 >= t1) return false;
+    float3 u = d / len;
+    float t = t0 * len, to = t1 * len;
+    float k = look_shape_at(index, base, scale, size, o + u * t);
+    uint i = 0u;
+    if (leave) for (; i < LOOK_SHADOW_STEPS && k < 1e-3 && t < to; i++) {
+        t += max(-k, 0.0) + 5e-3;
+        k = look_shape_at(index, base, scale, size, o + u * t);
+    }
+    for (; i < LOOK_SHADOW_STEPS && t < to; i++) {
+        if (k < 1e-3) return true;
+        t += k;
+        k = look_shape_at(index, base, scale, size, o + u * t);
+    }
+    return false;
+}
+#endif
+
 // Signed distance from p (the prototype's frame) to a shape; outside a convex shape a bound.
 // Reads the includer's `planes` (a StructuredBuffer or a texel Buffer of float4).
 float shape_dist(Shape s, float3 p) {
@@ -138,6 +177,9 @@ float shape_dist(Shape s, float3 p) {
     }
     float3 rel = p - s.center;
     float3 q = float3(dot(rel, s.t0), dot(rel, s.t1), dot(rel, s.t2));
+#ifdef VFX_SHAPES
+    if (s.kind == 5u) return look_shape_local(s, q);
+#endif
     if (s.kind == 0u) {
         float3 e = abs(q) - (s.size - s.round_);
         return length(max(e, 0.0)) + min(max(e.x, max(e.y, e.z)), 0.0) - s.round_;

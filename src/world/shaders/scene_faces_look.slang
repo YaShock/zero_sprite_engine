@@ -5,7 +5,8 @@
 //   the sun's share (half). Other pixels: left as they were.
 // The looks are vfx's, compiled by the program into looks.slang (vfx.world_source), which it writes
 // into a folder of the cache of its own (gpu's generated_folder) given to Slang as an include path:
-// look_color(index, p) is the colour of the look number index at p in look units, y down. A look is
+// look_color(index, base, p, px, time) is the colour of look number index at p in look units, y down,
+// its slots from materials[base], px look units a pixel. A look is
 // drawn on a face as the face surfaces are (shared/surface/surface.glsl's frame: x along the face,
 // y up it, in the prototype's frame; a ball's or a capsule's side unrolled into one face), scaled
 // by the material's look units a metre, its pixel the footprint's.
@@ -34,10 +35,7 @@ struct Push {
 
 #include "../../shared/surface/surface.glsl"
 
-// the material's slots, for the looks' u_p (vfx's world.glsl)
-static uint look_base = 0u;
-#define LOOK_BLOCK(i) materials[look_base + uint(i)]
-#include "looks.slang"
+#include "looks.slang" // (look_color: its slots from materials[base])
 
 uint half2(float a, float b) { return half_write(a) | (half_write(b) << 16); }
 
@@ -91,10 +89,7 @@ void main(uint3 id: SV_DispatchThreadID) {
     }
     float4 h0 = materials[so];
     float scale = h0.z;
-    look_base = so + 2u;
-    u_time = p.size_time.z;
-    u_px = fp * scale;
-    float4 c = look_color(int(h0.y + 0.5), float2(q.x, -q.y) * scale);
+    float4 c = look_color(int(h0.y + 0.5), so + 2u, float2(q.x, -q.y) * scale, fp * scale, p.size_time.z);
     float3 albedo = lerp(materials[so + 1].rgb, linear_of(c.rgb), saturate(c.a));
     faces[i] = uint4(half2(albedo.r, albedo.g), half2(albedo.b, materials[2 * mat].w), pack_normal(n), half_write(1.0));
 }

@@ -89,7 +89,7 @@ Box_Ref :: struct {
 
 Prop_Ref :: struct {
 	name:        string,
-	shape:       string, // sphere, capsule (upright, height caps included), box (size, yaw)
+	shape:       string, // sphere, capsule (upright, height caps included), box (size, yaw), look (size, yaw: looks.odin)
 	center:      [3]f32,
 	radius:      f32,
 	height:      f32,
@@ -114,6 +114,11 @@ Prop_Ref :: struct {
 	cut:         f32,
 	sides:       int,
 	group:       string, // props next to each other in the file with the same group are one instance (one stone of two capsules; a fire's wood): a ray tests their box once
+	// 2026-12-31: a shape that is a vfx look (looks.odin): its script (a name in src/shared/looks or a .look file from the
+	// file's folder), look units a metre (1), and its params changed
+	look:        string,
+	scale:       f32,
+	set:         json.Value,
 }
 
 // 2026-12-24: cliffs of basalt along a maze's walls (../shared/gen/basalt.odin)
@@ -378,6 +383,7 @@ Scene :: struct {
 	land_edits:      []land.Edit, // the land's levelled places
 	surfaces:        map[string]Material_Blocks, // the materials with a library surface, by name (faces.odin)
 	looks:           [dynamic]Scene_Look, // the look scripts its materials wear, by number (looks.odin)
+	shape_looks:     [dynamic]Scene_Look, // the look scripts its shapes are, by number (looks.odin)
 	placed_as:       []int, // the file's boxes, then its props: each one's instance (-1: none; a group's share one)
 	goblins:         [dynamic]Goblin_Ref,
 	rotors:          [dynamic]Rotor_Ref,
@@ -464,7 +470,11 @@ load :: proc(path: string) -> (s: Scene, ok: bool) {
 			append(&s.lights_pass, p.lights_pass)
 			append(&groups, p.group)
 		}
-		if shape, sok := prop_shape(p, m); sok {
+		shape: sh.Shape
+		sok: bool
+		if p.shape == "look" do shape, sok = look_shape(&s, path, p, m)
+		else do shape, sok = prop_shape(p, m)
+		if sok {
 			s.placed_as[len(s.file.boxes) + i] = len(world.shapes)
 			append(&world.shapes, shape)
 		}
