@@ -88,6 +88,8 @@ Layer :: struct {
 	tone_map:   bool, // the screen so far, linear light, made display values (set_layer_tone_map)
 	exposure:   f32, // the tone map's
 	linear:     bool, // below a tone map: its images are half-float
+	history:    bool, // a buffer that keeps its previous frame's image (set_layer_history)
+	previous:   RenderTarget, // that image: the one `image` was last frame, swapped every frame
 }
 
 @(private)
@@ -194,6 +196,20 @@ set_layer_buffer :: proc(z_index: int, divisor := 1) {
 	layer.divisor, layer.buffer = math.max(divisor, 1), true
 }
 
+// Gives a buffer layer (set_layer_buffer) a history: the image it was drawn into in the
+// previous frame is kept, and its looks (and later layers') can read it with
+// vfx.layer_history where vfx.previous_screen puts a point, e.g. to do part of the work each
+// frame and take the rest from the last (Light Room traces two of four lights' shadows a
+// frame), or to blend what they draw with what the layer held, so that samples add up over
+// frames. The two images take turns. The previous image starts transparent, also after the
+// window changes size; the buffer is drawn into every frame, even with nothing visible (it
+// is then cleared).
+set_layer_history :: proc(z_index: int) {
+	layer := &scene.layers[z_index]
+	assert(layer.buffer, "set_layer_history: the layer must be a buffer (set_layer_buffer)")
+	layer.history = true
+}
+
 // Makes a layer a bloom: where it comes in the drawing order, the screen as drawn so far is
 // copied, the parts brighter than `threshold` (0..1, the screen's own values) are kept,
 // shrunk `divisor` times and blurred (`soften`, sigma in small pixels), and the result is
@@ -240,9 +256,14 @@ set_exposure :: proc(exposure: f32) {
 	}
 }
 
-// The image a buffer layer was drawn into this frame (see vfx.layer_sample)
+// The image a buffer layer was drawn into this frame (see vfx.layer_sample), or, for
+// z_index + vfx.LAYER_HISTORY, the one it was drawn into in the previous frame
+// (vfx.layer_history)
 @(private)
 layer_texture :: proc(z_index: int) -> Texture {
+	if z_index >= vfx.LAYER_HISTORY {
+		return scene.layers[z_index - vfx.LAYER_HISTORY].previous.texture
+	}
 	return scene.layers[z_index].image.texture
 }
 
@@ -264,12 +285,27 @@ render_layer_images :: proc(camera: Camera2D) {
 				break
 			}
 		}
-		if layer.empty && (!layer.buffer || layer.cleared) {
+		if layer.empty && (!layer.buffer || layer.cleared) && !layer.history {
 			continue // a buffer that is read must at least be cleared
 		}
 		div := f32(max(layer.divisor, 1))
 		w := i32(math.ceil(engine.width * engine.viewport.scale / div))
 		h := i32(math.ceil(engine.height * engine.viewport.scale / div))
+		if layer.history {
+			// Last frame's image becomes the previous one, and the previous one is drawn over
+			layer.image, layer.previous = layer.previous, layer.image
+			if layer.previous.id == 0 ||
+			   layer.previous.texture.width != w ||
+			   layer.previous.texture.height != h {
+				if layer.previous.id != 0 {
+					gfx_unload_target(layer.previous)
+				}
+				layer.previous = load_layer_target(&layer, w, h)
+				gfx_begin_target(layer.previous)
+				gfx_clear({0, 0, 0, 0})
+				gfx_end_target()
+			}
+		}
 		if layer.image.id == 0 ||
 		   layer.image.texture.width != w ||
 		   layer.image.texture.height != h {

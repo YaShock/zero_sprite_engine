@@ -55,6 +55,11 @@ uniform int u_premultiplied;
 const int MAX_LIGHTS_3D = 32;
 uniform vec4 u_lights3d[MAX_LIGHTS_3D * 2];
 
+// The 3D cameras as the previous frame drew them (as u_cameras; in the first frame the same),
+// for vfx.previous_screen, and the frame's number in x, for vfx.frame_number
+uniform vec4 u_previous_cameras[MAX_CAMERAS * 4];
+uniform vec4 u_frame;
+
 // The 3D scene (engine.set_scene_3d, read by vfx.scene_shape through glsl/scene.glsl): its
 // grid and its objects' spheres and records, four values a texel; scene_vec4 reads the four
 // from a multiple of 4

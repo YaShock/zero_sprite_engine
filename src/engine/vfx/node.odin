@@ -115,6 +115,8 @@ Op :: enum u8 {
 	CapsuleOcclusion,
 	HazeLights,
 	Camera, // count[0]: which of the camera's values (camera_value)
+	PreviousScreen,
+	FrameNumber,
 	// 3D shapes: distances as functions of point3()
 	Point3,
 	Primitive3, // count[0]: which (Primitive3)
@@ -823,6 +825,21 @@ layer_sample :: proc(z_index: int, at: Expr, loc := #caller_location) -> ^Node {
 	return origin(n, loc)
 }
 
+// The image buffer layer `z_index` was drawn into in the previous frame, for a layer with a
+// history (engine.set_layer_history), at virtual position `at` (where previous_screen puts a
+// 3D point), bilinear like layer_sample: for looks that take part of their work from the last
+// frame, or blend what they draw with what the layer held to add samples up over frames. It
+// counts as one of the look's two layers.
+layer_history :: proc(z_index: int, at: Expr, loc := #caller_location) -> ^Node {
+	n := new_node(.LayerSample, .Vec4, at)
+	n.count = {z_index, 1}
+	return origin(n, loc)
+}
+
+// The layer id a look's program samples for layer_history (Program.layer): the layer's index
+// plus this, so the renderer binds the layer's previous image
+LAYER_HISTORY :: 1 << 16
+
 // Fractal value noise with integer hashing (the same algorithm as a game's own CPU code
 // can run, so both get the very same pattern): `octaves` layers, each twice as dense and
 // half as strong, normalized to [0, 1). The seed is a 32-bit integer given as its high and
@@ -1103,6 +1120,23 @@ camera_value :: proc(v: CameraValue, loc := #caller_location) -> ^Node {
 	n := new_node(.Camera, .Float if v == .Pixel else .Vec4)
 	n.count[0] = int(v)
 	return origin(n, loc)
+}
+
+// Where the 3D point `pos` (a vec4, w 0) was on the virtual screen in the previous frame,
+// seen through the look's camera as it was then (engine: the cameras as the last frame drew
+// them; in the first frame, as they are): x and y in virtual units (as world() gives, for
+// layer_history), the distance from the camera, and w 1 if the point was in front of the
+// camera (0: behind it, x and y mean nothing). For a point that stood still, the difference
+// from world() is how the camera moved across it.
+previous_screen :: proc(pos: Expr, loc := #caller_location) -> ^Node {
+	return origin(new_node(.PreviousScreen, .Vec4, pos), loc)
+}
+
+// The number of the frame being drawn (counting from 1, back to 0 after 65535), e.g. to share
+// work out between frames: a look that keeps what it worked out in a layer with a history
+// (engine.set_layer_history) can do part of it each frame and take the rest from the last.
+frame_number :: proc(loc := #caller_location) -> ^Node {
+	return origin(new_node(.FrameNumber, .Float), loc)
 }
 
 // Values per light in the array read by point_lights, capsule_shadows and haze_lights: x, y,

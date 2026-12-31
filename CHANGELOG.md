@@ -10,7 +10,49 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Take Light Room's ambient occlusion from the 3D scene
+## Reuse the last frame for Light Room's room shadows
+
+Buffer layers can keep their last frame, and looks can reproject onto it (phase 3 of `docs/3D_TRANSITION.md`, "Reusing the last frame"); Light Room's room shadows use it to trace half their lights per frame.
+
+- Engine: `set_layer_history(z)` gives a buffer layer a second image (`Layer.previous`), swapped with its image before it is drawn in `render_layer_images` (cleared when made or resized; such a buffer is drawn every frame). `vfx.layer_history(z, at)` reads the previous image (the program's layer is `z + vfx.LAYER_HISTORY`, which `layer_texture` resolves; a layer with no image reads as white). The frame block carries the 3D cameras as the last frame drew them (`engine.previous`, stored after each render; the current ones in the first frame) and the frame's number: `vfx.previous_screen(pos)` gives where a 3D point was on the virtual screen in the last frame (the prelude's `previous_screen`, w 1 if it was in front of the camera), and `vfx.frame_number()` the frame's number.
+- Light Room: the room's shadow buffer keeps its last frame and traces two of its four lights per frame (0 and 1 in even frames, 2 and 3 in odd ones, the others' range set to 0 in `scene_shadows`), taking the other two from where the same point of the room was in the last frame (the room stands still, so the camera's motion is the whole reprojection). The buffer costs 0.55–0.66 → 0.27–0.36 ms in the runs below (0.85 → 0.50 in a still-camera A/B), for half the shadows one frame late every other frame. `ROOM_TEMPORAL=off` traces all four every frame, as before.
+- Frames: Light Room differs from 84cb9e6 by 0.28 channel values on average in scene 1, 0.008 in the flood and about 0.17 in the deep (most of the deep's the frame-rate text); without the reprojection the flood, where the camera moves most, would differ by 0.16. No validation messages; `editor --check` passes, and every demo and the editor type-check, also for Windows. The other demos draw the same frames.
+- Tried first and dropped: fewer steps per frame (8, 6, 4 instead of 16), with the first step jittered per pixel and frame and the results accumulated in the history, clamped to the neighborhood. Below 16 steps the trace stops short of far occluders and loses shadow outright (at 4, a box's shadow on the wall nearly vanishes), a bias that accumulating doesn't remove, and at 8 the saving (about 0.3 ms) was no larger than tracing half the lights.
+
+Measured alternately with 84cb9e6 in one session, headless on the NVIDIA GPU (old, new, new, old, then new, old; the first new run is left out, since a compile ran beside it). The GPU's clock varied a lot between runs (Light Room's old runs 3.12–3.67 ms), so the GPU times of the unchanged demos move with it.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 73.0 | 13.55 / 17.60 / 27.34 | 1 | 0.63 | 95% | 40 | 0 (36 from manifest in 7–8 ms) |
+| Tower defense | 56.2 | 17.21 / 25.93 / 39.80 | 2 | 0.14 | 94% | 60 | 0 (42 from manifest in 10–11 ms) |
+| Galcon | 55.2 | 17.40 / 27.26 / 36.39 | 1 | 0.67 | 94% | 37 | 0 (29 from manifest in 5 ms) |
+| AlgoGame | 47.5 | 20.82 / 25.88 / 37.33 | 0 | 1.38 | 96% | 81 | 0 (24 from manifest in 4–5 ms) |
+| Light Room | 35.0 | 28.30 / 36.36 / 50.19 | 0 | 2.74 | 98% | 326 | 0 (35 from manifest in 26 ms) |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.33 ms, `brick_look` 0.24 ms; Tower defense: `tree_look` 0.03 ms, `boulder_look` 0.03 ms; Galcon: `space_look` 0.47 ms, `planet_look` 0.16 ms; AlgoGame: `unless_hidden` 0.34 ms, `light_splats_look` 0.32 ms, `jelly_look` 0.24 ms; Light Room: `object_look` 1.03 ms, `room_look` 0.52 ms, `logo_look` 0.34 ms.
+
+Stress test, the average of two runs (tprev-2, tprev-3 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 17.0 | 25.3 (26.4) | 30.0 (35.6) |
+| 2. animated | 800 | 14.5 | 27.5 (26.9) | 32.1 (34.1) |
+| 3. movers and lights | 1,160 | 9.7 | 30.3 (29.6) | 42.2 (35.9) |
+| 4. spawn churn | 1,160 | 0 | 32.8 (30.5) | 48.1 (37.5) |
+| 5. double load | 1,860 | 25.5 | 33.4 (32.5) | 40.3 (44.1) |
+
+Over the whole run: draw calls per frame 606 → 604 on Vulkan; GPU 1.66 → 1.62 ms on Vulkan.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 73.4 → 73.0 (-1%) | 0.54 → 0.63 (+18%) | 0.163 → 0.166 (+2%) | 0.191 → 0.190 (-1%) | 12.09 → 12.19 (+1%) | 47 → 40 (-15%) |
+| Tower defense | 58.2 → 56.2 (-3%) | 0.18 → 0.14 (-22%) | 0.065 → 0.071 (+8%) | 0.249 → 0.263 (+5%) | 15.19 → 15.86 (+4%) | 64 → 60 (-6%) |
+| Galcon | 56.0 → 55.2 (-1%) | 0.62 → 0.67 (+8%) | 0.191 → 0.196 (+3%) | 0.310 → 0.321 (+3%) | 15.90 → 15.99 (+1%) | 41 → 37 (-8%) |
+| Stress test | 34.0 → 33.5 (-1%) | 1.66 → 1.62 (-3%) | 0.429 → 0.434 (+1%) | 2.303 → 2.321 (+1%) | 25.67 → 26.09 (+2%) | 88 → 91 (+3%) |
+| AlgoGame | 47.5 → 47.5 | 1.52 → 1.38 (-9%) | 2.257 → 2.261 | 0.749 → 0.744 (-1%) | 16.71 → 16.65 | 84 → 81 (-3%) |
+| Light Room | 34.0 → 35.0 (+3%) | 3.39 → 2.74 (-19%) | 0.810 → 0.785 (-3%) | 0.556 → 0.554 | 27.00 → 26.20 (-3%) | 303 → 326 (+7%) |
+
+## 84cb9e6 — Take Light Room's ambient occlusion from the 3D scene
 
 Light Room's objects and room take their ambient occlusion from the engine's 3D scene, like their shadows (phase 3 of `docs/3D_TRANSITION.md`, "A global scene").
 

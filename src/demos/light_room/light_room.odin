@@ -36,6 +36,8 @@ package main
 //   ROOM_SHADOWS=off ROOM_AO=off ...                      without some of the effects
 //   ROOM_HAZE=on ...                                      with haze in the air (off by default)
 //   ROOM_REFLECTIONS=off ROOM_BLOOM=off ...               without reflections in the floor, bloom
+//   ROOM_TEMPORAL=off ...                                 the room's shadows of all four lights
+//                                                         traced every frame instead of two a frame
 //   ROOM_DEPTH=off ...                                    without the depth buffer (sorting only)
 //   ROOM_SAMPLES=4 ...                                    samples per pixel of the objects (8; 1 = off)
 //   ROOM_CAMERA=still ...                                 the camera stays put
@@ -211,8 +213,8 @@ FOIL_SPECULAR :: 5 // its highlights: strong and sharp
 FOIL_SHININESS :: 200
 
 // Drawing layers, back to front
-LAYER_SHADOW_BUFFER :: 0 // never shown: read by the room look
-LAYER_AIR_BUFFER :: 1 // the same
+LAYER_SHADOW_BUFFER :: 0 // never shown: read by the room look; keeps its last frame (shadow_buffer_look)
+LAYER_AIR_BUFFER :: 1 // never shown: read by the room look
 LAYER_SEA :: 2 // the deep's background (AlgoGame's fog), out of focus
 LAYER_JELLY :: 3 // its jellyfish: three out-of-focus layers, far to near
 LAYER_SEA_SPORES :: 6 // the spores out in the sea, which the cave's walls hide
@@ -1200,7 +1202,7 @@ build_room :: proc() {
 	room.shadow_buffer = -1
 	if fx_on.shadows {
 		room.shadow_buffer = eng.add_entity(
-			shadow_buffer_look(),
+			shadow_buffer_look(fx_on.temporal),
 			{},
 			{1, 1},
 			{z_index = LAYER_SHADOW_BUFFER, blend = .Premultiplied},
@@ -2002,6 +2004,7 @@ main :: proc() {
 		haze        = os.get_env("ROOM_HAZE", context.temp_allocator) == "on",
 		reflections = os.get_env("ROOM_REFLECTIONS", context.temp_allocator) != "off",
 		bloom       = os.get_env("ROOM_BLOOM", context.temp_allocator) != "off",
+		temporal    = os.get_env("ROOM_TEMPORAL", context.temp_allocator) != "off",
 	}
 
 	eng.init_context(
@@ -2032,6 +2035,9 @@ main :: proc() {
 	}
 	eng.set_layer_tone_map(LAYER_TONE_MAP)
 	eng.set_layer_buffer(LAYER_SHADOW_BUFFER, SHADOW_BUFFER_DIVISOR)
+	if room.effects.temporal {
+		eng.set_layer_history(LAYER_SHADOW_BUFFER)
+	}
 	eng.set_layer_buffer(LAYER_AIR_BUFFER, AIR_BUFFER_DIVISOR)
 	eng.set_layer_sorted(LAYER_OBJECTS, true)
 	eng.set_layer_resolution(LAYER_SEA, BACKDROP_DIVISOR)

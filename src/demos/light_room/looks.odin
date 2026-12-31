@@ -36,6 +36,7 @@ linear3 :: proc(c: eng.Color) -> Vec3 {
 // bloom (ROOM_BLOOM, key 5: LAYER_BLOOM)
 Effects :: struct {
 	shadows, occlusion, haze, reflections, bloom: bool,
+	temporal:                                     bool, // the room's shadows traced two lights a frame (shadow_buffer_look)
 }
 
 // The camera ray through this pixel, from the camera of the look's layer (eng.set_camera in
@@ -379,10 +380,24 @@ air_buffer_look :: proc(effects: Effects) -> ^fx.Node {
 
 // What reaches each point of the room from the first four lights past all occluders, one
 // light per channel (scene_shadows), drawn into the half-resolution buffer layer the room
-// look reads (premultiplied blending writes the values as they are)
-shadow_buffer_look :: proc() -> ^fx.Node {
+// look reads (premultiplied blending writes the values as they are). `shared`, with the
+// buffer keeping its last frame (eng.set_layer_history): each frame traces two of the lights,
+// 0 and 1 in even frames, 2 and 3 in odd ones, and takes the other two from the last frame,
+// where the same point of the room was on screen then (fx.previous_screen; the room stands
+// still, so only the camera moves it): half the work, for half the shadows a frame late in
+// every other frame.
+shadow_buffer_look :: proc(shared: bool) -> ^fx.Node {
 	hit := room_hit(camera_ray())
-	return scene_shadows(fx.add(hit.pos, fx.mul(hit.normal, 0.002)), hit.normal)
+	at := fx.add(hit.pos, fx.mul(hit.normal, 0.002))
+	if !shared {
+		return scene_shadows(at, hit.normal)
+	}
+	odd := fx.mul(fx.fract(fx.mul(fx.frame_number(), 0.5)), 2) // 0 or 1
+	even := fx.sub(1, odd)
+	traced := fx.rgba(even, even, odd, odd)
+	before := fx.previous_screen(hit.pos)
+	held := fx.layer_history(LAYER_SHADOW_BUFFER, fx.swizzle(before, "xy"))
+	return fx.mix(held, scene_shadows(at, hit.normal, traced = traced), traced)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -502,9 +517,16 @@ room_scene :: proc(exact := false, skip: fx.Expr = -1) -> ^fx.Node {
 // What of lights 0..3 reaches `pos` (just off a surface with the unit `normal`) past the
 // room's occluders, one light per channel: each traced through the scene (room_scene) to the
 // light, only where the light can reach (fx.shape_shadows) and, with a `mask` (bits 0..3),
-// for the lights it holds; occluder number `skip` is left out (-1: none)
-scene_shadows :: proc(pos, normal: fx.Expr, mask: ^fx.Node = nil, skip: fx.Expr = -1) -> ^fx.Node {
+// for the lights it holds, with `traced` (0 or 1 per light, a vec4) for those it gives 1;
+// occluder number `skip` is left out (-1: none). The lights not traced give 1.
+scene_shadows :: proc(
+	pos, normal: fx.Expr,
+	mask: ^fx.Node = nil,
+	skip: fx.Expr = -1,
+	traced: ^fx.Node = nil,
+) -> ^fx.Node {
 	lights := lights_list()
+	channels := [4]string{"x", "y", "z", "w"}
 	l: [4]fx.Expr
 	for &v, j in l {
 		v = fx.array4(lights, f32(j * fx.LIGHT_STRIDE))
@@ -515,6 +537,9 @@ scene_shadows :: proc(pos, normal: fx.Expr, mask: ^fx.Node = nil, skip: fx.Expr 
 				fx.fract(fx.mul(fx.floor(fx.div(mask, f32(int(1) << uint(j)))), 0.5)),
 			)
 			v = fx.mul(v, fx.rgba(1, 1, 1, bit))
+		}
+		if traced != nil {
+			v = fx.mul(v, fx.rgba(1, 1, 1, component(traced, channels[j])))
 		}
 	}
 	return fx.shape_shadows(room_scene(skip = skip), pos, normal, l, LIGHT_SIZE, SHADOW_STEPS)

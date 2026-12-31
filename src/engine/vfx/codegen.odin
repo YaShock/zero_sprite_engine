@@ -1042,6 +1042,12 @@ node_code :: proc(
 			body = "u_px * u_cameras[u_camera * 4].w"
 		}
 		g.animated = true
+	case .PreviousScreen:
+		body = fmt.tprintf("previous_screen(%s)", args[0])
+		g.animated = true
+	case .FrameNumber:
+		body = "u_frame.x"
+		g.animated = true
 	case .Add:
 		body = fmt.tprintf("%s + %s", args[0], args[1])
 	case .Sub:
@@ -1347,16 +1353,15 @@ node_code :: proc(
 		)
 		body = "d"
 	case .LayerSample:
-		// The first layer a look samples is u_layer, a second one u_layer2
+		// The first layer a look samples is u_layer, a second one u_layer2; a layer's previous
+		// image (layer_history) counts as a layer of its own
 		sampler := "u_layer"
-		if g.layer < 0 || g.layer == n.count[0] {
-			g.layer = n.count[0]
+		layer := n.count[0] + n.count[1] * LAYER_HISTORY
+		if g.layer < 0 || g.layer == layer {
+			g.layer = layer
 		} else {
-			assert(
-				g.layer2 < 0 || g.layer2 == n.count[0],
-				"vfx: a look samples two layers at most",
-			)
-			g.layer2 = n.count[0]
+			assert(g.layer2 < 0 || g.layer2 == layer, "vfx: a look samples two layers at most")
+			g.layer2 = layer
 			sampler = "u_layer2"
 		}
 		// Render textures are upside down: the screen's top is the image's last row

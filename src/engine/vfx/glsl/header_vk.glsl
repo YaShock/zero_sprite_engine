@@ -48,6 +48,8 @@ layout(std140, set = 0, binding = 1) uniform Frame {
 	int u_light_count;
 	vec4 u_cameras[MAX_CAMERAS * 4];
 	vec4 u_lights3d[MAX_LIGHTS_3D * 2];
+	vec4 u_previous_cameras[MAX_CAMERAS * 4];
+	vec4 u_frame;
 };
 
 // The 3D scene (see header.glsl), in a storage buffer

@@ -25,6 +25,23 @@ float depth_value(float t, float coverage) {
 	return coverage > 0.0 ? t / (t + 1.0) : 1.0;
 }
 
+// Where the 3D point p was on the virtual screen in the previous frame, seen through this
+// draw's camera as it was then (vfx.previous_screen): x, y, the distance from the camera, and
+// w 1 if p was in front of it. The ray through (x, y) is a + r x + d y, r and d unit and at
+// right angles to the camera's forward direction, so p - the camera's position, v, lies
+// along it for x = (v.r) s - a.r, y = (v.d) s - a.d, s scaling v's forward part to a's.
+vec4 previous_screen(vec4 p) {
+	int c = u_camera * 4;
+	vec3 v = p.xyz - u_previous_cameras[c].xyz;
+	vec3 a = u_previous_cameras[c + 1].xyz;
+	vec3 r = u_previous_cameras[c + 2].xyz;
+	vec3 d = u_previous_cameras[c + 3].xyz;
+	vec3 ahead = a - r * dot(a, r) - d * dot(a, d); // forward, as long as the focal length
+	float z = dot(v, ahead);
+	float s = dot(ahead, ahead) / max(z, 1e-6);
+	return vec4(dot(v, r) * s - dot(a, r), dot(v, d) * s - dot(a, d), length(v), step(1e-6, z));
+}
+
 // Sample s of n's position from the pixel's center (Vulkan's standard sample locations, in
 // framebuffer coordinates: y down, as dFdy)
 vec2 sample_offset(int n, int s) {

@@ -77,6 +77,8 @@ Engine :: struct {
 	shot_at:        f64, // ZSE_SHOT: scene time at which to save a screenshot and quit; 0 = none
 	shot_file:      string, // where (ZSE_SHOT_FILE, default <title>.png)
 	cameras:        [MAX_CAMERAS]Camera3D, // 3D cameras for ray-casting looks (camera3d.odin)
+	previous:       [MAX_CAMERAS * 4][4]f32, // the cameras' values as the last frame drew them (camera_uniforms), for vfx.previous_screen
+	previous_set:   bool, // `previous` holds a frame's (false in the first frame)
 	lights_3d:      [MAX_LIGHTS_3D]Light3D, // 3D lights for looks that read vfx.lights_3d (lights.odin)
 }
 
@@ -381,6 +383,8 @@ run :: proc(on_update: proc(delta_time: f32)) {
 		}
 		gpu_end_frame()
 		profile_end()
+		// For looks that reproject what the next frame draws onto this one (vfx.previous_screen)
+		engine.previous, engine.previous_set = camera_uniforms(), true
 		// Timed apart, so that `render` is the game's drawing only (left out of the verdict)
 		if profiler.overlay {
 			profile_begin(OVERLAY_ZONE)

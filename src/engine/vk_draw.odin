@@ -382,7 +382,12 @@ vk_upload_instances :: proc(records: [][4]f32) {
 // The frame's block of lights and cameras (Frame in vfx/glsl/header_vk.glsl), written at the
 // first look draw of the frame
 @(private)
-VK_FRAME_BLOCK :: 272 + MAX_CAMERAS * 4 * size_of([4]f32) + size_of(type_of(engine.lights_3d))
+VK_FRAME_BLOCK ::
+	272 +
+	MAX_CAMERAS * 4 * size_of([4]f32) +
+	size_of(type_of(engine.lights_3d)) +
+	MAX_CAMERAS * 4 * size_of([4]f32) +
+	size_of([4]f32)
 
 @(private)
 frame_block :: proc() -> VkBufferRange {
@@ -405,6 +410,13 @@ frame_block :: proc() -> VkBufferRange {
 		copy(block[68:][:len(cameras) * 4], ([^]f32)(&cameras[0][0])[:len(cameras) * 4])
 		lights := ([^]f32)(&engine.lights_3d[0])[:size_of(engine.lights_3d) / size_of(f32)]
 		copy(block[68 + len(cameras) * 4:][:len(lights)], lights)
+		// The cameras as the last frame drew them (the same in the first), then the frame
+		previous := engine.previous if engine.previous_set else cameras
+		at := 68 + len(cameras) * 4 + len(lights)
+		copy(block[at:][:len(previous) * 4], ([^]f32)(&previous[0][0])[:len(previous) * 4])
+		at += len(previous) * 4
+		block[at], block[at + 1], block[at + 2], block[at + 3] =
+			f32(engine.frame & 0xffff), 0, 0, 0
 		vkx.frame_block = {buffer, offset}
 		vkx.frame_block_of = engine.frame
 	}
@@ -435,10 +447,11 @@ vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: Draw
 	data := i32(call.texture) if call.texture != 0 else i32(vkx.white.id)
 	layer := i32(vkx.white.id)
 	layer2 := i32(vkx.white.id)
-	if l := entry.program.layer; l >= 0 {
+	// A layer with no image yet (or no history) reads as white
+	if l := entry.program.layer; l >= 0 && layer_texture(l).id != 0 {
 		layer = i32(layer_texture(l).id)
 	}
-	if l := entry.program.layer2; l >= 0 {
+	if l := entry.program.layer2; l >= 0 && layer_texture(l).id != 0 {
 		layer2 = i32(layer_texture(l).id)
 	}
 	vk_prepare_sampled(data)
