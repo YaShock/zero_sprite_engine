@@ -19,7 +19,7 @@ VkPipelineKey :: struct {
 	lines:       bool,
 	blend:       BlendMode,
 	color_blend: bool,
-	float:       bool, // drawing into a half-float target
+	format:      vk.Format, // the target's (bind_pipeline sets it)
 	depth:       VkDepthMode,
 	samples:     u8, // the target's samples per pixel (bind_pipeline sets it)
 }
@@ -199,7 +199,8 @@ pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
 	}
 	// raylib's blend modes, the same factors for color and alpha
 	attachment := vk.PipelineColorBlendAttachmentState {
-		blendEnable    = b32(key.color_blend),
+		// Not into 32-bit float targets, which only take BlendMode.Replace (gfx_load_target)
+		blendEnable    = b32(key.color_blend && key.format != .R32G32B32A32_SFLOAT),
 		colorWriteMask = {.R, .G, .B, .A},
 		colorBlendOp   = .ADD,
 		alphaBlendOp   = .ADD,
@@ -243,7 +244,7 @@ pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
 		dynamicStateCount = 2,
 		pDynamicStates    = &dynamic_states[0],
 	}
-	format: vk.Format = .R16G16B16A16_SFLOAT if key.float else .R8G8B8A8_UNORM
+	format := key.format
 	rendering := vk.PipelineRenderingCreateInfo {
 		sType                   = .PIPELINE_RENDERING_CREATE_INFO,
 		colorAttachmentCount    = 1,
@@ -286,16 +287,12 @@ pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
 bind_pipeline :: proc(key: VkPipelineKey) {
 	key := key
 	key.samples = vkx.images[vkx.target - 1].samples
+	key.format = vkx.images[vkx.target - 1].format
 	p := pipeline(key)
 	if p != vkx.bound {
 		vk.CmdBindPipeline(vk_cmd(), .GRAPHICS, p)
 		vkx.bound = p
 	}
-}
-
-@(private)
-target_is_float :: proc() -> bool {
-	return vkx.images[vkx.target - 1].format == .R16G16B16A16_SFLOAT
 }
 
 // ---------------------------------------------------------------------------------------
@@ -472,7 +469,6 @@ vk_draw_instances :: proc(entry: ^ShaderEntry, program: ^LookProgram, call: Draw
 			program = program.shader.id,
 			blend = vkx.blend,
 			color_blend = vkx.color_blend,
-			float = target_is_float(),
 			depth = depth,
 		},
 	)
@@ -589,6 +585,7 @@ VkSpritePush :: struct #packed {
 	threshold: f32,
 	pad:       f32,
 	weights:   [5]f32,
+	extra:     f32, // Temporal's u_motion_on
 }
 
 @(private)
@@ -665,11 +662,14 @@ create_sprite_shaders :: proc() {
 }
 
 // A temporal layer's resolve (set_layer_temporal), drawn into its history image: per pixel
-// the screen so far (texture0, the screen image itself, from u_origin on), blended with the history where the same point was last
-// frame. The point is found from the screen's depth image (vfx.depth's t / (t + 1); 1, where
-// nothing wrote depth, counts as far away) along the camera's ray without this frame's
-// jitter, and put through the camera as it was then, without its jitter (as
-// previous_screen in glsl/prelude.glsl). The history is read there through a Catmull-Rom
+// the screen so far (texture0, the screen image itself, from u_origin on), blended with the
+// history where the same point was last frame. The point is found from the screen's depth
+// image (vfx.depth's t / (t + 1); 1, where nothing wrote depth, counts as far away) along the
+// camera's ray without this frame's jitter. If the layer has a motion buffer (u_motion_on)
+// and some of the four buffer pixels around this one hold a point at about that distance,
+// the point moved as they say (bilinearly weighted); otherwise it stood still, and is put through the
+// camera as it was then, without its jitter (as previous_screen in glsl/prelude.glsl). The
+// history is read there through a Catmull-Rom
 // filter (bilinear reads would blur it more every frame) and kept within the spread of the
 // pixel's 3×3 neighborhood in this frame (its mean ± its standard deviation), so what the
 // reprojection gets wrong (things that moved, or came into view) can't linger; blending
@@ -685,11 +685,13 @@ layout(push_constant) uniform Push {
 	vec2 u_previous_jitter; // the last frame's
 	vec2 u_origin;          // where the history's first texel is in the screen and its depth image
 	float u_scale;          // screen pixels per virtual unit
+	float u_motion_on;      // 1 if u_motion is the layer's motion buffer
 };
 FRAME_BLOCK
 layout(set = 0, binding = 2) uniform sampler2D texture0; // the screen so far, all of it
 layout(set = 0, binding = 3) uniform sampler2D u_history;
 layout(set = 0, binding = 4) uniform sampler2D u_depth;
+layout(set = 0, binding = 6) uniform sampler2D u_motion; // per pixel: how far its point moved (rg), its distance (b), a > 0.5 where set
 layout(location = 0) in vec2 fragTexCoord;
 layout(location = 1) in vec4 fragColor;
 layout(location = 0) out vec4 finalColor;
@@ -753,15 +755,42 @@ void main() {
 		u_cameras[c + 3].xyz * (s.y + u_jitter.y));
 	float d = texelFetch(u_depth, texel + origin, 0).r;
 	float t = d < 1.0 ? d / max(1.0 - d, 1e-6) : 1e4;
-	vec3 v = u_cameras[c].xyz + dir * t - u_previous_cameras[c].xyz;
-	// Where that was in the last frame, through its camera without its jitter
-	vec3 a = u_previous_cameras[c + 1].xyz;
-	vec3 r = u_previous_cameras[c + 2].xyz;
-	vec3 dn = u_previous_cameras[c + 3].xyz;
-	vec3 ahead = a - r * dot(a, r) - dn * dot(a, dn);
-	float z = dot(v, ahead);
-	float k = dot(ahead, ahead) / max(z, 1e-6);
-	vec2 q = vec2(dot(v, r) * k - dot(a, r), dot(v, dn) * k - dot(a, dn)) - u_previous_jitter;
+	// How it moved, if the motion buffer has its point: the four buffer pixels around this
+	// one that hold a point at its distance (within 5 cm + 2%), weighted as bilinear
+	// filtering weighs them
+	vec2 motion = vec2(0.0);
+	float weights = 0.0;
+	if (u_motion_on > 0.5) {
+		ivec2 msize = textureSize(u_motion, 0);
+		vec2 at = (vec2(texel) + 0.5) * vec2(msize) / vec2(size) - 0.5;
+		ivec2 base = ivec2(floor(at));
+		vec2 f = at - vec2(base);
+		for (int i = 0; i < 4; i++) {
+			ivec2 o = ivec2(i & 1, i >> 1);
+			vec4 m = texelFetch(u_motion, clamp(base + o, ivec2(0), msize - 1), 0);
+			vec2 b = mix(1.0 - f, f, vec2(o));
+			float w = m.a > 0.5 && abs(m.b - t) < 0.05 + 0.02 * t ? b.x * b.y + 1e-4 : 0.0;
+			motion += m.rg * w;
+			weights += w;
+		}
+	}
+	vec2 q;
+	float z = 1.0;
+	if (weights > 0.0) {
+		motion /= weights;
+		// Where it was as drawn, then without either frame's jitter
+		q = s + motion + u_jitter - u_previous_jitter;
+	} else {
+		// Where that was in the last frame, through its camera without its jitter
+		vec3 v = u_cameras[c].xyz + dir * t - u_previous_cameras[c].xyz;
+		vec3 a = u_previous_cameras[c + 1].xyz;
+		vec3 r = u_previous_cameras[c + 2].xyz;
+		vec3 dn = u_previous_cameras[c + 3].xyz;
+		vec3 ahead = a - r * dot(a, r) - dn * dot(a, dn);
+		z = dot(v, ahead);
+		float k = dot(ahead, ahead) / max(z, 1e-6);
+		q = vec2(dot(v, r) * k - dot(a, r), dot(v, dn) * k - dot(a, dn)) - u_previous_jitter;
+	}
 	vec2 uv = vec2(q.x / virtual_size.x, 1.0 - q.y / virtual_size.y);
 	if (z <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
 		finalColor = current;
@@ -780,6 +809,7 @@ batch_vertices :: proc(texture: i32, lines: bool, n: int) -> []VkSpriteVertex {
 	if vkx.image_shader == .Temporal {
 		vk_prepare_sampled(temporal_texture(vkx.image_params.history))
 		vk_prepare_sampled(temporal_texture(vkx.image_params.depth))
+		vk_prepare_sampled(temporal_texture(vkx.image_params.motion))
 	}
 	vk_ensure_rendering()
 	key := VkPipelineKey {
@@ -787,7 +817,6 @@ batch_vertices :: proc(texture: i32, lines: bool, n: int) -> []VkSpriteVertex {
 		lines       = lines,
 		blend       = vkx.blend,
 		color_blend = vkx.color_blend,
-		float       = target_is_float(),
 		depth       = .Test if vkx.depth_on else .None,
 	}
 	b := &vkx.batch
@@ -837,14 +866,16 @@ vk_flush :: proc() {
 		// Named for it in TEMPORAL_SHADER
 		push.step, push.threshold, push.pad = p.jitter, p.weight, f32(p.camera)
 		push.weights = {p.previous.x, p.previous.y, p.origin.x, p.origin.y, p.scale}
+		push.extra = 1 if p.motion != 0 else 0
 	}
 	vk.CmdPushConstants(cmd, vkx.layout, {.VERTEX, .FRAGMENT}, 0, size_of(push), &push)
-	images := [3]vk.DescriptorImageInfo {
+	images := [4]vk.DescriptorImageInfo {
 		image_info(b.texture),
 		image_info(temporal_texture(p.history)),
 		image_info(temporal_texture(p.depth)),
+		image_info(temporal_texture(p.motion)),
 	}
-	writes := [4]vk.WriteDescriptorSet {
+	writes := [5]vk.WriteDescriptorSet {
 		{
 			sType = .WRITE_DESCRIPTOR_SET,
 			dstBinding = 2,
@@ -868,6 +899,13 @@ vk_flush :: proc() {
 		},
 		{
 			sType = .WRITE_DESCRIPTOR_SET,
+			dstBinding = 6,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &images[3],
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
 			dstBinding = 1,
 			descriptorCount = 1,
 			descriptorType = .UNIFORM_BUFFER,
@@ -876,15 +914,16 @@ vk_flush :: proc() {
 	count: u32 = 1
 	block: vk.DescriptorBufferInfo
 	if b.key.shader == .Temporal {
-		// Its history and the screen's depth, and the cameras from the frame block
+		// Its history, the screen's depth and the motion buffer, and the cameras from the
+		// frame block
 		f := frame_block()
 		block = {
 			buffer = f.buffer,
 			offset = vk.DeviceSize(f.offset),
 			range  = VK_FRAME_BLOCK,
 		}
-		writes[3].pBufferInfo = &block
-		count = 4
+		writes[4].pBufferInfo = &block
+		count = 5
 	}
 	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vkx.layout, 0, count, &writes[0])
 	offset := vk.DeviceSize(b.offset)

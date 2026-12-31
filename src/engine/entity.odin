@@ -82,6 +82,7 @@ Layer :: struct {
 	buffer:     bool, // drawn into `image` for looks to read (set_layer_buffer), never shown
 	cleared:    bool, // a buffer's image holds nothing (it was empty and has been cleared)
 	precise:    bool, // half-float image (set_layer_resolution)
+	float32:    bool, // a buffer's image is 32-bit float (set_layer_buffer)
 	bloom:      bool, // the screen so far, its bright parts blurred and added back (set_layer_bloom)
 	threshold:  f32, // the bloom's: how bright a part must be
 	capture:    RenderTarget, // the bloom's copy of the screen
@@ -96,6 +97,7 @@ Layer :: struct {
 	previous:   RenderTarget, // that image: the one `image` was last frame, swapped every frame
 	temporal:   bool, // the screen so far, blended with its history (set_layer_temporal); its history is `image` and `previous`
 	weight:     f32, // the temporal layer's: how much of each frame goes into the history
+	motion:     int, // the temporal layer's motion buffer layer, -1 if none
 	hard:       bool, // below a temporal layer: its vfx.depth looks have hard edges
 }
 
@@ -170,7 +172,13 @@ set_layer_resolution :: proc(
 // A layer's image (or the blur's scratch image) of w × h pixels
 @(private)
 load_layer_target :: proc(layer: ^Layer, w, h: i32, samples := 1) -> RenderTarget {
-	return gfx_load_target(w, h, layer.buffer || layer.precise || layer.linear, samples)
+	return gfx_load_target(
+		w,
+		h,
+		layer.buffer || layer.precise || layer.linear,
+		samples,
+		layer.buffer && layer.float32,
+	)
 }
 
 // Draws the layer multisampled (`samples` per pixel: 2, 4 or 8, as many as the GPU supports
@@ -207,10 +215,13 @@ layer_samples :: proc(z_index: int) -> int {
 // Makes a layer a buffer: its entities are drawn into an image (`divisor` times smaller than
 // the screen, half-float color, starting at 0) that is never shown; looks read it with
 // vfx.layer_sample. For values that many draws add up before a look uses them, e.g. a
-// metaball field splatted blob by blob (premultiplied looks with zero alpha add).
-set_layer_buffer :: proc(z_index: int, divisor := 1) {
+// metaball field splatted blob by blob (premultiplied looks with zero alpha add). With
+// `float32` the image is 32-bit float instead, for values that need more than half floats'
+// 11 bits (a distance along a ray, an object's number): it is read without filtering (the
+// nearest pixel) and its looks must draw with BlendMode.Replace (no blending).
+set_layer_buffer :: proc(z_index: int, divisor := 1, float32 := false) {
 	layer := &scene.layers[z_index]
-	layer.divisor, layer.buffer = math.max(divisor, 1), true
+	layer.divisor, layer.buffer, layer.float32 = math.max(divisor, 1), true, float32
 }
 
 // Gives a buffer layer (set_layer_buffer) a history: the image it was drawn into in the
@@ -280,11 +291,26 @@ set_layer_tone_map :: proc(z_index: int, exposure: f32 = 1) {
 // edges come out right in any order, as on multisampled layers (layer_any_order). The
 // layer's own entities are not drawn. Put it below the tone map, if there is one, so that
 // it blends linear light.
-set_layer_temporal :: proc(z_index: int, weight: f32 = 0.1) {
+//
+// For what moves on its own, `motion` names a buffer layer (set_layer_buffer, drawn before
+// it) whose looks tell how their pixels moved: where they draw (alpha > 0.5), rg is where
+// the pixel's point was on the virtual screen in the last frame minus where it is drawn now
+// (both as drawn, through the jittered cameras: e.g. vfx.previous_screen of the point
+// carried back along its object's motion, minus vfx.world()), and b the point's distance
+// along the camera's ray. The four buffer pixels around a screen pixel whose distance is the
+// screen's depth there (within 5 cm + 2%) give its motion, bilinearly weighted; where none
+// does, the point is taken to have stood still. The buffer can be smaller than the
+// screen (its divisor), and half-float holds the motion to a fraction of a pixel.
+set_layer_temporal :: proc(z_index: int, weight: f32 = 0.1, motion := -1) {
 	assert(scene.temporal < 0 || scene.temporal == z_index, "only one layer can be temporal")
+	assert(
+		motion < 0 || (motion < z_index && scene.layers[motion].buffer),
+		"set_layer_temporal: motion must be a buffer layer below it",
+	)
 	scene.temporal = z_index
 	scene.layers[z_index].temporal = true
 	scene.layers[z_index].weight = clamp(weight, 0.01, 1)
+	scene.layers[z_index].motion = motion
 	for &layer in scene.layers[:z_index] {
 		layer.hard = true
 	}
@@ -598,6 +624,7 @@ draw_temporal :: proc(layer: ^Layer, camera: Camera2D, draw_back: bool) {
 			scale = vp.scale,
 			history = layer.previous.texture.id,
 			depth = gfx_screen_depth(),
+			motion = layer_texture(layer.motion).id if layer.motion >= 0 else 0,
 		},
 	)
 	// The shader reads the screen itself, from `origin` on (TEMPORAL_SHADER)

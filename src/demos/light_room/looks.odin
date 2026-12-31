@@ -38,6 +38,7 @@ Effects :: struct {
 	shadows, occlusion, haze, reflections, bloom: bool,
 	temporal:                                     bool, // the room's shadows traced two lights a frame (shadow_buffer_look)
 	depth:                                        bool, // the room and the cave write depth, for the temporal layer (LAYER_TEMPORAL)
+	motion:                                       bool, // the objects tell the temporal layer how they moved, in their G-buffer (object_gbuffer_look)
 }
 
 // The camera ray through this pixel, from the camera of the look's layer (eng.set_camera in
@@ -711,23 +712,28 @@ object_look :: proc(effects: Effects, mirror := false, buffered := false) -> ^fx
 	return fx.depth(finish(fx.gate(coverage, with_water(light, ray, t)), coverage), t, coverage)
 }
 
-// The objects' G-buffer, for object_shadow_look (drawn into LAYER_OBJECT_GBUFFER: a buffer at
-// OBJECT_SHADOW_DIVISOR times less resolution, with depth, so the nearest surface is kept,
-// its values replacing what was there, eng.BlendMode.Replace): per pixel the distance along
-// the camera's ray to the object's surface, as a multiple of 1/64 (x) and the rest (y), so
-// that half floats keep it to about 1e-5; the object's number in the scene + 1 (z, 0 if it
-// isn't in it); and its mask of lights (w, object_place) + 16 if it is convex. A pixel
-// counts as the object's if it covers at least half of it; nothing covers it: zeros.
-object_gbuffer_look :: proc() -> ^fx.Node {
+// The objects' G-buffer, for object_shadow_look, buffered_shadows and the temporal layer
+// (drawn into LAYER_OBJECT_GBUFFER: a 32-bit float buffer at OBJECT_SHADOW_DIVISOR times less
+// resolution, with depth, so the nearest surface is kept, its values replacing what was
+// there, eng.BlendMode.Replace), per pixel in the form eng.set_layer_temporal's motion takes:
+// with `motion`, how far the point moved on the screen since the last frame (rg: carried back
+// along its object's motion, carried_back, through the camera as it was, fx.previous_screen,
+// minus where it is drawn now; zeros for an object not in the scene, which the temporal layer
+// then takes to stand still), the distance along the camera's ray to the surface (b) and the
+// object's number in the scene + 1 (a, 0 if it isn't in it). A pixel counts as the object's
+// if it covers at least half of it; nothing covers it: zeros.
+object_gbuffer_look :: proc(motion: bool) -> ^fx.Node {
 	hit := object_hit()
-	coarse := fx.div(fx.floor(fx.mul(hit.t, 64)), 64)
-	place, mask := object_place(hit.mat)
-	values := fx.rgba(
-		coarse,
-		fx.sub(hit.t, coarse),
-		place,
-		fx.add(mask, fx.mul(convex(hit.kind), 16)),
-	)
+	place, _ := object_place(hit.mat)
+	moved: fx.Expr = [2]f32{}
+	if motion {
+		ray := camera_ray()
+		pos := fx.add(ray.origin, fx.mul(ray.dir, hit.t))
+		was := carried_back(pos, fx.sub(place, 1))
+		screen := fx.swizzle(fx.previous_screen(was), "xy")
+		moved = fx.gate(fx.step(0.5, place), fx.sub(screen, fx.world()))
+	}
+	values := fx.rgba(component(moved, "x"), component(moved, "y"), hit.t, place)
 	return fx.depth(values, hit.t, fx.step(0.5, hit.coverage))
 }
 
@@ -742,12 +748,13 @@ object_gbuffer_look :: proc() -> ^fx.Node {
 // camera as it was (fx.previous_screen).
 object_shadow_look :: proc() -> ^fx.Node {
 	g := fx.layer_sample(LAYER_OBJECT_GBUFFER, fx.world())
-	t := fx.add(component(g, "x"), component(g, "y"))
-	place, bits := component(g, "z"), component(g, "w")
-	is_convex := fx.step(15.5, bits)
-	mask := fx.sub(bits, fx.mul(is_convex, 16))
+	t, place := component(g, "z"), component(g, "w")
 	number := fx.sub(place, 1)
 	in_scene := fx.step(0.5, place)
+	// Its kind and lights from its record in the scene (SCENE_RECORD); an object not in it
+	// traces all four
+	is_convex := convex(component(fx.scene_record4(number, 0), "w"))
+	mask := fx.mix(f32(15), component(fx.scene_record4(number, 4), "w"), in_scene)
 	ray := camera_ray()
 	pos := fx.add(ray.origin, fx.mul(ray.dir, t))
 	normal := fx.mix(
@@ -762,7 +769,15 @@ object_shadow_look :: proc() -> ^fx.Node {
 	skip := fx.sub(fx.mul(place, is_convex), 1)
 	fresh := scene_shadows(off, normal, mask, skip, traced)
 
-	// Where the point was: in the object's space now, then in the room as the object was
+	was := fx.mix(pos, carried_back(pos, number), in_scene)
+	held := fx.layer_history(LAYER_OBJECT_SHADOWS, fx.swizzle(fx.previous_screen(was), "xy"))
+	return fx.gate(fx.step(1e-4, t), fx.mix(held, fresh, traced))
+}
+
+// Where the point `pos` of scene object `number` was in the last frame: in the object's space
+// now, then in the room as the object was (its record in the scene holds where it was and
+// how it was turned, SCENE_RECORD)
+carried_back :: proc(pos, number: ^fx.Node) -> ^fx.Node {
 	c := fx.scene_record4(number, 0)
 	local := to_object(
 		fx.scene_record4(number, 4),
@@ -770,15 +785,12 @@ object_shadow_look :: proc() -> ^fx.Node {
 		fx.scene_record4(number, 12),
 		fx.sub(pos, xyz(c)),
 	)
-	was := fx.sum(
+	return fx.sum(
 		fx.scene_record4(number, 20),
 		fx.mul(fx.scene_record4(number, 24), component(local, "x")),
 		fx.mul(fx.scene_record4(number, 28), component(local, "y")),
 		fx.mul(fx.scene_record4(number, 32), component(local, "z")),
 	)
-	was = fx.mix(pos, was, in_scene)
-	held := fx.layer_history(LAYER_OBJECT_SHADOWS, fx.swizzle(fx.previous_screen(was), "xy"))
-	return fx.gate(fx.step(1e-4, t), fx.mix(held, fresh, traced))
 }
 
 // The objects' shadows at this pixel of an object (object_look), from the half-resolution
@@ -801,9 +813,9 @@ buffered_shadows :: proc(t, place: ^fx.Node) -> ^fx.Node {
 		wx := fx_ if dx > 0 else fx.sub(1, fx_)
 		wy := fy if dy > 0 else fx.sub(1, fy)
 		b := fx.mul(wx, wy)
-		gap := fx.abs(fx.sub(fx.add(component(g, "x"), component(g, "y")), t))
+		gap := fx.abs(fx.sub(component(g, "z"), t))
 		same := fx.mul(
-			fx.step(fx.abs(fx.sub(component(g, "z"), place)), 0.5),
+			fx.step(fx.abs(fx.sub(component(g, "w"), place)), 0.5),
 			fx.step(gap, fx.add(0.05, fx.mul(t, 0.02))),
 		)
 		w := fx.mul(b, same)

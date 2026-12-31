@@ -97,10 +97,12 @@ gfx_color_blend :: proc(on: bool) {
 // rows that count up. Drawing it back takes a flipped source rectangle (negative height).
 
 // A color target of w × h pixels, filtered bilinearly: 8-bit, or half-float with `float`
-// (light that adds up without rounding to 1/255, values beyond 0..1)
+// (light that adds up without rounding to 1/255, values beyond 0..1); or 32-bit float with
+// `float32`, read without filtering and drawn into without blending (neither is supported
+// everywhere for that format)
 @(private)
-gfx_load_target :: proc(w, h: i32, float: bool, samples := 1) -> RenderTarget {
-	return vk_load_target(w, h, float, u8(samples))
+gfx_load_target :: proc(w, h: i32, float: bool, samples := 1, float32 := false) -> RenderTarget {
+	return vk_load_target(w, h, float, u8(samples), float32)
 }
 
 // Each pixel of a multisampled target, the average of its samples, into a target of its size
@@ -264,8 +266,9 @@ ImageShaderParams :: struct {
 	threshold: f32, // Bloom's
 	exposure:  f32, // ToneMap's
 	// Temporal's: this frame's and the last frame's camera jitter (virtual units), how much
-	// of this frame goes into the history, the camera slot, where the screen's copy starts in
-	// the screen's depth image, the viewport's scale, and the history and depth images
+	// of this frame goes into the history, the camera slot, where the virtual screen starts
+	// in the screen's image, the viewport's scale, and the history, depth and motion images
+	// (motion 0: none)
 	jitter:    [2]f32,
 	previous:  [2]f32,
 	weight:    f32,
@@ -274,6 +277,7 @@ ImageShaderParams :: struct {
 	scale:     f32,
 	history:   u32,
 	depth:     u32,
+	motion:    u32,
 }
 
 @(private)

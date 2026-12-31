@@ -46,6 +46,8 @@ package main
 //   ROOM_AA=msaa ROOM_SAMPLES=4 ...                       the objects multisampled instead of anti-aliased
 //                                                         over time, with 4 samples per pixel (8)
 //   ROOM_AA=off ...                                       neither
+//   ROOM_MOTION=off ...                                   the temporal anti-aliasing without the
+//                                                         objects' motion (as if they stood still)
 //   ROOM_CAMERA=still ...                                 the camera stays put
 //   ROOM_FULLSCREEN=off ROOM_SIZE=1600x900 ...            in a window (default 1280x720) instead of
 //                                                         a borderless one over the whole screen
@@ -146,8 +148,9 @@ OBJECT_SHADOW_DIVISOR :: 2 // the objects' G-buffer and shadow buffer (object_sh
 // The engine's 3D scene (update_scene, room_scene), which the shadows are traced through: a
 // record per object, cells this wide, and what it sees around each point (at least the
 // lights' size, for their penumbra)
-// center (xyz), kind | rows of the rotation (as OBJECT_RECORD's) | size | last frame's center
-// (xyz) and rows, for reprojecting its surface (object_shadow_look)
+// center (xyz), kind | rows of the rotation (as OBJECT_RECORD's; the first row's w the
+// lights 0..3 something may shadow it from, Object.shadowed) | size | last frame's center
+// (xyz) and rows, for reprojecting its surface (object_shadow_look, object_gbuffer_look)
 SCENE_RECORD :: 36
 SCENE_SEGMENT :: f32(len(Solid)) // a kind past the solids: a capsule (the logo's proxies)
 SCENE_CELL :: 0.35
@@ -224,7 +227,7 @@ FOIL_SHININESS :: 200
 // Drawing layers, back to front
 LAYER_SHADOW_BUFFER :: 0 // never shown: read by the room look; keeps its last frame (shadow_buffer_look)
 LAYER_AIR_BUFFER :: 1 // never shown: read by the room look
-LAYER_OBJECT_GBUFFER :: 2 // never shown: the objects' surfaces (object_gbuffer_look)
+LAYER_OBJECT_GBUFFER :: 2 // never shown: the objects' surfaces and motion (object_gbuffer_look)
 LAYER_OBJECT_SHADOWS :: 3 // never shown: their shadows, read by the objects; keeps its last frame (object_shadow_look)
 LAYER_SEA :: 4 // the deep's background (AlgoGame's fog), out of focus
 LAYER_JELLY :: 5 // its jellyfish: three out-of-focus layers, far to near
@@ -1229,13 +1232,15 @@ build_room :: proc() {
 		)
 	}
 	room.object_gbuffer, room.object_shadows = -1, -1
-	if fx_on.shadows && fx_on.temporal {
+	if (fx_on.shadows && fx_on.temporal) || fx_on.motion {
 		room.object_gbuffer = eng.add_entity(
-			object_gbuffer_look(),
+			object_gbuffer_look(fx_on.motion),
 			{},
 			{1, 1},
 			{z_index = LAYER_OBJECT_GBUFFER, blend = .Replace},
 		)
+	}
+	if fx_on.shadows && fx_on.temporal {
 		room.object_shadows = eng.add_entity(
 			object_shadow_look(),
 			{},
@@ -1559,12 +1564,13 @@ update_occluders :: proc() {
 	room.occluder_n = n + len(room.logo.proxies)
 }
 
-// The engine's 3D scene, for the shadows (room_scene): the occluders that are in the scene
-// now (as update_objects and update_occluders leave them: not the lamp's parts while it casts
+// The engine's 3D scene, for the shadows and occlusion (room_scene) and the objects' motion
+// (their records, object_gbuffer_look): the occluders that are in the scene now (as
+// update_objects and update_occluders leave them: not the lamp's parts while it casts
 // shadows, nothing hidden), the objects as their solids and the logo's proxies as capsules
 update_scene :: proc() {
 	eng.profile_scope("scene")
-	if !room.effects.shadows && !room.effects.occlusion {
+	if !room.effects.shadows && !room.effects.occlusion && !room.effects.motion {
 		eng.clear_scene_3d()
 		return
 	}
@@ -1613,7 +1619,6 @@ update_scene :: proc() {
 	for &o in room.objects {
 		o.was_pos, o.was_rows, o.was = o.pos, o.rows, true
 	}
-	eng.set_scene_3d(records[:], SCENE_RECORD, spheres[:], SCENE_MARGIN, SCENE_CELL)
 	// Per object, the lights of 0..3 that something may shadow it from, so that the others
 	// aren't traced (object_look): the object itself, if it isn't convex, or anything in the
 	// scene that comes nearer the line from its center to the light than both bounds and the
@@ -1647,7 +1652,11 @@ update_scene :: proc() {
 				o.shadowed |= 1 << u32(j)
 			}
 		}
+		if o.place >= 0 {
+			records[o.place * SCENE_RECORD + 7] = f32(o.shadowed) // for object_shadow_look
+		}
 	}
+	eng.set_scene_3d(records[:], SCENE_RECORD, spheres[:], SCENE_MARGIN, SCENE_CELL)
 }
 
 // The objects into a view's buckets: those beyond the farthest letter, those between it and
@@ -2090,7 +2099,7 @@ main :: proc() {
 	}
 	eng.set_layer_tone_map(LAYER_TONE_MAP)
 	eng.set_layer_buffer(LAYER_SHADOW_BUFFER, SHADOW_BUFFER_DIVISOR)
-	eng.set_layer_buffer(LAYER_OBJECT_GBUFFER, OBJECT_SHADOW_DIVISOR)
+	eng.set_layer_buffer(LAYER_OBJECT_GBUFFER, OBJECT_SHADOW_DIVISOR, float32 = true)
 	eng.set_layer_depth(LAYER_OBJECT_GBUFFER, true)
 	eng.set_layer_buffer(LAYER_OBJECT_SHADOWS, OBJECT_SHADOW_DIVISOR)
 	if room.effects.temporal {
@@ -2118,9 +2127,14 @@ main :: proc() {
 	// (and the cave) write depth too, for the temporal layer to find where each pixel was.
 	aa := os.get_env("ROOM_AA", context.temp_allocator)
 	if aa != "off" && aa != "msaa" {
-		eng.set_layer_temporal(LAYER_TEMPORAL)
-		eng.set_layer_depth(LAYER_ROOM, depth)
+		// The objects tell it how their pixels moved, in their G-buffer (object_gbuffer_look)
 		room.effects.depth = depth
+		room.effects.motion = depth && os.get_env("ROOM_MOTION", context.temp_allocator) != "off"
+		eng.set_layer_temporal(
+			LAYER_TEMPORAL,
+			motion = LAYER_OBJECT_GBUFFER if room.effects.motion else -1,
+		)
+		eng.set_layer_depth(LAYER_ROOM, depth)
 	}
 	samples := env_int("ROOM_SAMPLES", 8, 1, 8) if depth && aa == "msaa" else 1
 	eng.set_layer_samples(LAYER_OBJECTS, samples)

@@ -655,8 +655,9 @@ create_samplers :: proc() {
 }
 
 // One pipeline layout for every shader: binding 0 the instance records, 1 the frame block,
-// 2..4 textures (a look's data, layer and second layer; a 2D draw's texture at 2), 5 the 3D
-// scene (a storage buffer, set_scene_3d), and 160 bytes of push constants (VkLookPush,
+// 2..4 textures (a look's data, layer and second layer; a 2D draw's texture at 2; a temporal
+// layer's history and depth at 3 and 4), 5 the 3D scene (a storage buffer, set_scene_3d), 6
+// a temporal layer's motion buffer, and 160 bytes of push constants (VkLookPush,
 // VkSpritePush).
 @(private)
 create_layouts :: proc() {
@@ -683,6 +684,12 @@ create_layouts :: proc() {
 			stageFlags = stages,
 		},
 		{binding = 5, descriptorType = .STORAGE_BUFFER, descriptorCount = 1, stageFlags = stages},
+		{
+			binding = 6,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			descriptorCount = 1,
+			stageFlags = stages,
+		},
 	}
 	vk_check(
 		vk.CreateDescriptorSetLayout(
@@ -1334,13 +1341,17 @@ vk_unload_texture :: proc(t: Texture) {
 }
 
 @(private)
-vk_load_target :: proc(w, h: i32, float: bool, samples: u8 = 1) -> RenderTarget {
+vk_load_target :: proc(w, h: i32, float: bool, samples: u8 = 1, float32 := false) -> RenderTarget {
 	format: vk.Format = .R16G16B16A16_SFLOAT if float else .R8G8B8A8_UNORM
+	sampler: VkSamplerKind = .Linear_Clamp if float else .Linear
+	if float32 {
+		format, sampler = .R32G32B32A32_SFLOAT, .Nearest
+	}
 	usage: vk.ImageUsageFlags = {.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST}
 	if samples > 1 {
 		usage = {.COLOR_ATTACHMENT, .TRANSFER_SRC} // only drawn into and resolved
 	}
-	id := vk_create_image(w, h, format, usage, .Linear_Clamp if float else .Linear, samples)
+	id := vk_create_image(w, h, format, usage, sampler, samples)
 	texture := Texture {
 		id     = u32(id),
 		width  = w,
