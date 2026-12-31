@@ -134,6 +134,7 @@ Op :: enum u8 {
 	Array4,
 	SceneShape, // the 3D scene (engine.set_scene_3d) as a shape: args[0] one object's distance
 	SceneObject, // count[0]: the offset in the scene object's record
+	SceneRecord, // count[0]: the offset in the record of the object args[0] numbers
 }
 
 MAX_ARGS :: 10
@@ -1523,6 +1524,18 @@ scene_object :: proc(offset: int, loc := #caller_location) -> ^Node {
 // inside a scene_shape's object.
 scene_object4 :: proc(offset: int, loc := #caller_location) -> ^Node {
 	n := new_node(.SceneObject, .Vec4)
+	n.count = {offset, 0}
+	return origin(n, loc)
+}
+
+// The four values from `offset` (a multiple of 4) in the record of scene object `number`
+// (its place among engine.set_scene_3d's records), anywhere in a look: e.g. where an object
+// whose number a buffer layer holds is, and was (a record can carry the object's last place,
+// to reproject its surface with previous_screen). Zero for a number not in the scene. Looks
+// that read it count as animated.
+scene_record4 :: proc(number: Expr, offset: int, loc := #caller_location) -> ^Node {
+	assert(offset % 4 == 0, "vfx: scene_record4 reads from a multiple of 4")
+	n := new_node(.SceneRecord, .Vec4, number)
 	n.count = {offset, 0}
 	return origin(n, loc)
 }

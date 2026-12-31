@@ -215,6 +215,8 @@ pipeline :: proc(key: VkPipelineKey) -> vk.Pipeline {
 	case .Max:
 		src, dst = .SRC_ALPHA, .ONE
 		attachment.colorBlendOp, attachment.alphaBlendOp = .MAX, .MAX
+	case .Replace:
+		src, dst = .ONE, .ZERO
 	}
 	attachment.srcColorBlendFactor, attachment.dstColorBlendFactor = src, dst
 	attachment.srcAlphaBlendFactor, attachment.dstAlphaBlendFactor = src, dst

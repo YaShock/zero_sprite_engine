@@ -553,39 +553,79 @@ scene_occlusion :: proc(pos, normal: fx.Expr) -> ^fx.Node {
 	return fx.shape_occlusion(room_scene(exact = true), pos, normal, SCENE_OCCLUSION_REACH, 5)
 }
 
-object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
+// An object's record (OBJECT_RECORD) and where the camera's ray through the pixel meets its
+// solid (fx.march of solid_shape in the object's space)
+ObjectHit :: struct {
+	ray:                   Ray,
+	pix:                   ^fx.Node, // camera_pixel
+	c, r0, r1, r2, size:   ^fx.Node, // the record's center, rotation rows and size
+	color_a, color_b, mat: ^fx.Node, // and the rest of it
+	kind, shape:           ^fx.Node,
+	t:                     ^fx.Node, // the distance along the ray
+	local, pos:            ^fx.Node, // the hit in the object's space and the room's
+	coverage:              ^fx.Node, // of the pixel, but nothing below the floor
+}
+
+object_hit :: proc() -> (h: ObjectHit) {
 	records := fx.instances("objects", OBJECT_RECORD, MAX_OBJECTS)
-	ray := camera_ray()
-	pix := camera_pixel()
-	c := fx.instance4(records, 4)
-	r0, r1, r2 := fx.instance4(records, 8), fx.instance4(records, 12), fx.instance4(records, 16)
-	size := fx.instance4(records, 20)
-	color_a, color_b := fx.instance4(records, 24), fx.instance4(records, 28)
-	mat := fx.instance4(records, 32)
-	kind := component(r0, "w")
+	h.ray = camera_ray()
+	h.pix = camera_pixel()
+	h.c = fx.instance4(records, 4)
+	h.r0, h.r1, h.r2 =
+		fx.instance4(records, 8), fx.instance4(records, 12), fx.instance4(records, 16)
+	h.size = fx.instance4(records, 20)
+	h.color_a, h.color_b = fx.instance4(records, 24), fx.instance4(records, 28)
+	h.mat = fx.instance4(records, 32)
+	h.kind = component(h.r0, "w")
 
 	// The ray in the object's space
-	from_center := fx.sub(ray.origin, xyz(c))
-	local_origin := to_object(r0, r1, r2, from_center)
-	local_dir := to_object(r0, r1, r2, ray.dir)
+	from_center := fx.sub(h.ray.origin, xyz(h.c))
+	local_origin := to_object(h.r0, h.r1, h.r2, from_center)
+	local_dir := to_object(h.r0, h.r1, h.r2, h.ray.dir)
 	// The bound grown by two pixels at its distance, for the anti-aliased outline
-	bound := fx.add(component(c, "w"), fx.mul(fx.mul(fx.length(from_center), pix), 2))
-	shape, _ := solid_shape(kind, size, fx.point3())
-	march := fx.march(shape, local_origin, local_dir, bound, pix, MARCH_STEPS)
-	t := component(march, "x")
+	bound := fx.add(component(h.c, "w"), fx.mul(fx.mul(fx.length(from_center), h.pix), 2))
+	h.shape, _ = solid_shape(h.kind, h.size, fx.point3())
+	march := fx.march(h.shape, local_origin, local_dir, bound, h.pix, MARCH_STEPS)
+	h.t = component(march, "x")
+	h.local = fx.add(local_origin, fx.mul(local_dir, h.t))
+	h.pos = fx.add(h.ray.origin, fx.mul(h.ray.dir, h.t))
+	// Nothing below the floor (a prop sunk into it: the floor covers that part)
+	h.coverage = fx.mul(
+		component(march, "y"),
+		fx.smoothstep(fx.neg(fx.mul(h.t, h.pix)), fx.mul(h.t, h.pix), component(h.pos, "y")),
+	)
+	return
+}
 
-	local := fx.add(local_origin, fx.mul(local_dir, t))
-	n := fx.shape_normal(shape, local)
+// An object's number in the scene + 1 (0 if it isn't in it) and the lights of 0..3 that
+// something in the scene may shadow it from (bits), from its record's material w
+object_place :: proc(mat: ^fx.Node) -> (place, mask: ^fx.Node) {
+	shading := component(mat, "w")
+	place = fx.floor(fx.div(shading, 16))
+	mask = fx.sub(shading, fx.mul(place, 16))
+	return
+}
+
+// 1 for the kinds of solid that are convex (they leave themselves out of their shadows), 0
+// for the torus, the blob, the twisted and the carved box
+convex :: proc(kind: ^fx.Node) -> ^fx.Node {
+	torus := fx.mul(fx.step(f32(Solid.Torus) - 0.5, kind), fx.step(kind, f32(Solid.Torus) + 0.5))
+	return fx.sub(1, fx.add(torus, fx.step(f32(Solid.Blob) - 0.5, kind)))
+}
+
+// `buffered`: the shadows come from the objects' shadow buffer (object_shadow_look) instead
+// of being traced here
+object_look :: proc(effects: Effects, mirror := false, buffered := false) -> ^fx.Node {
+	hit := object_hit()
+	ray, pix, t, pos, local := hit.ray, hit.pix, hit.t, hit.pos, hit.local
+	c, r0, r1, r2 := hit.c, hit.r0, hit.r1, hit.r2
+	color_a, color_b, mat, coverage := hit.color_a, hit.color_b, hit.mat, hit.coverage
+
+	n := fx.shape_normal(hit.shape, local)
 	normal := fx.sum(
 		fx.mul(xyz(r0), component(n, "x")),
 		fx.mul(xyz(r1), component(n, "y")),
 		fx.mul(xyz(r2), component(n, "z")),
-	)
-	pos := fx.add(ray.origin, fx.mul(ray.dir, t))
-	// Nothing below the floor (a prop sunk into it: the floor covers that part)
-	coverage := fx.mul(
-		component(march, "y"),
-		fx.smoothstep(fx.neg(fx.mul(t, pix)), fx.mul(t, pix), component(pos, "y")),
 	)
 
 	// Patterns in the object's space, scaled to its size, each worked out only where it is
@@ -638,15 +678,16 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 		shininess = component(mat, "y"),
 	}
 	shadow: fx.Expr = [4]f32{1, 1, 1, 1}
-	if effects.shadows {
+	place, mask := object_place(mat)
+	if effects.shadows && buffered {
+		shadow = buffered_shadows(t, place)
+	} else if effects.shadows {
 		// Every occluder's, traced through the scene from just off the hit (by the march's
 		// precision, a share of a pixel), for the lights update_scene found something in the
-		// way of; a convex object leaves itself out (record: mask + 16 · (number + 1))
+		// way of; a convex object leaves itself out
 		off := fx.add(pos, fx.mul(normal, fx.add(0.002, fx.mul(fx.mul(t, pix), 2))))
-		shading := component(mat, "w")
-		place := fx.floor(fx.div(shading, 16))
-		mask := fx.sub(shading, fx.mul(place, 16))
-		shadow = scene_shadows(off, normal, mask, fx.sub(place, 1))
+		skip := fx.sub(fx.mul(place, convex(hit.kind)), 1)
+		shadow = scene_shadows(off, normal, mask, skip)
 	}
 	occlusion: ^fx.Node
 	if effects.occlusion {
@@ -666,6 +707,113 @@ object_look :: proc(effects: Effects, mirror := false) -> ^fx.Node {
 		light = with_haze(light, ray, t)
 	}
 	return fx.depth(finish(fx.gate(coverage, with_water(light, ray, t)), coverage), t, coverage)
+}
+
+// The objects' G-buffer, for object_shadow_look (drawn into LAYER_OBJECT_GBUFFER: a buffer at
+// OBJECT_SHADOW_DIVISOR times less resolution, with depth, so the nearest surface is kept,
+// its values replacing what was there, eng.BlendMode.Replace): per pixel the distance along
+// the camera's ray to the object's surface, as a multiple of 1/64 (x) and the rest (y), so
+// that half floats keep it to about 1e-5; the object's number in the scene + 1 (z, 0 if it
+// isn't in it); and its mask of lights (w, object_place) + 16 if it is convex. A pixel
+// counts as the object's if it covers at least half of it; nothing covers it: zeros.
+object_gbuffer_look :: proc() -> ^fx.Node {
+	hit := object_hit()
+	coarse := fx.div(fx.floor(fx.mul(hit.t, 64)), 64)
+	place, mask := object_place(hit.mat)
+	values := fx.rgba(
+		coarse,
+		fx.sub(hit.t, coarse),
+		place,
+		fx.add(mask, fx.mul(convex(hit.kind), 16)),
+	)
+	return fx.depth(values, hit.t, fx.step(0.5, hit.coverage))
+}
+
+// What reaches the objects' surfaces (as the G-buffer holds them) from lights 0..3, one per
+// channel, drawn into LAYER_OBJECT_SHADOWS, a buffer at the G-buffer's resolution that keeps
+// its last frame (eng.set_layer_history). As the room's shadows (shadow_buffer_look), each
+// frame traces two of the lights, through the scene from just off the surface (its normal
+// the gradient of the scene's exact shapes there, or towards the camera for an object not in
+// the scene), and takes the other two from the last frame, where the same point of the
+// object was then: the object's record in the scene holds where it was and how it was turned
+// (SCENE_RECORD), so the point is carried along with it (fx.scene_record4), then through the
+// camera as it was (fx.previous_screen).
+object_shadow_look :: proc() -> ^fx.Node {
+	g := fx.layer_sample(LAYER_OBJECT_GBUFFER, fx.world())
+	t := fx.add(component(g, "x"), component(g, "y"))
+	place, bits := component(g, "z"), component(g, "w")
+	is_convex := fx.step(15.5, bits)
+	mask := fx.sub(bits, fx.mul(is_convex, 16))
+	number := fx.sub(place, 1)
+	in_scene := fx.step(0.5, place)
+	ray := camera_ray()
+	pos := fx.add(ray.origin, fx.mul(ray.dir, t))
+	normal := fx.mix(
+		fx.neg(ray.dir),
+		fx.gate(in_scene, fx.shape_normal(room_scene(exact = true), pos)),
+		in_scene,
+	)
+	off := fx.add(pos, fx.mul(normal, fx.add(0.002, fx.mul(fx.mul(t, camera_pixel()), 2))))
+	odd := fx.mul(fx.fract(fx.mul(fx.frame_number(), 0.5)), 2) // 0 or 1
+	even := fx.sub(1, odd)
+	traced := fx.rgba(even, even, odd, odd)
+	skip := fx.sub(fx.mul(place, is_convex), 1)
+	fresh := scene_shadows(off, normal, mask, skip, traced)
+
+	// Where the point was: in the object's space now, then in the room as the object was
+	c := fx.scene_record4(number, 0)
+	local := to_object(
+		fx.scene_record4(number, 4),
+		fx.scene_record4(number, 8),
+		fx.scene_record4(number, 12),
+		fx.sub(pos, xyz(c)),
+	)
+	was := fx.sum(
+		fx.scene_record4(number, 20),
+		fx.mul(fx.scene_record4(number, 24), component(local, "x")),
+		fx.mul(fx.scene_record4(number, 28), component(local, "y")),
+		fx.mul(fx.scene_record4(number, 32), component(local, "z")),
+	)
+	was = fx.mix(pos, was, in_scene)
+	held := fx.layer_history(LAYER_OBJECT_SHADOWS, fx.swizzle(fx.previous_screen(was), "xy"))
+	return fx.gate(fx.step(1e-4, t), fx.mix(held, fresh, traced))
+}
+
+// The objects' shadows at this pixel of an object (object_look), from the half-resolution
+// buffer object_shadow_look fills: of the four buffer pixels around it, those that hold the
+// same object (its number + 1, `place`) at about the same distance `t`, weighted as bilinear
+// filtering weights them, so that another object's shadows or the room's don't bleed in at
+// its outline; all four as they are if none does (a part thinner than a buffer pixel).
+buffered_shadows :: proc(t, place: ^fx.Node) -> ^fx.Node {
+	texel := fx.mul(fx.px(), f32(OBJECT_SHADOW_DIVISOR)) // a buffer pixel, in virtual units
+	u := fx.sub(fx.div(fx.world(), texel), 0.5)
+	base := fx.floor(u)
+	f := fx.sub(u, base)
+	fx_, fy := component(f, "x"), component(f, "y")
+	sum, weights, plain: ^fx.Node
+	for k in 0 ..< 4 {
+		dx, dy := f32(k & 1), f32(k >> 1)
+		at := fx.mul(fx.add(base, [2]f32{dx + 0.5, dy + 0.5}), texel)
+		g := fx.layer_sample(LAYER_OBJECT_GBUFFER, at)
+		s := fx.layer_sample(LAYER_OBJECT_SHADOWS, at)
+		wx := fx_ if dx > 0 else fx.sub(1, fx_)
+		wy := fy if dy > 0 else fx.sub(1, fy)
+		b := fx.mul(wx, wy)
+		gap := fx.abs(fx.sub(fx.add(component(g, "x"), component(g, "y")), t))
+		same := fx.mul(
+			fx.step(fx.abs(fx.sub(component(g, "z"), place)), 0.5),
+			fx.step(gap, fx.add(0.05, fx.mul(t, 0.02))),
+		)
+		w := fx.mul(b, same)
+		if k == 0 {
+			sum, weights, plain = fx.mul(s, w), w, fx.mul(s, b)
+		} else {
+			sum = fx.add(sum, fx.mul(s, w))
+			weights = fx.add(weights, w)
+			plain = fx.add(plain, fx.mul(s, b))
+		}
+	}
+	return fx.mix(plain, fx.div(sum, fx.max(weights, 1e-5)), fx.step(1e-5, weights))
 }
 
 // ---------------------------------------------------------------------------------------

@@ -136,10 +136,13 @@ MAX_BUCKETS :: 12 // instanced object draws per view (update_buckets)
 LIGHT_SIZE :: 0.3
 NEIGHBORS :: 6
 SHADOW_BUFFER_DIVISOR :: 2
+OBJECT_SHADOW_DIVISOR :: 2 // the objects' G-buffer and shadow buffer (object_shadow_look)
 // The engine's 3D scene (update_scene, room_scene), which the shadows are traced through: a
 // record per object, cells this wide, and what it sees around each point (at least the
 // lights' size, for their penumbra)
-SCENE_RECORD :: 20 // center (xyz), kind | rows of the rotation (as OBJECT_RECORD's) | size
+// center (xyz), kind | rows of the rotation (as OBJECT_RECORD's) | size | last frame's center
+// (xyz) and rows, for reprojecting its surface (object_shadow_look)
+SCENE_RECORD :: 36
 SCENE_SEGMENT :: f32(len(Solid)) // a kind past the solids: a capsule (the logo's proxies)
 SCENE_CELL :: 0.35
 SCENE_MARGIN :: LIGHT_SIZE + 0.05
@@ -215,19 +218,21 @@ FOIL_SHININESS :: 200
 // Drawing layers, back to front
 LAYER_SHADOW_BUFFER :: 0 // never shown: read by the room look; keeps its last frame (shadow_buffer_look)
 LAYER_AIR_BUFFER :: 1 // never shown: read by the room look
-LAYER_SEA :: 2 // the deep's background (AlgoGame's fog), out of focus
-LAYER_JELLY :: 3 // its jellyfish: three out-of-focus layers, far to near
-LAYER_SEA_SPORES :: 6 // the spores out in the sea, which the cave's walls hide
-LAYER_ROOM :: 7
-LAYER_REFLECTION :: 8 // out of focus, sorted: the mirrored view, over the floor
-LAYER_OBJECTS :: 9 // objects and letters, sorted by distance
-LAYER_TONE_MAP :: 10 // linear light to display values (eng.set_layer_tone_map): the looks below return light
-LAYER_GLOWS :: 11 // halos round the lights and the corals' tips, over the tone-mapped image (display values)
-LAYER_BLOOM :: 12 // the screen's bright parts, blurred and added back (eng.set_layer_bloom)
-LAYER_LENS :: 13 // the camera's lens going under water (lens_look), in display values
-LAYER_FADE :: 14 // black over everything, fading the sequence in and out
-LAYER_TEXT :: 15
-LAYER_COUNT :: 16
+LAYER_OBJECT_GBUFFER :: 2 // never shown: the objects' surfaces (object_gbuffer_look)
+LAYER_OBJECT_SHADOWS :: 3 // never shown: their shadows, read by the objects; keeps its last frame (object_shadow_look)
+LAYER_SEA :: 4 // the deep's background (AlgoGame's fog), out of focus
+LAYER_JELLY :: 5 // its jellyfish: three out-of-focus layers, far to near
+LAYER_SEA_SPORES :: 8 // the spores out in the sea, which the cave's walls hide
+LAYER_ROOM :: 9
+LAYER_REFLECTION :: 10 // out of focus, sorted: the mirrored view, over the floor
+LAYER_OBJECTS :: 11 // objects and letters, sorted by distance
+LAYER_TONE_MAP :: 12 // linear light to display values (eng.set_layer_tone_map): the looks below return light
+LAYER_GLOWS :: 13 // halos round the lights and the corals' tips, over the tone-mapped image (display values)
+LAYER_BLOOM :: 14 // the screen's bright parts, blurred and added back (eng.set_layer_bloom)
+LAYER_LENS :: 15 // the camera's lens going under water (lens_look), in display values
+LAYER_FADE :: 16 // black over everything, fading the sequence in and out
+LAYER_TEXT :: 17
+LAYER_COUNT :: 18
 
 Camera :: eng.Camera3D
 
@@ -279,7 +284,11 @@ Object :: struct {
 	rows:         [3]Vec3, // rotation from room to object space
 	mask:         u32, // lights in reach
 	shadowed:     u32, // lights 0..3 (bits) something in the scene may shadow it from (update_scene)
-	skip:         int, // its number in the scene if it is convex (leaving itself out of its shadows), else -1
+	place:        int, // its number in the scene (update_scene), -1 if it isn't in it
+	// Last frame's pos and rows, for the scene's record (see SCENE_RECORD); `was` false until set
+	was_pos:      Vec3,
+	was_rows:     [3]Vec3,
+	was:          bool,
 }
 
 // Which scenes an object is in: before the deep (scene 1, the flood), always, only in the deep
@@ -359,53 +368,57 @@ View :: struct {
 }
 
 Room :: struct {
-	seed:          u64,
-	object_count:  int,
-	light_count:   int,
-	effects:       Effects,
-	camera:        Camera,
-	room:          int,
-	shadow_buffer: int, // -1 without shadows
-	air_buffer:    int, // -1 without occlusion and haze
-	views:         [2]View, // the camera's, its mirror image's (the reflection)
-	scene_time:    f32, // seconds into scene 1 (camera_at)
-	clock_running: bool, // the scene's clock (key C)
-	stage:         Stage,
-	stage_time:    f32, // seconds in this stage
-	autoplay:      bool, // no waiting for Space, scene 1 looping (benchmarks, screenshots)
-	fade:          int, // the black over everything
-	hint:          int, // "Press Space to ..."
-	objects:       [dynamic]Object,
-	lights:        [MAX_LIGHTS]Light, // flying: light_count of them in use
-	lit:           int, // of them, how many are on (none once they have gone out in the transition)
-	lamp:          Light, // the ceiling lamp's, after the lit ones in the light list
-	lamp_first:    int, // the lamp's props in objects (cord, shade, bulb)
-	lid_first:     int, // the hatch lid's props in objects (LID_PARTS of them)
-	flood_time:    f32, // seconds into the transition (flood.odin)
-	water:         [4]f32, // the param every lit look reads (water_looks.odin)
-	jet:           int,
-	jet_key:       f32, // its distance from the camera, between the drawing buckets
-	multisampled:  bool, // the objects' and reflection's layers are (eng.set_layer_samples): one bucket
-	drops:         [2]int, // the spray behind the jet, in front of it
-	lens:          int,
-	cave:          int, // scene 2's (deep.odin): the room as a cave, the spores in it and out in the sea
-	spores:        int,
-	sea_spores:    int,
-	backdrop:      int, // AlgoGame's background round it
-	jellies:       [len(JELLIES)]int,
-	pipe_letters:  [LOGO_LETTERS]int, // the letters there, of pipes
-	tip_glows:     int, // the corals' tips' glow
-	deep_time:     f32, // seconds into scene 2
-	deep_lights:   int, // the plants' lights in the light list then
-	logo:          Logo,
-	text:          int,
-	meter:         Meter, // the frame rate and frame time shown in `text`
-	shot_at:       f64,
+	seed:           u64,
+	object_count:   int,
+	light_count:    int,
+	effects:        Effects,
+	camera:         Camera,
+	room:           int,
+	shadow_buffer:  int, // -1 without shadows
+	// The objects' G-buffer and shadow buffer (object_gbuffer_look, object_shadow_look); -1
+	// without shadows or with ROOM_TEMPORAL=off (the objects trace their own)
+	object_gbuffer: int,
+	object_shadows: int,
+	air_buffer:     int, // -1 without occlusion and haze
+	views:          [2]View, // the camera's, its mirror image's (the reflection)
+	scene_time:     f32, // seconds into scene 1 (camera_at)
+	clock_running:  bool, // the scene's clock (key C)
+	stage:          Stage,
+	stage_time:     f32, // seconds in this stage
+	autoplay:       bool, // no waiting for Space, scene 1 looping (benchmarks, screenshots)
+	fade:           int, // the black over everything
+	hint:           int, // "Press Space to ..."
+	objects:        [dynamic]Object,
+	lights:         [MAX_LIGHTS]Light, // flying: light_count of them in use
+	lit:            int, // of them, how many are on (none once they have gone out in the transition)
+	lamp:           Light, // the ceiling lamp's, after the lit ones in the light list
+	lamp_first:     int, // the lamp's props in objects (cord, shade, bulb)
+	lid_first:      int, // the hatch lid's props in objects (LID_PARTS of them)
+	flood_time:     f32, // seconds into the transition (flood.odin)
+	water:          [4]f32, // the param every lit look reads (water_looks.odin)
+	jet:            int,
+	jet_key:        f32, // its distance from the camera, between the drawing buckets
+	multisampled:   bool, // the objects' and reflection's layers are (eng.set_layer_samples): one bucket
+	drops:          [2]int, // the spray behind the jet, in front of it
+	lens:           int,
+	cave:           int, // scene 2's (deep.odin): the room as a cave, the spores in it and out in the sea
+	spores:         int,
+	sea_spores:     int,
+	backdrop:       int, // AlgoGame's background round it
+	jellies:        [len(JELLIES)]int,
+	pipe_letters:   [LOGO_LETTERS]int, // the letters there, of pipes
+	tip_glows:      int, // the corals' tips' glow
+	deep_time:      f32, // seconds into scene 2
+	deep_lights:    int, // the plants' lights in the light list then
+	logo:           Logo,
+	text:           int,
+	meter:          Meter, // the frame rate and frame time shown in `text`
+	shot_at:        f64,
 	// Filled every frame: every object's occluding capsule then the logo's proxies
 	// (fx.CAPSULE3_STRIDE values each), and the lights (fx.LIGHT_STRIDE each)
-	occluders:     [MAX_OCCLUDERS * fx.CAPSULE3_STRIDE]f32,
-	occluder_n:    int,
-	light_values:  [MAX_LIGHTS * fx.LIGHT_STRIDE]f32,
+	occluders:      [MAX_OCCLUDERS * fx.CAPSULE3_STRIDE]f32,
+	occluder_n:     int,
+	light_values:   [MAX_LIGHTS * fx.LIGHT_STRIDE]f32,
 }
 
 room: Room
@@ -1208,6 +1221,21 @@ build_room :: proc() {
 			{z_index = LAYER_SHADOW_BUFFER, blend = .Premultiplied},
 		)
 	}
+	room.object_gbuffer, room.object_shadows = -1, -1
+	if fx_on.shadows && fx_on.temporal {
+		room.object_gbuffer = eng.add_entity(
+			object_gbuffer_look(),
+			{},
+			{1, 1},
+			{z_index = LAYER_OBJECT_GBUFFER, blend = .Replace},
+		)
+		room.object_shadows = eng.add_entity(
+			object_shadow_look(),
+			{},
+			{1, 1},
+			{z_index = LAYER_OBJECT_SHADOWS, blend = .Replace},
+		)
+	}
 	room.air_buffer = -1
 	if fx_on.occlusion || fx_on.haze {
 		room.air_buffer = eng.add_entity(
@@ -1237,7 +1265,7 @@ build_room :: proc() {
 		}
 		for &b in view.buckets {
 			b = eng.add_entity(
-				object_look(looks, view.mirror),
+				object_look(looks, view.mirror, buffered = room.object_shadows >= 0),
 				{},
 				{1, 1},
 				{z_index = layer, blend = blend},
@@ -1537,7 +1565,7 @@ update_scene :: proc() {
 	spheres := make([dynamic]eng.Sphere, 0, room.occluder_n, context.temp_allocator)
 	n := len(room.objects)
 	for &o in room.objects {
-		o.skip = -1
+		o.place = -1
 	}
 	for k in 0 ..< room.occluder_n {
 		s := room.occluders[k * fx.CAPSULE3_STRIDE:][:fx.CAPSULE3_STRIDE]
@@ -1550,14 +1578,20 @@ update_scene :: proc() {
 			if o.bound < SCENE_LEAST {
 				continue
 			}
-			if !(o.kind == .Torus || o.kind >= .Blob) {
-				room.objects[k].skip = len(spheres) // convex: its own shadows leave it out
-			}
+			room.objects[k].place = len(spheres)
 			rec[0], rec[1], rec[2], rec[3] = o.pos.x, o.pos.y, o.pos.z, f32(o.kind)
 			for r, j in o.rows {
 				rec[4 + 4 * j], rec[5 + 4 * j], rec[6 + 4 * j] = r.x, r.y, r.z
 			}
 			copy(rec[16:20], o.size[:])
+			was_pos, was_rows := o.pos, o.rows
+			if o.was {
+				was_pos, was_rows = o.was_pos, o.was_rows
+			}
+			rec[20], rec[21], rec[22] = was_pos.x, was_pos.y, was_pos.z
+			for r, j in was_rows {
+				rec[24 + 4 * j], rec[25 + 4 * j], rec[26 + 4 * j] = r.x, r.y, r.z
+			}
 			append(&spheres, eng.Sphere{o.pos, o.bound})
 		} else {
 			a, b := Vec3{s[0], s[1], s[2]}, Vec3{s[4], s[5], s[6]}
@@ -1568,6 +1602,9 @@ update_scene :: proc() {
 			append(&spheres, eng.Sphere{mid, linalg.length(half) + s[3]})
 		}
 		append(&records, ..rec[:])
+	}
+	for &o in room.objects {
+		o.was_pos, o.was_rows, o.was = o.pos, o.rows, true
 	}
 	eng.set_scene_3d(records[:], SCENE_RECORD, spheres[:], SCENE_MARGIN, SCENE_CELL)
 	// Per object, the lights of 0..3 that something may shadow it from, so that the others
@@ -1641,6 +1678,7 @@ update_buckets :: proc(view: ^View) {
 	}
 	slice.sort(dividers[:])
 	slice.reverse(dividers[:]) // far to near
+	// Every bucket's records in one list, which the objects' G-buffer takes whole
 	records := make([]f32, len(order) * OBJECT_RECORD, context.temp_allocator)
 	spheres := make([]eng.Sphere, len(order), context.temp_allocator)
 	next, used := 0, 0
@@ -1657,9 +1695,8 @@ update_buckets :: proc(view: ^View) {
 		first := next
 		for next < len(order) && order[next].distance > near_end {
 			o := room.objects[order[next].index]
-			k := next - first
-			spheres[k] = {o.pos, o.bound}
-			rec := records[k * OBJECT_RECORD:][:OBJECT_RECORD] // its quad from the engine
+			spheres[next] = {o.pos, o.bound}
+			rec := records[next * OBJECT_RECORD:][:OBJECT_RECORD] // its quad from the engine
 			rec[4], rec[5], rec[6], rec[7] = o.pos.x, o.pos.y, o.pos.z, o.bound
 			for r, j in o.rows {
 				data := [3]f32{f32(o.kind), f32(o.pattern), f32(o.mask)}
@@ -1670,17 +1707,26 @@ update_buckets :: proc(view: ^View) {
 			rec[24], rec[25], rec[26], rec[27] = o.col_a.x, o.col_a.y, o.col_a.z, o.scale
 			rec[28], rec[29], rec[30], rec[31] = o.col_b.x, o.col_b.y, o.col_b.z, o.seed
 			rec[32], rec[33], rec[34], rec[35] =
-				o.specular, o.shininess, o.emission, f32(o.shadowed) + 16 * f32(o.skip + 1)
+				o.specular, o.shininess, o.emission, f32(o.shadowed) + 16 * f32(o.place + 1)
 			next += 1
 		}
-		count := next - first
-		eng.set_instances_3d(id, "objects", records[:count * OBJECT_RECORD], spheres[:count])
+		eng.set_instances_3d(
+			id,
+			"objects",
+			records[first * OBJECT_RECORD:next * OBJECT_RECORD],
+			spheres[first:next],
+		)
 		eng.set_sort_key(id, (near_end + far_end) / 2)
 		eng.get_entity(id).visible = true
 		set_shared(id)
 	}
 	for id in view.buckets[used:] {
 		eng.get_entity(id).visible = false
+	}
+	if !view.mirror && room.object_gbuffer >= 0 {
+		id := room.object_gbuffer
+		eng.set_instances_3d(id, "objects", records[:next * OBJECT_RECORD], spheres[:next])
+		eng.get_entity(id).visible = next > 0
 	}
 }
 
@@ -1768,9 +1814,11 @@ update_room :: proc() {
 			eng.set_param(room.air_buffer, "light_count", f32(room.lit))
 		}
 	}
-	if room.shadow_buffer >= 0 {
-		b := eng.get_entity(room.shadow_buffer)
-		b.pos, b.size, b.visible = screen / 2, screen, true
+	for id in ([2]int{room.shadow_buffer, room.object_shadows}) {
+		if id >= 0 {
+			b := eng.get_entity(id)
+			b.pos, b.size, b.visible = screen / 2, screen, true
+		}
 	}
 }
 
@@ -2035,8 +2083,12 @@ main :: proc() {
 	}
 	eng.set_layer_tone_map(LAYER_TONE_MAP)
 	eng.set_layer_buffer(LAYER_SHADOW_BUFFER, SHADOW_BUFFER_DIVISOR)
+	eng.set_layer_buffer(LAYER_OBJECT_GBUFFER, OBJECT_SHADOW_DIVISOR)
+	eng.set_layer_depth(LAYER_OBJECT_GBUFFER, true)
+	eng.set_layer_buffer(LAYER_OBJECT_SHADOWS, OBJECT_SHADOW_DIVISOR)
 	if room.effects.temporal {
 		eng.set_layer_history(LAYER_SHADOW_BUFFER)
+		eng.set_layer_history(LAYER_OBJECT_SHADOWS)
 	}
 	eng.set_layer_buffer(LAYER_AIR_BUFFER, AIR_BUFFER_DIVISOR)
 	eng.set_layer_sorted(LAYER_OBJECTS, true)

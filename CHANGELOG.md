@@ -10,7 +10,49 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Reuse the last frame for Light Room's room shadows
+## Trace Light Room's object shadows from a half-resolution G-buffer
+
+Light Room's objects take their shadows from a half-resolution buffer traced two lights a frame, like the room's (phase 3 of `docs/3D_TRANSITION.md`, "The objects' shadows from a buffer"), instead of tracing four lights per pixel of every overlapping quad at full resolution.
+
+- Engine: `BlendMode.Replace` (no blending, alpha too) for buffer layers whose channels hold values other than color, and `vfx.scene_record4(number, offset)`, four values of a scene object's record by its number, anywhere in a look (zeros past the scene's objects).
+- Light Room: the objects are drawn first into `LAYER_OBJECT_GBUFFER` (half resolution, with depth, `Replace`; `object_gbuffer_look`): per pixel the ray's distance as a multiple of 1/64 and the rest (two half floats, about 1e-5 together), the object's number in the scene + 1 and its light mask + 16 if convex. `object_shadow_look` fills `LAYER_OBJECT_SHADOWS` (half resolution, with a history) from it: the normal is the gradient of the scene's exact shapes (or towards the camera for an object not in the scene), two of the four lights are traced per frame and the other two are taken from where the point was in the last frame, carried along with its object (the scene records grow from 20 to 36 values with the object's last center and rotation, `SCENE_RECORD`). `object_look` reads its shadows back from the four buffer pixels around its pixel that hold the same object at about the same distance, bilinearly weighted (`buffered_shadows`), all four if none does. The objects' records (`OBJECT_RECORD`'s last value) now hold the object's number in the scene for every object, not only convex ones; convexity comes from the kind in the shader. `update_buckets` fills one list for all buckets, which the G-buffer takes whole. `ROOM_TEMPORAL=off` traces in `object_look` as before (frames identical to 0b86029's there).
+- GPU: Light Room 4.61 → 4.10 ms in the runs below (the objects' looks 1.79 → 1.23 ms together: `object_look` 0.78, `object_shadow_look` 0.35, `object_gbuffer_look` 0.09), 3.1–3.2 → 2.7–2.8 ms in a still-camera A/B. Its `render` CPU time rises 0.08 ms (the G-buffer entity's records placed by the engine).
+- Frames: Light Room differs from 0b86029 by 0.11 channel values on average in scene 1, the flood and the deep alike, at objects' outlines and the manhole's inner ring; with `ROOM_SAMPLES=1` by 0.04, 0.02 and 0.17. A moving object's shadows are a frame late for half the lights every other frame, and where it uncovers another object that object's history is wrong for that frame. No validation messages; `editor --check` passes, and every demo and the editor type-check, also for Windows. The other demos draw the same frames.
+
+Measured alternately with 0b86029 in one session, headless on the NVIDIA GPU, in the order old, new, new, old. The stress test's startup in the first new run includes compiling its 70 shaders, whose prelude changed (none in the second run); the GPU times of the other demos move with the GPU's clock.
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 81.5 | 11.58 / 17.55 / 29.96 | 4 | 0.98 | 96% | 45 | 0 (72 from manifest in 12–17 ms) |
+| Tower defense | 59.5 | 16.75 / 18.72 / 26.55 | 0 | 0.38 | 87% | 62 | 0 (84 from manifest in 16–24 ms) |
+| Galcon | 59.4 | 16.71 / 19.74 / 35.80 | 1 | 0.95 | 90% | 40 | 0 (58 from manifest in 8–13 ms) |
+| AlgoGame | 52.9 | 18.42 / 25.86 / 37.61 | 1 | 2.11 | 96% | 70 | 0 (48 from manifest in 7 ms) |
+| Light Room | 39.3 | 24.92 / 34.35 / 44.68 | 0 | 4.10 | 98% | 236 | 0 (38 from manifest in 20–23 ms) |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.51 ms, `brick_look` 0.37 ms; Tower defense: `terrain_look` 0.09 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.68 ms, `planet_look` 0.23 ms; AlgoGame: `unless_hidden` 0.42 ms, `light_splats_look` 0.42 ms, `jelly_look` 0.38 ms; Light Room: `object_look` 0.78 ms, `logo_look` 0.63 ms, `shadow_buffer_look` 0.57 ms.
+
+Stress test, the average of two runs (oprev2-1, oprev2-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 11.3 | 20.4 (20.9) | 24.2 (26.3) |
+| 2. animated | 800 | 11.9 | 24.0 (23.9) | 29.0 (28.3) |
+| 3. movers and lights | 1,160 | 7.8 | 26.7 (26.9) | 31.0 (31.2) |
+| 4. spawn churn | 1,160 | 0 | 28.2 (27.2) | 41.0 (33.6) |
+| 5. double load | 1,860 | 19.2 | 28.7 (28.6) | 36.1 (34.7) |
+
+Over the whole run: draw calls per frame 602 → 601 on Vulkan; GPU 2.57 → 2.70 ms on Vulkan.
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 76.8 → 81.5 (+6%) | 0.84 → 0.98 (+16%) | 0.147 → 0.134 (-9%) | 0.195 → 0.169 (-13%) | 11.65 → 11.02 (-5%) | 42 → 45 (+7%) |
+| Tower defense | 59.4 → 59.5 | 0.39 → 0.38 (-3%) | 0.054 → 0.055 (+2%) | 0.288 → 0.279 (-3%) | 13.68 → 13.72 | 56 → 62 (+9%) |
+| Galcon | 59.5 → 59.4 | 0.97 → 0.95 (-2%) | 0.166 → 0.159 (-5%) | 0.352 → 0.367 (+4%) | 13.90 → 14.17 (+2%) | 31 → 40 (+28%) |
+| Stress test | 39.1 → 39.0 | 2.57 → 2.70 (+5%) | 0.343 → 0.340 (-1%) | 2.005 → 2.046 (+2%) | 22.31 → 22.39 | 80 → 245 (+208%) |
+| AlgoGame | 53.9 → 52.9 (-2%) | 2.09 → 2.11 (+1%) | 1.986 → 1.996 (+1%) | 0.761 → 0.764 | 14.71 → 15.03 (+2%) | 68 → 70 (+4%) |
+| Light Room | 39.3 → 39.3 | 4.61 → 4.10 (-11%) | 0.702 → 0.720 (+3%) | 0.502 → 0.579 (+15%) | 23.36 → 23.28 | 221 → 236 (+7%) |
+
+## 0b86029 — Reuse the last frame for Light Room's room shadows
 
 Buffer layers can keep their last frame, and looks can reproject onto it (phase 3 of `docs/3D_TRANSITION.md`, "Reusing the last frame"); Light Room's room shadows use it to trace half their lights per frame.
 

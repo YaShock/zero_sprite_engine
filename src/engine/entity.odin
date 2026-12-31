@@ -17,6 +17,10 @@ BlendMode :: enum {
 	// the strongest wins instead of adding up (e.g. the glow of the nearest of many pieces).
 	// Meant for an out-of-focus layer's image (set_layer_resolution), which starts empty.
 	Max,
+	// The look's values replace what is there, alpha too, unblended: for a buffer layer
+	// (set_layer_buffer) whose channels hold values other than color, e.g. a surface's
+	// distance and number, where the nearest is kept by depth (set_layer_depth, vfx.depth).
+	Replace,
 }
 
 TextAlign :: enum {

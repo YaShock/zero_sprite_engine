@@ -1551,6 +1551,9 @@ node_code :: proc(
 			"vfx: point3() is only defined inside a shape (march, shape_normal, shape_at)",
 		)
 		body = "vec4(q, 0.0)"
+	case .SceneRecord:
+		body = fmt.tprintf("scene_record4(%s, %d)", args[0], n.count[0])
+		g.animated = true
 	case .SceneObject:
 		assert(g.in_object, "vfx: scene_object is only defined inside a scene_shape's object")
 		k := n.count[0]

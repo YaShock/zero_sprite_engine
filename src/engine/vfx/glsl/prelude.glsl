@@ -42,6 +42,15 @@ vec4 previous_screen(vec4 p) {
 	return vec4(dot(v, r) * s - dot(a, r), dot(v, d) * s - dot(a, d), length(v), step(1e-6, z));
 }
 
+// The four values from `offset` in the record of scene object k (vfx.scene_record4; the
+// layout in scene.glsl), zero if there is no such object
+vec4 scene_record4(float k, int offset) {
+	vec4 h2 = scene_vec4(8);
+	int i = int(k + 0.5);
+	if (i < 0 || i >= int(h2.x)) return vec4(0.0);
+	return scene_vec4(int(h2.z) + i * int(h2.w) + 4 + offset);
+}
+
 // Sample s of n's position from the pixel's center (Vulkan's standard sample locations, in
 // framebuffer coordinates: y down, as dFdy)
 vec2 sample_offset(int n, int s) {
