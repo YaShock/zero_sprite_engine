@@ -40,6 +40,9 @@ package main
 //   ROOM_SHADOWS=off ROOM_AO=off ...                      without some of the effects
 //   ROOM_AO=full ...                                      the objects' occlusion probed at every pixel
 //                                                         instead of in their half-resolution G-buffer
+//   ROOM_DEFERRED=off ...                                 the objects traced and shaded in one pass, and
+//                                                         the room's and their shadows in buffers of
+//                                                         their own, instead of deferred
 //   ROOM_HAZE=on ...                                      with haze in the air (off by default)
 //   ROOM_REFLECTIONS=off ROOM_BLOOM=off ...               without reflections in the floor, bloom
 //   ROOM_TEMPORAL=off ...                                 the room's shadows of all four lights
@@ -1228,7 +1231,7 @@ build_room :: proc() {
 
 	fx_on := room.effects
 	room.shadow_buffer = -1
-	if fx_on.shadows {
+	if fx_on.shadows && !fx_on.deferred {
 		room.shadow_buffer = eng.add_entity(
 			shadow_buffer_look(fx_on.temporal),
 			{},
@@ -1237,7 +1240,10 @@ build_room :: proc() {
 		)
 	}
 	room.object_gbuffer, room.object_shadows = -1, -1
-	if (fx_on.shadows && fx_on.temporal) || fx_on.motion || gbuffer_occlusion(fx_on) {
+	if (fx_on.shadows && fx_on.temporal) ||
+	   fx_on.motion ||
+	   gbuffer_occlusion(fx_on) ||
+	   fx_on.deferred {
 		room.object_gbuffer = eng.add_entity(
 			object_gbuffer_look(fx_on.motion, gbuffer_occlusion(fx_on)),
 			{},
@@ -1245,7 +1251,14 @@ build_room :: proc() {
 			{z_index = LAYER_OBJECT_GBUFFER, blend = .Replace},
 		)
 	}
-	if fx_on.shadows && fx_on.temporal {
+	if fx_on.deferred && (fx_on.shadows || fx_on.occlusion) {
+		room.object_shadows = eng.add_entity(
+			surface_buffer_look(fx_on),
+			{},
+			{1, 1},
+			{z_index = LAYER_OBJECT_SHADOWS, blend = .Replace},
+		)
+	} else if fx_on.shadows && fx_on.temporal {
 		room.object_shadows = eng.add_entity(
 			object_shadow_look(),
 			{},
@@ -1728,7 +1741,11 @@ update_buckets :: proc(view: ^View) {
 			rec[24], rec[25], rec[26], rec[27] = o.col_a.x, o.col_a.y, o.col_a.z, o.scale
 			rec[28], rec[29], rec[30], rec[31] = o.col_b.x, o.col_b.y, o.col_b.z, o.seed
 			rec[32], rec[33], rec[34], rec[35] =
-				o.specular, o.shininess, o.emission, f32(o.shadowed) + 16 * f32(o.place + 1)
+				o.specular,
+				o.shininess,
+				o.emission,
+				f32(o.shadowed) +
+				16 * object_key(o, order[next].index)
 			next += 1
 		}
 		eng.set_instances_3d(
@@ -1749,6 +1766,12 @@ update_buckets :: proc(view: ^View) {
 		eng.set_instances_3d(id, "objects", records[:next * OBJECT_RECORD], spheres[:next])
 		eng.get_entity(id).visible = next > 0
 	}
+}
+
+// An object's key in its record (object_place) and the G-buffer: its number in the scene + 1,
+// or -1 - its index in room.objects if it isn't in the scene, so that no two share one
+object_key :: proc(o: Object, index: int) -> f32 {
+	return f32(o.place + 1) if o.place >= 0 else -1 - f32(index)
 }
 
 // A view's letters: quads, distances, where their capsules and cables are, camera, lights and
@@ -1982,6 +2005,11 @@ on_update :: proc(dt: f32) {
 		eng.set_camera(CAMERA_MAIN, room.views[0].camera)
 		eng.set_camera(CAMERA_MIRROR, room.views[1].camera)
 		eng.set_lights_3d(slice.reinterpret([]eng.Light3D, room.light_values[:]))
+		// The surface buffer traces the room only while it is shown (surface_buffer_look)
+		if room.effects.deferred && room.object_shadows >= 0 {
+			shown := eng.get_entity(room.room).visible
+			eng.set_param(room.object_shadows, "room_on", f32(1) if shown else 0)
+		}
 	}
 	handle_keys()
 	t := eng.time()
@@ -2104,10 +2132,32 @@ main :: proc() {
 		eng.fill_monitor(monitor)
 	}
 	eng.set_layer_tone_map(LAYER_TONE_MAP)
+	// Depth, so that what crosses (the jet and the objects, the plants and the letters) is
+	// cut where it meets; the sorting still orders the blended edges
+	depth := os.get_env("ROOM_DEPTH", context.temp_allocator) != "off"
+	aa := os.get_env("ROOM_AA", context.temp_allocator)
+	// Deferred with the temporal anti-aliasing, whose hard edges the G-buffer's pixels have:
+	// the objects' G-buffer at full resolution, and one surface buffer of the shadows of the
+	// room and the objects (surface_buffer_look), 32-bit float, for the room's shadow buffer
+	// and the objects' (fixed here: a rebuild doesn't change the layers)
+	room.effects.deferred =
+		aa != "off" &&
+		aa != "msaa" &&
+		depth &&
+		room.effects.temporal &&
+		os.get_env("ROOM_DEFERRED", context.temp_allocator) != "off"
 	eng.set_layer_buffer(LAYER_SHADOW_BUFFER, SHADOW_BUFFER_DIVISOR)
-	eng.set_layer_buffer(LAYER_OBJECT_GBUFFER, OBJECT_SHADOW_DIVISOR, float32 = true)
+	eng.set_layer_buffer(
+		LAYER_OBJECT_GBUFFER,
+		1 if room.effects.deferred else OBJECT_SHADOW_DIVISOR,
+		float32 = true,
+	)
 	eng.set_layer_depth(LAYER_OBJECT_GBUFFER, true)
-	eng.set_layer_buffer(LAYER_OBJECT_SHADOWS, OBJECT_SHADOW_DIVISOR)
+	eng.set_layer_buffer(
+		LAYER_OBJECT_SHADOWS,
+		OBJECT_SHADOW_DIVISOR,
+		float32 = room.effects.deferred,
+	)
 	if room.effects.temporal {
 		eng.set_layer_history(LAYER_SHADOW_BUFFER)
 		eng.set_layer_history(LAYER_OBJECT_SHADOWS)
@@ -2123,15 +2173,11 @@ main :: proc() {
 	eng.set_layer_resolution(LAYER_REFLECTION, REFLECTION_DIVISOR, 1, REFLECTION_BLUR)
 	eng.set_layer_sorted(LAYER_REFLECTION, true)
 	eng.set_layer_camera(LAYER_REFLECTION, CAMERA_MIRROR)
-	// Depth, so that what crosses (the jet and the objects, the plants and the letters) is
-	// cut where it meets; the sorting still orders the blended edges
-	depth := os.get_env("ROOM_DEPTH", context.temp_allocator) != "off"
 	eng.set_layer_depth(LAYER_OBJECTS, depth)
 	eng.set_layer_depth(LAYER_REFLECTION, depth)
 	// Anti-aliased over time (or multisampled), so that the edges of what writes depth come
 	// out right in any order: the objects need no buckets then (update_buckets). The room
 	// (and the cave) write depth too, for the temporal layer to find where each pixel was.
-	aa := os.get_env("ROOM_AA", context.temp_allocator)
 	if aa != "off" && aa != "msaa" {
 		// The objects tell it how their pixels moved, in their G-buffer (object_gbuffer_look)
 		room.effects.depth = depth

@@ -10,7 +10,52 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Probe Light Room's object occlusion in their G-buffer
+## Defer the shading of Light Room's objects
+
+Light Room shades its objects from a full-resolution G-buffer under temporal anti-aliasing (phase 3 of `docs/3D_TRANSITION.md`, design decision (b)), built from the engine's buffer layers; the engine is unchanged.
+
+- Light Room: the objects' G-buffer is drawn at full resolution (motion, distance, and a key per object, `object_key`: its number in the scene + 1, or -1 - its index outside the scene, so that every object has its own; the record's material w carries it), and `object_look` marches nothing (`object_hit(deferred)`): each pixel takes the distance from the G-buffer and only the object whose key it holds shades it. One half-resolution 32-bit float surface buffer with a history (`surface_buffer_look`, on `LAYER_OBJECT_SHADOWS`) replaces the room's shadow buffer and the objects': it traces the shadows of whatever each pixel shows, room or object, two lights a frame as before (the room's only while it is shown, param `room_on`), and probes the objects' occlusion, moved out of the G-buffer; it stores the lights packed two to a channel (`pack2`: 32-bit floats aren't filtered, so `surface_history` reads the history bilinearly by hand), the surface's key with its occlusion, and its distance. The room and the objects read their shadows from the buffer pixels holding the same surface at about the same distance (`surface_values`). `ROOM_DEFERRED=off`, `ROOM_AA=msaa|off`, `ROOM_TEMPORAL=off` and the floor's reflection keep the forward path, whose frames are the same as 761ad8f's.
+- GPU: in an A/B with `ROOM_DEFERRED=off`, the passes it replaces cost 2.10 ms and the new ones 1.97 ms (the surface buffer 0.71 against 0.57 + 0.36, the G-buffer 0.42 against 0.23, `object_look` 0.31 against 0.45, `room_look` 0.53 against 0.49), and Light Room 3.81/3.66 → 3.61/3.64 ms. In the runs below the looks it changes come to 2.97 and 2.98 ms in the old runs and 2.83 ms in the second new one; the first new one (4.16 ms) ran on a slower GPU clock (`logo_look`, which the change doesn't touch, 0.60 ms against 0.53–0.56), so the table's 3.85 → 3.93 is the clock. `cables_look` reads about 0.08 ms more in every deferred run, though nothing of the cables changed: the GPU timestamps around it take in the end of the objects' pass before it. Light Room has little overdraw, so lighting each pixel once saves little by itself: the gain is each object marched once per pixel instead of twice, and each half-resolution pixel's shadows traced once. Startup 230 → 249 ms: the first new run compiled the new shaders.
+- Frames: Light Room differs from 761ad8f by 0.18 channel values on average in scene 1, 0.02 in the flood and 0.01 in the deep (the objects' outlines, and shadows sampled at the full-resolution surfaces). No validation messages, with shadows, occlusion or both off, haze, `ROOM_AA=msaa|off` and `ROOM_TEMPORAL=off` too; `editor --check` passes, and every demo and the editor type-check, also for Windows. The other demos' code is unchanged.
+
+Measured alternately with 761ad8f in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 84.0 | 11.22 / 16.73 / 30.11 | 5 | 0.93 | 96% | 38 | 0 (36 from manifest in 6–7 ms) |
+| Tower defense | 59.5 | 16.78 / 18.44 / 31.40 | 0 | 0.38 | 86% | 51 | 0 (42 from manifest in 8–11 ms) |
+| Galcon | 59.5 | 16.76 / 19.51 / 31.18 | 0 | 0.98 | 86% | 32 | 0 (29 from manifest in 4 ms) |
+| AlgoGame | 54.5 | 18.26 / 24.36 / 37.03 | 1 | 2.32 | 97% | 71 | 0 (24 from manifest in 4 ms) |
+| Light Room | 40.9 | 23.68 / 33.36 / 39.72 | 0 | 3.93 | 98% | 249 | 0–2 (66–70 from manifest in 37–41 ms) |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.48 ms, `brick_look` 0.36 ms; Tower defense: `terrain_look` 0.10 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.69 ms, `planet_look` 0.23 ms; AlgoGame: `unless_hidden` 0.47 ms, `light_splats_look` 0.44 ms, `jelly_look` 0.42 ms; Light Room: `surface_buffer_look` 0.73 ms, `logo_look` 0.56 ms, `room_look` 0.55 ms.
+
+Stress test, the average of two runs (dfprev-1, dfprev-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.5 | 20.4 (20.2) | 24.5 (23.7) |
+| 2. animated | 800 | 12.3 | 24.0 (23.8) | 28.7 (27.8) |
+| 3. movers and lights | 1,160 | 8.4 | 25.9 (25.9) | 31.0 (30.3) |
+| 4. spawn churn | 1,160 | 0 | 26.1 (26.2) | 32.7 (32.4) |
+| 5. double load | 1,860 | 19.0 | 27.7 (28.6) | 34.1 (34.8) |
+
+Over the whole run: draw calls per frame 601 → 602 on Vulkan; GPU 2.51 → 2.54 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 84.2 → 84.0 | 0.93 → 0.93 | 0.132 → 0.135 (+2%) | 0.172 → 0.171 | 10.70 → 10.74 | 37 → 38 (+3%) |
+| Tower defense | 59.5 → 59.5 | 0.39 → 0.38 (-3%) | 0.054 → 0.053 (-2%) | 0.286 → 0.276 (-3%) | 13.43 → 13.50 (+1%) | 55 → 51 (-6%) |
+| Galcon | 59.4 → 59.5 | 1.01 → 0.98 (-3%) | 0.161 → 0.163 (+1%) | 0.347 → 0.328 (-6%) | 13.71 → 13.48 (-2%) | 37 → 32 (-16%) |
+| Stress test | 40.2 → 40.1 | 2.51 → 2.54 (+1%) | 0.339 → 0.343 (+1%) | 2.005 → 1.985 (-1%) | 21.65 → 21.77 (+1%) | 70 → 72 (+3%) |
+| AlgoGame | 53.6 → 54.5 (+2%) | 2.41 → 2.32 (-4%) | 1.951 → 1.992 (+2%) | 0.846 → 0.818 (-3%) | 14.85 → 14.53 (-2%) | 75 → 71 (-5%) |
+| Light Room | 41.0 → 40.9 | 3.85 → 3.93 (+2%) | 0.699 → 0.688 (-2%) | 0.569 → 0.555 (-2%) | 22.30 → 22.37 | 230 → 249 (+8%) |
+
+## 761ad8f — Probe Light Room's object occlusion in their G-buffer
 
 The objects' ambient occlusion (5 probes of the scene's exact shapes along the normal) moves from every pixel of every object's quad at full resolution into the objects' half-resolution G-buffer (phase 3 of `docs/3D_TRANSITION.md`).
 
