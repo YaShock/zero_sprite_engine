@@ -153,6 +153,9 @@ OBJECT_SHADOW_DIVISOR :: 2 // the objects' G-buffer and shadow buffer (object_sh
 // The objects' occlusion in their G-buffer, on the object's number: number + 1 + occlusion ×
 // this (object_gbuffer_look), below 0.5 so the number still rounds to itself
 GBUFFER_OCCLUSION :: 0.45
+// The letters' keys in the G-buffer (letter_gbuffer_look): this minus the letter's number,
+// below every object's (object_key)
+LETTER_KEY :: -1000
 // The engine's 3D scene (update_scene, room_scene), which the shadows are traced through: a
 // record per object, cells this wide, and what it sees around each point (at least the
 // lights' size, for their penumbra)
@@ -396,6 +399,7 @@ Room :: struct {
 	// The objects' G-buffer and shadow buffer (object_gbuffer_look, object_shadow_look); -1
 	// without shadows or with ROOM_TEMPORAL=off (the objects trace their own)
 	object_gbuffer: int,
+	letter_gbuffer: [LOGO_LETTERS]int, // the letters in it, with effects.deferred (letter_gbuffer_look)
 	object_shadows: int,
 	air_buffer:     int, // -1 without occlusion and haze
 	views:          [2]View, // the camera's, its mirror image's (the reflection)
@@ -1251,6 +1255,20 @@ build_room :: proc() {
 			{z_index = LAYER_OBJECT_GBUFFER, blend = .Replace},
 		)
 	}
+	for &id in room.letter_gbuffer {
+		id = -1
+	}
+	if fx_on.deferred {
+		for letter, i in room.logo.letters {
+			capsules := room.logo.capsules[letter.capsules[0]:][:letter.capsules[1]]
+			room.letter_gbuffer[i] = eng.add_entity(
+				letter_gbuffer_look(capsules),
+				{},
+				{1, 1},
+				{z_index = LAYER_OBJECT_GBUFFER, blend = .Replace},
+			)
+		}
+	}
 	if fx_on.deferred && (fx_on.shadows || fx_on.occlusion) {
 		room.object_shadows = eng.add_entity(
 			surface_buffer_look(fx_on),
@@ -1598,6 +1616,8 @@ update_scene :: proc() {
 	for &o in room.objects {
 		o.place = -1
 	}
+	proxy_place := make([]int, len(room.logo.proxies), context.temp_allocator) // or -1
+	slice.fill(proxy_place, -1)
 	for k in 0 ..< room.occluder_n {
 		s := room.occluders[k * fx.CAPSULE3_STRIDE:][:fx.CAPSULE3_STRIDE]
 		if s[1] == far_away[1] && s[5] == far_away[5] {
@@ -1625,6 +1645,7 @@ update_scene :: proc() {
 			}
 			append(&spheres, eng.Sphere{o.pos, o.bound})
 		} else {
+			proxy_place[k - n] = len(spheres)
 			a, b := Vec3{s[0], s[1], s[2]}, Vec3{s[4], s[5], s[6]}
 			mid, half := (a + b) / 2, (b - a) / 2
 			rec[0], rec[1], rec[2], rec[3] = mid.x, mid.y, mid.z, SCENE_SEGMENT
@@ -1675,6 +1696,22 @@ update_scene :: proc() {
 		}
 	}
 	eng.set_scene_3d(records[:], SCENE_RECORD, spheres[:], SCENE_MARGIN, SCENE_CELL)
+	// Per letter the first and last of its proxies' numbers in the scene (in a run: they are
+	// added in order), which its surface leaves out (surface_buffer_look)
+	if room.effects.deferred && room.object_shadows >= 0 {
+		skips: [LOGO_LETTERS * 4]f32
+		for letter, i in room.logo.letters {
+			first, last := -1, -1
+			for p in proxy_place[letter.proxies[0]:][:letter.proxies[1]] {
+				if p >= 0 {
+					first = p if first < 0 else first
+					last = p
+				}
+			}
+			skips[i * 4], skips[i * 4 + 1] = f32(first), f32(last)
+		}
+		eng.set_param_array(room.object_shadows, "letter_skip", skips[:])
+	}
 }
 
 // The objects into a view's buckets: those beyond the farthest letter, those between it and
@@ -1784,15 +1821,31 @@ update_letters :: proc(view: ^View) {
 		eng.set_bounds(id, letter.box[:], letter.center)
 		set_shared(id)
 		capsules := room.logo.capsules[letter.capsules[0]:][:letter.capsules[1]]
-		for c, k in capsules {
-			eng.set_param(id, logo_a_names[k], [4]f32{c.a.x, c.a.y, c.a.z, 0})
-			eng.set_param(id, logo_b_names[k], [4]f32{c.b.x, c.b.y, c.b.z, 0})
+		if eng.has_param(id, logo_a_names[0]) { 	// deferred, its G-buffer entity has them
+			for c, k in capsules {
+				eng.set_param(id, logo_a_names[k], [4]f32{c.a.x, c.a.y, c.a.z, 0})
+				eng.set_param(id, logo_b_names[k], [4]f32{c.b.x, c.b.y, c.b.z, 0})
+			}
 		}
 		f := letter.facing
 		eng.set_param(id, "facing", [4]f32{f.x, f.y, f.z, 0})
+		if eng.has_param(id, "key") { 	// deferred
+			eng.set_param(id, "key", f32(LETTER_KEY - i))
+		}
+		if g := room.letter_gbuffer[i]; !view.mirror && g >= 0 {
+			// The same in the G-buffer (its visibility follows the letter's, on_update)
+			eng.set_bounds(g, letter.box[:], letter.center)
+			for c, k in capsules {
+				eng.set_param(g, logo_a_names[k], [4]f32{c.a.x, c.a.y, c.a.z, 0})
+				eng.set_param(g, logo_b_names[k], [4]f32{c.b.x, c.b.y, c.b.z, 0})
+			}
+			eng.set_param(g, "key", f32(LETTER_KEY - i))
+		}
 		m := letter.center
 		eng.set_param(id, "pivot", [4]f32{m.x, m.y, m.z, 0})
-		if !view.mirror && (room.effects.shadows || room.effects.occlusion) {
+		if !view.mirror &&
+		   !room.effects.deferred &&
+		   (room.effects.shadows || room.effects.occlusion) {
 			values: [NEIGHBORS * fx.CAPSULE3_STRIDE]f32
 			for nb, j in letter.neighbors {
 				src :=
@@ -2005,6 +2058,12 @@ on_update :: proc(dt: f32) {
 		eng.set_camera(CAMERA_MAIN, room.views[0].camera)
 		eng.set_camera(CAMERA_MIRROR, room.views[1].camera)
 		eng.set_lights_3d(slice.reinterpret([]eng.Light3D, room.light_values[:]))
+		// The letters in the G-buffer as they are shown, after everything that hides them
+		for g, i in room.letter_gbuffer {
+			if g >= 0 {
+				eng.get_entity(g).visible = eng.get_entity(room.views[0].letters[i]).visible
+			}
+		}
 		// The surface buffer traces the room only while it is shown (surface_buffer_look)
 		if room.effects.deferred && room.object_shadows >= 0 {
 			shown := eng.get_entity(room.room).visible

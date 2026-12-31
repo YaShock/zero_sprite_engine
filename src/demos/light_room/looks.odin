@@ -572,8 +572,36 @@ scene_shadows :: proc(
 // occluders, the scene's exact shapes probed out along the normal (fx.shape_occlusion) to
 // SCENE_OCCLUSION_REACH, within the scene's margin: beyond it the scene's distance is only a
 // lower bound, which would darken
-scene_occlusion :: proc(pos, normal: fx.Expr) -> ^fx.Node {
-	return fx.shape_occlusion(room_scene(exact = true), pos, normal, SCENE_OCCLUSION_REACH, 5)
+scene_occlusion :: proc(pos, normal: fx.Expr, skip: fx.Expr = -1) -> ^fx.Node {
+	return fx.shape_occlusion(
+		room_scene(exact = true, skip = skip),
+		pos,
+		normal,
+		SCENE_OCCLUSION_REACH,
+		5,
+	)
+}
+
+// A unit direction (a vec4, w 0) in two values, octahedrally (for the G-buffer)
+oct_encode :: proc(n: ^fx.Node) -> ^fx.Node {
+	p := fx.div(fx.swizzle(n, "xy"), fx.dot(fx.abs(n), [4]f32{1, 1, 1, 0}))
+	folded := fx.mul(fx.sub(1, fx.abs(fx.swizzle(p, "yx"))), sign2(p))
+	return fx.mix(p, folded, fx.step(component(n, "z"), 0))
+}
+
+// The direction oct_encode gave `e` for
+oct_decode :: proc(e: ^fx.Node) -> ^fx.Node {
+	x, y := component(e, "x"), component(e, "y")
+	z := fx.sub(fx.sub(1, fx.abs(x)), fx.abs(y))
+	back := fx.max(fx.neg(z), 0)
+	return normalize3(
+		fx.rgba(fx.sub(x, fx.mul(back, sign2(x))), fx.sub(y, fx.mul(back, sign2(y))), z, 0),
+	)
+}
+
+// 1 or -1 per component, as the sign of v's (1 at 0)
+sign2 :: proc(v: ^fx.Node) -> ^fx.Node {
+	return fx.sub(fx.mul(fx.step(0, v), 2), 1)
 }
 
 // An object's record (OBJECT_RECORD) and where the camera's ray through the pixel meets its
@@ -879,22 +907,34 @@ surface_buffer_look :: proc(effects: Effects) -> ^fx.Node {
 	at := fx.sub(fx.world(), fx.mul(full, 0.5))
 	g := fx.layer_sample(LAYER_OBJECT_GBUFFER, at)
 	ray := camera_ray_at(at)
-	is_object := fx.step(1e-4, component(g, "z"))
+	is_object := fx.step(1e-4, component(g, "z")) // or a letter
 	room_on := fx.param("room_on", f32(1))
 	key := fx.mul(component(g, "w"), is_object)
 	in_scene := fx.step(0.5, key)
+	is_letter := fx.mul(is_object, fx.step(key, LETTER_KEY + 0.5))
 	number := fx.sub(key, 1)
 	room := room_hit(ray)
 	t := fx.mix(room.exit, component(g, "z"), is_object)
 	pos := fx.add(ray.origin, fx.mul(ray.dir, t))
 	// An object's normal: the gradient of the scene's exact shapes (towards the camera for
-	// one not in the scene)
+	// one not in the scene); a letter's from the G-buffer (letter_gbuffer_look)
 	scene_normal := fx.gate(
 		fx.mul(is_object, in_scene),
 		fx.shape_normal(room_scene(exact = true), pos),
 	)
 	facing := fx.mix(fx.neg(ray.dir), scene_normal, in_scene)
+	facing = fx.mix(facing, fx.gate(is_letter, oct_decode(fx.swizzle(g, "xy"))), is_letter)
 	normal := fx.mix(room.normal, facing, is_object)
+	// A letter leaves out its proxies in the scene, which are coarser than it (param array
+	// letter_skip: per letter the first and last of their numbers, update_scene); the rest
+	// nothing
+	skips := fx.param_array("letter_skip", LOGO_LETTERS * 4)
+	letter := fx.sub(LETTER_KEY, key)
+	letter_range := fx.mix(
+		fx.to_node([2]f32{-1, -1}),
+		fx.gate(is_letter, fx.swizzle(fx.array4(skips, fx.mul(letter, 4)), "xy")),
+		is_letter,
+	)
 	values: fx.Expr = [4]f32{}
 	shown := fx.max(is_object, room_on)
 	if effects.shadows {
@@ -902,7 +942,8 @@ surface_buffer_look :: proc(effects: Effects) -> ^fx.Node {
 		// object not in the scene trace all four
 		is_convex := convex(component(fx.scene_record4(number, 0), "w"))
 		mask := fx.mix(f32(15), component(fx.scene_record4(number, 4), "w"), in_scene)
-		skip := fx.sub(fx.mul(key, fx.mul(is_convex, in_scene)), 1)
+		object_skip := fx.sub(fx.mul(key, fx.mul(is_convex, in_scene)), 1)
+		skip := fx.mix(fx.mul([2]f32{1, 1}, object_skip), letter_range, is_letter)
 		pix := camera_pixel()
 		off := fx.add(pos, fx.mul(normal, fx.add(0.002, fx.mul(fx.mul(t, pix), 2))))
 		odd := fx.mul(fx.fract(fx.mul(fx.frame_number(), 0.5)), 2) // 0 or 1
@@ -921,7 +962,7 @@ surface_buffer_look :: proc(effects: Effects) -> ^fx.Node {
 	}
 	id := key
 	if effects.occlusion {
-		sky := fx.gate(is_object, scene_occlusion(pos, normal))
+		sky := fx.gate(is_object, scene_occlusion(pos, normal, letter_range))
 		id = fx.add(key, fx.mul(sky, GBUFFER_OCCLUSION))
 	}
 	values = fx.add(values, fx.rgba(0, 0, id, t))
@@ -1163,9 +1204,27 @@ room_env :: proc(dir: ^fx.Node) -> ^fx.Node {
 // front and back sheets meet (across `facing`). Params: ca<k>/cb<k> = the ends of capsule
 // k (w 0), facing, pivot (the letter's middle, for the crinkles), `neighbors` = the
 // NEIGHBORS nearest objects' occluding capsules. Its cables are cables_look's.
+// With effects.deferred (and not `mirror`) the letter isn't traced: the G-buffer
+// (letter_gbuffer_look) holds where the camera's rays meet it and its smooth normal there,
+// at the pixels holding its key (param `key`), and the surface buffer its shadows and
+// occlusion.
 logo_look :: proc(capsules: []Capsule, effects: Effects, mirror := false) -> ^fx.Node {
+	deferred := effects.deferred && !mirror
 	ray := camera_ray()
-	pos, smooth, shade_t, coverage := letter_hit(capsules, ray)
+	pos, smooth, shade_t, coverage: ^fx.Node
+	key := fx.param("key", f32(LETTER_KEY))
+	if deferred {
+		g := fx.layer_sample(LAYER_OBJECT_GBUFFER, fx.world())
+		shade_t = component(g, "z")
+		pos = fx.add(ray.origin, fx.mul(ray.dir, shade_t))
+		smooth = oct_decode(fx.swizzle(g, "xy"))
+		coverage = fx.mul(
+			fx.step(1e-4, shade_t),
+			fx.step(fx.abs(fx.sub(component(g, "w"), key)), 0.5),
+		)
+	} else {
+		pos, smooth, shade_t, coverage = letter_hit(capsules, ray)
+	}
 	// Crinkles: a few crossed, wavering ripples in the letter's own frame
 	q := fx.sub(pos, fx.param("pivot", [4]f32{0, 0, 0, 0}))
 	ripple :: proc(q: ^fx.Node, k, warp: [4]f32, amount: f32) -> ^fx.Node {
@@ -1202,17 +1261,27 @@ logo_look :: proc(capsules: []Capsule, effects: Effects, mirror := false) -> ^fx
 		specular  = FOIL_SPECULAR,
 		shininess = FOIL_SHININESS,
 	}
-	neighbors := fx.param_array("neighbors", NEIGHBORS * fx.CAPSULE3_STRIDE)
 	shadow: fx.Expr = [4]f32{1, 1, 1, 1}
-	if effects.shadows {
-		shadow = fx.capsule_shadows(pos, lights_list(), neighbors, 0, NEIGHBORS, LIGHT_SIZE)
-	}
 	occlusion: ^fx.Node
-	if effects.occlusion {
-		occlusion = fx.mul(
-			fx.capsule_occlusion(pos, normal, neighbors, 0, NEIGHBORS),
-			floor_contact(pos, normal),
-		)
+	if deferred {
+		held_shadow, held_sky := surface_values(shade_t, key, effects.shadows, effects.occlusion)
+		if effects.shadows {
+			shadow = held_shadow
+		}
+		if effects.occlusion {
+			occlusion = fx.mul(held_sky, floor_contact(pos, normal))
+		}
+	} else {
+		neighbors := fx.param_array("neighbors", NEIGHBORS * fx.CAPSULE3_STRIDE)
+		if effects.shadows {
+			shadow = fx.capsule_shadows(pos, lights_list(), neighbors, 0, NEIGHBORS, LIGHT_SIZE)
+		}
+		if effects.occlusion {
+			occlusion = fx.mul(
+				fx.capsule_occlusion(pos, normal, neighbors, 0, NEIGHBORS),
+				floor_contact(pos, normal),
+			)
+		}
 	}
 	light := shade(surface, shadow, f32(-1), occlusion)
 	// The foil mirrors the room
@@ -1221,6 +1290,19 @@ logo_look :: proc(capsules: []Capsule, effects: Effects, mirror := false) -> ^fx
 	light = fx.add(light, fx.mul(room_env(bounce), silver * FOIL_MIRROR))
 	light = fx.mul(light, fx.add(fx.sub(1, fx.mul(seam, 0.6)), fx.mul(ridge, 0.35)))
 	return finish_object(light, coverage, ray, shade_t, effects, mirror)
+}
+
+// A letter in the objects' G-buffer (object_gbuffer_look), with effects.deferred: where the
+// camera's rays meet it (letter_hit), as the objects' pixels have it, but its smooth normal
+// (oct_encode) in place of the motion, and its key (param `key`: LETTER_KEY - its number),
+// below 0.5 like the keys of objects outside the scene, so that the temporal layer takes it
+// to stand still (it moves too little to matter)
+letter_gbuffer_look :: proc(capsules: []Capsule) -> ^fx.Node {
+	_, smooth, t, coverage := letter_hit(capsules, camera_ray())
+	e := oct_encode(smooth)
+	key := fx.param("key", f32(LETTER_KEY))
+	values := fx.rgba(component(e, "x"), component(e, "y"), t, key)
+	return fx.depth(values, t, fx.step(0.5, coverage))
 }
 
 // Where the ray meets a letter (its capsules: params ca<k>/cb<k>): the point to shade (the

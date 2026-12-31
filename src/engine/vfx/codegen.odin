@@ -597,10 +597,10 @@ emit_local :: proc(g: ^Gen, l: ^Locals, n: ^Node) -> string {
 		name = fmt.tprintf("t%d", l.count)
 		fmt.sbprintf(
 			&l.sb,
-			"\tfloat %s = scene_%d(q, int(%s)%s);\n",
+			"\tfloat %s = scene_%d(q, %s%s);\n",
 			name,
 			fn.id,
-			skip,
+			fmt.tprintf("ivec2(%s)" if n.args[1].type == .Vec2 else "ivec2(int(%s))", skip),
 			strings.to_string(hoisted),
 		)
 		g.animated = true // the scene changes from frame to frame

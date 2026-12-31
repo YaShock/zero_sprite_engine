@@ -82,7 +82,7 @@ library_test_source :: proc(allocator := context.temp_allocator) -> string {
 			instantiate_scene_template(0, params, 1),
 			"\nvoid main() { finalColor = march_0(vec3(0.0), vec3(0.0, 0.0, 1.0), 1.0, 0.01, 8, 0.5) + " +
 			"vec4(normal_0(vec3(1.0), 0.5), 0.0) + shadow_0(vec3(1.0), vec3(0.0, 1.0, 0.0), 3.0, 0.3, 2.0, 16, 0.5) + " +
-			"occlusion_0(vec3(1.0), vec3(0.0, 1.0, 0.0), 0.2, 5, 0.5) + scene_0(vec3(1.0), -1, 0.5) + " +
+			"occlusion_0(vec3(1.0), vec3(0.0, 1.0, 0.0), 0.2, 5, 0.5) + scene_0(vec3(1.0), ivec2(-1), 0.5) + " +
 			"shadows_0(vec3(1.0), vec3(0.0, 1.0, 0.0), vec4(2.0), vec4(3.0), vec4(0.0), vec4(0.0), 0.3, 16, 0.5); }\n",
 		},
 		allocator,

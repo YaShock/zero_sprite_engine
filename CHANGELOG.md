@@ -10,7 +10,53 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Defer the shading of Light Room's objects
+## Shade Light Room's letters from the G-buffer
+
+Light Room's logo letters join the deferred G-buffer and take their shadows and occlusion from the surface buffer, as the room and the objects do (phase 3 of `docs/3D_TRANSITION.md`).
+
+- Engine: `vfx.scene_shape`'s `skip` can be a `[2]f32`, a run of objects (first, last) left out of the scene's distance; `scene.glsl`'s `scene_SCENE` takes an `ivec2`, and a float skip becomes `ivec2(int(skip))`.
+- Light Room: under deferred shading each letter is also drawn into the G-buffer (`letter_gbuffer_look`): its smooth normal, octahedrally encoded (`oct_encode`), in place of the motion, its distance and its key, `LETTER_KEY` (-1000) - its number, below 0.5 so the temporal layer takes it to stand still. `surface_buffer_look` decodes the normal for letter pixels, traces all four lights for them and leaves out the letter's own proxies in the scene, for its shadows and its occlusion (param array `letter_skip`, the first and last of their scene numbers per letter, set in `update_scene`). `logo_look` then reads its distance and normal from the G-buffer and its shadows and occlusion through `surface_values`, in place of finding its nearest tube again and tracing its six nearest neighbor capsules (the neighbor lists are now set only on the forward path). The cables stay forward: they have no shadows, are a pixel or two wide, which the half-resolution surface buffer can't resolve, and their cost is finding the nearest of their segments.
+- GPU: the whole session ran on a low, unsteady clock (Light Room's `room_look`, which the change doesn't touch, 0.80–0.87 ms against about 0.5 ms in the last entry), and the 2D demos' differences below (Breakout's first new run at 0.93 ms, the others 1.9–2.3 ms) are the clock, not their code, which is unchanged. Light Room's four runs agree: `logo_look` 0.97/0.98 → 0.30/0.28 ms, for 0.25 ms of `letter_gbuffer_look`, about 0.06 ms more `surface_buffer_look` and 0.05 ms more `object_gbuffer_look` (its depth tests against the letters), so Light Room 6.26 → 5.76 ms. In an A/B of Light Room alone on a normal clock the letters came to about 0.14 ms less (`logo_look` 0.49 → 0.15 ms).
+- Frames: the forward paths (`ROOM_DEFERRED=off`, `ROOM_AA=msaa|off`, `ROOM_TEMPORAL=off`, the reflection) are the same as 80ac97d's. The deferred frames differ from 80ac97d's in 201 pixels of scene 1, all on the letters: the yellow light beyond the E no longer catches the right edges of the Z and the S, which the other letters now shadow (with the exact letter capsules in the scene in place of the proxies the same highlights go, so the shadow is real; the six nearest capsules missed it). The flood and the deep are unchanged. No validation messages, with shadows, occlusion or both off, `ROOM_AO=full`, haze, reflections, motion or depth off, `ROOM_AA=msaa|off` and `ROOM_TEMPORAL=off` too; `editor --check` passes (its library test calls the scene with an `ivec2` skip), and every demo and the editor type-check, also for Windows.
+
+Measured alternately with 80ac97d in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 79.6 | 12.64 / 16.92 / 23.12 | 0 | 1.43 | 97% | 32 | 0 (36 from manifest in 6 ms) |
+| Tower defense | 59.6 | 16.74 / 18.53 / 30.04 | 0 | 0.62 | 88% | 53 | 0 (42 from manifest in 8–16 ms) |
+| Galcon | 57.5 | 17.41 / 23.04 / 29.24 | 0 | 1.73 | 90% | 30 | 0 (29 from manifest in 4 ms) |
+| AlgoGame | 49.4 | 20.79 / 28.94 / 42.92 | 1 | 3.37 | 97% | 67 | 0 (24 from manifest in 4 ms) |
+| Light Room | 36.7 | 28.24 / 35.84 / 50.16 | 0 | 5.76 | 98% | 214 | 0 (37 from manifest in 18 ms) |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.74 ms, `brick_look` 0.55 ms; Tower defense: `terrain_look` 0.15 ms, `enemy_look` 0.12 ms; Galcon: `space_look` 1.23 ms, `planet_look` 0.42 ms; AlgoGame: `jelly_look` 0.69 ms, `unless_hidden` 0.69 ms, `light_splats_look` 0.62 ms; Light Room: `surface_buffer_look` 1.26 ms, `room_look` 0.81 ms, `object_gbuffer_look` 0.73 ms.
+
+Stress test, the average of two runs (lg-old-1, lg-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.9 | 20.1 (20.9) | 23.4 (27.8) |
+| 2. animated | 800 | 12.3 | 25.7 (28.7) | 32.3 (33.2) |
+| 3. movers and lights | 1,160 | 8.4 | 27.9 (32.8) | 33.2 (42.1) |
+| 4. spawn churn | 1,160 | 0 | 32.2 (35.2) | 40.9 (39.0) |
+| 5. double load | 1,860 | 18.9 | 31.7 (38.4) | 39.4 (47.0) |
+
+Over the whole run: draw calls per frame 586 → 594 on Vulkan; GPU 5.50 → 3.92 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 70.4 → 79.6 (+13%) | 2.28 → 1.43 (-37%) | 0.134 → 0.132 (-2%) | 0.287 → 0.191 (-34%) | 12.79 → 11.41 (-11%) | 33 → 32 (-3%) |
+| Tower defense | 58.3 → 59.6 (+2%) | 0.79 → 0.62 (-22%) | 0.056 → 0.052 (-7%) | 0.360 → 0.315 (-13%) | 14.79 → 13.90 (-6%) | 46 → 53 (+16%) |
+| Galcon | 53.7 → 57.5 (+7%) | 2.43 → 1.73 (-29%) | 0.165 → 0.159 (-3%) | 0.414 → 0.362 (-13%) | 16.24 → 14.71 (-9%) | 32 → 30 (-6%) |
+| Stress test | 32.8 → 37.0 (+13%) | 5.50 → 3.92 (-29%) | 0.341 → 0.336 (-1%) | 2.138 → 2.053 (-4%) | 27.07 → 23.85 (-12%) | 68 → 67 (-1%) |
+| AlgoGame | 46.5 → 49.4 (+6%) | 3.81 → 3.37 (-11%) | 1.977 → 1.978 | 1.094 → 1.016 (-7%) | 17.33 → 16.29 (-6%) | 70 → 67 (-4%) |
+| Light Room | 35.0 → 36.7 (+5%) | 6.26 → 5.76 (-8%) | 0.710 → 0.695 (-2%) | 0.694 → 0.667 (-4%) | 26.26 → 25.07 (-5%) | 224 → 214 (-4%) |
+
+## 80ac97d — Defer the shading of Light Room's objects
 
 Light Room shades its objects from a full-resolution G-buffer under temporal anti-aliasing (phase 3 of `docs/3D_TRANSITION.md`, design decision (b)), built from the engine's buffer layers; the engine is unchanged.
 

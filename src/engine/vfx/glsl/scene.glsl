@@ -11,15 +11,15 @@
 // entry and count in the index list (in a cell that lists nothing, the first is instead 1 +
 // the rings of cells around it that list nothing either), the index list (each entry an
 // object's number), and per object, from a multiple of 4, its bounding sphere (center,
-// radius) and record (from the next multiple of 4). Object number `skip` is left out (-1:
-// none).
+// radius) and record (from the next multiple of 4). Objects numbered skip.x to skip.y are
+// left out (-1: none).
 // An object is listed in every cell its sphere grown by the margin overlaps, so no object
 // left out of a point's cell is nearer than the margin plus the distance to the cell's walls
 // and the empty rings of cells around it (or to the grid, outside it): the distance is
 // capped there, and is a true lower bound everywhere (sphere tracing never passes a
 // surface), which grows with the empty space around. Objects whose sphere lies farther than
 // the nearest distance so far are skipped.
-float scene_SCENE(vec3 q, int skip SCENE_PARAMS) {
+float scene_SCENE(vec3 q, ivec2 skip SCENE_PARAMS) {
 	vec4 h0 = scene_vec4(0);
 	vec4 h1 = scene_vec4(4);
 	vec4 h2 = scene_vec4(8);
@@ -44,7 +44,7 @@ float scene_SCENE(vec3 q, int skip SCENE_PARAMS) {
 	float d = margin + (rings + min(walls.x, min(walls.y, walls.z))) * cell;
 	for (int i = 0; i < count; i++) {
 		int k = int(scene_value(first + i));
-		if (k == skip) continue;
+		if (k >= skip.x && k <= skip.y) continue;
 		int o = int(h2.z) + k * int(h2.w);
 		vec4 sphere = scene_vec4(o);
 		if (length(q - sphere.xyz) - sphere.w >= d) continue;

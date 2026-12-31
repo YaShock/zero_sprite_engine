@@ -1505,10 +1505,15 @@ shape_shadow :: proc(
 // read the scene count as animated. `skip` is the number of an object to leave out (its
 // place among set_scene_3d's records; -1: none), e.g. the convex object a shadow is traced
 // from, which the ray to a light it faces never meets again: without it, the trace's steps
-// stay short while it leaves the object's surface.
+// stay short while it leaves the object's surface; or a [2]f32 of the first and last of a
+// run of them, e.g. the parts that stand in for one surface in the scene, coarser than it,
+// which would shadow it.
 scene_shape :: proc(object: Expr, skip: Expr = -1, loc := #caller_location) -> ^Node {
 	assert(type_of_expr(object) == .Float, "vfx: a scene's object is a shape (distance)")
-	assert(type_of_expr(skip) == .Float, "vfx: a scene's skip is a number")
+	assert(
+		type_of_expr(skip) == .Float || type_of_expr(skip) == .Vec2,
+		"vfx: a scene's skip is a number or a range of them",
+	)
 	return origin(new_node(.SceneShape, .Float, object, skip), loc)
 }
 
