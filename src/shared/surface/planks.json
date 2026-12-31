@@ -1,0 +1,15 @@
+{
+	"about": "Boards laid side by side as one shape (shared/surface/planks.glsl): stair treads, floors, decks. A material takes this block as its \"surface\"; its own albedo is the wood's. Board width measured from House2 (stair treads 0.17-0.19 m, balcony floor 0.167 m). Lengths in metres. First look, 2026-12-20, waiting for the user.",
+	"pattern": "planks",
+	"board_width": 0.17,
+	"seam_width": 0.006,
+	"seam_darkness": 0.35,
+	"seam_depth": 0.003,
+	"tone_variation": 0.12,
+	"grain_contrast": 0.35,
+	"grain_width": 0.012,
+	"grain_length": 0.5,
+	"roughness": 0.8,
+	"seam_roughness": 0.95,
+	"frame_member": 0
+}

@@ -1,0 +1,239 @@
+// Setts for Cycles (the judge, ../../courtyard/reference/blender_reference.py): setts.glsl ported
+// to OSL line by line, so Cycles draws the same stones in the same places as NME, ZSE and Godot.
+// Keep it in step with setts.glsl. What differs:
+// - the pixel's footprint is 0: every layer at full detail, nothing faded (the path tracer's
+//   samples average each pixel, the ground truth the engines' fading approximates);
+// - OSL has no unsigned ints and no vec2: the hash's right shifts are masked (logical), its
+//   constants written as the signed ints with the same bits, and 2D values are pairs of floats;
+// - the numbers (setts.odin's Setts, then the base albedo) come in as SETTS_VALUES, a list of 60
+//   floats the script writes in before compiling;
+// - p, the surface's frame, is the engines' (x, z): Blender's (x, -y); the normal goes back the
+//   same way.
+
+int setts_shr(int x, int n) {
+	return (x >> n) & ((1 << (32 - n)) - 1);
+}
+
+int setts_hash(int v) {
+	int x = v;
+	x = x ^ setts_shr(x, 16);
+	x = x * 2146121005; // 0x7feb352d
+	x = x ^ setts_shr(x, 15);
+	x = x * -2073254261; // 0x846ca68b
+	x = x ^ setts_shr(x, 16);
+	return x;
+}
+
+float setts_rand(int a, int b, int salt) {
+	int h = setts_hash((a * -1640531535) ^ (b * -2048144777) ^ (salt * -1028477379)); // 0x9e3779b1, 0x85ebca77, 0xc2b2ae3d
+	return float(setts_shr(h, 8)) * (1.0 / 16777216.0);
+}
+
+float setts_lattice(float cx, float cy, float salt) {
+	float px = cx * 0.1031 + salt * 0.3713;
+	float py = cy * 0.1031 + salt * 0.3713;
+	px = px - floor(px);
+	py = py - floor(py);
+	float pz = px; // c.xyx
+	float dd = px * (py + 33.33) + py * (pz + 33.33) + pz * (px + 33.33); // dot(p3, p3.yzx + 33.33)
+	px += dd;
+	py += dd;
+	pz += dd;
+	float r = (px + py) * pz;
+	return (r - floor(r)) * 2.0 - 1.0;
+}
+
+float setts_next(output int h) {
+	h = h * 747796405 + -1403630843; // 2891336453
+	return float(setts_shr(h, 8)) * (1.0 / 16777216.0);
+}
+
+// (value, d/dx, d/dy)
+vector setts_noise(float x, float y, int salt) {
+	float ix = floor(x), iy = floor(y);
+	float fx = x - ix, fy = y - iy;
+	float ux = fx * fx * (3.0 - 2.0 * fx), uy = fy * fy * (3.0 - 2.0 * fy);
+	float dux = 6.0 * fx * (1.0 - fx), duy = 6.0 * fy * (1.0 - fy);
+	float sf = float(salt);
+	float a = setts_lattice(ix, iy, sf);
+	float b = setts_lattice(ix + 1.0, iy, sf);
+	float c = setts_lattice(ix, iy + 1.0, sf);
+	float d = setts_lattice(ix + 1.0, iy + 1.0, sf);
+	float k1 = b - a, k2 = c - a, k4 = a - b - c + d;
+	return vector(a + k1 * ux + k2 * uy + k4 * ux * uy, dux * (k1 + k4 * uy), duy * (k2 + k4 * ux));
+}
+
+float setts_keep(float size, float fp) {
+	return 1.0 - smoothstep(0.25 * size, 0.5 * size, fp);
+}
+
+float setts_joint_at(int row, int j, float L, float jitter) {
+	return (float(j) + (setts_rand(row, j, 2) - 0.5) * jitter) * L;
+}
+
+shader setts(output color Albedo = 0.5, output float Roughness = 0.5, output normal Normal = normal(0, 0, 1)) {
+	float S[60] = { SETTS_VALUES };
+	float fp = 0.0;
+	float p_x = P[0], p_y = -P[1];
+	float L = S[0], D = S[1];
+	float ca = cos(S[3]), sa = sin(S[3]);
+	float qx = ca * p_x + sa * p_y, qy = -sa * p_x + ca * p_y;
+	float qwx = qx;
+	vector wander = setts_noise(qx / S[29], 0.5, 15);
+	float qwy = qy + S[28] * wander[0];
+
+	int row = (int)floor(qwy / D);
+	float x = qwx + setts_rand(row, 0, 1) * L;
+	int k = (int)floor(x / L);
+	float b0 = setts_joint_at(row, k, L, S[2]), b1 = setts_joint_at(row, k + 1, L, S[2]);
+	if (x < b0) {
+		k -= 1;
+		b1 = b0;
+		b0 = setts_joint_at(row, k, L, S[2]);
+	} else if (x >= b1) {
+		k += 1;
+		b0 = b1;
+		b1 = setts_joint_at(row, k + 1, L, S[2]);
+	}
+	int h = setts_hash((row * -1640531535) ^ (k * -2048144777) ^ 668265263); // 0x27d4eb2f
+	float r1 = setts_next(h);
+	float r2 = setts_next(h);
+	float r3 = setts_next(h);
+	float r4 = setts_next(h);
+	float r5 = setts_next(h);
+	float r6 = setts_next(h);
+	float r7 = setts_next(h);
+	float r8 = setts_next(h);
+
+	float hx = 0.5 * (b1 - b0) - 0.5 * (S[4] + S[5] * r4);
+	float hy = 0.5 * D - 0.5 * (S[4] + S[5] * r5);
+	hx = max(hx, 0.25 * S[4]);
+	hy = max(hy, 0.25 * S[4]);
+	float cx = 0.5 * (b0 + b1) + (r5 - 0.5) * S[5];
+	float cy = (float(row) + 0.5) * D + (r6 - 0.5) * S[5];
+	float turn = (r7 - 0.5) * 2.0 * S[30];
+	float ct = 1.0 - 0.5 * turn * turn, st = turn;
+	float l0x = x - cx, l0y = qwy - cy;
+	float lx = ct * l0x + st * l0y, ly = -st * l0x + ct * l0y;
+	float corner = S[22] * min(hx, hy);
+	float ax = abs(lx) - (hx - corner), ay = abs(ly) - (hy - corner);
+	float d, gx, gy;
+	if (ax > 0.0 && ay > 0.0) {
+		float m = hypot(ax, ay);
+		d = m - corner;
+		gx = ax / m;
+		gy = ay / m;
+	} else if (ax > ay) {
+		d = ax - corner;
+		gx = 1.0;
+		gy = 0.0;
+	} else {
+		d = ay - corner;
+		gx = 0.0;
+		gy = 1.0;
+	}
+	gx *= sign(lx + 1e-9);
+	gy *= sign(ly + 1e-9);
+	float ownx = float(k) * 7.31, owny = float(row) * 3.17;
+	float keep_edge = setts_keep(2.0 * S[6] + S[4], fp);
+	vector wn = keep_edge > 0.0 ? setts_noise((lx + ownx) / S[25], (ly + owny) / S[25], 13) : vector(0.0);
+	float wob = wn[0];
+	d += S[24] * wob;
+	float keep_sett = setts_keep(min(L, D), fp);
+	float keep_pits = setts_keep(S[33], fp);
+	float keep_mottle = setts_keep(S[21], fp);
+	float keep_grain = setts_keep(S[20], fp);
+	float keep_gravel = setts_keep(S[36], fp);
+
+	float stone = clamp(0.5 - d / max(fp, 1e-5), 0.0, 1.0);
+
+	float lsx = 0.0, lsy = 0.0;
+	float R = max(S[6] * (1.0 - 0.4 * wob), 1e-5);
+	float e = clamp(-d / R, 0.0, 1.0);
+	float Pw = max(S[31], 1.0);
+	float drop = pow(1.0 - e, Pw - 1.0);
+	if (d < 0.0 && e < 1.0) {
+		float f = keep_edge * S[7] * Pw * drop / R;
+		lsx -= f * gx;
+		lsy -= f * gy;
+	}
+	lsx += keep_sett * ((r2 - 0.5) * 2.0 * S[9] - S[8] * 2.0 * lx / (hx * hx));
+	lsy += keep_sett * ((r3 - 0.5) * 2.0 * S[9] - S[8] * 2.0 * ly / (hy * hy));
+	float keep_und = setts_keep(S[27], fp);
+	if (keep_und > 0.0) {
+		vector un = setts_noise((lx + ownx) / S[27], (ly + owny) / S[27], 14);
+		lsx += keep_und * S[26] * un[1] / S[27];
+		lsy += keep_und * S[26] * un[2] / S[27];
+	}
+	float pit = 0.0;
+	if (keep_pits > 0.0) {
+		float lpx = 0.866 * lx + 0.5 * ly + ownx, lpy = -0.5 * lx + 0.866 * ly + owny;
+		vector n1 = setts_noise(lpx / S[33], lpy / S[33], 16);
+		vector n2 = setts_noise(lpx / (0.47 * S[33]), lpy / (0.47 * S[33]), 19);
+		float pnx = n1[0] + 0.5 * n2[0];
+		float pny = n1[1] + 0.5 * n2[1] / 0.47;
+		float pnz = n1[2] + 0.5 * n2[2] / 0.47;
+		float pt = clamp((pnx - 0.55) / 0.4, 0.0, 1.0);
+		pit = pt * pt * (3.0 - 2.0 * pt);
+		float pgx = 0.866 * pny - 0.5 * pnz, pgy = 0.5 * pny + 0.866 * pnz;
+		float f = keep_pits * S[32] * (6.0 * pt * (1.0 - pt) / 0.4) / S[33];
+		lsx -= f * pgx;
+		lsy -= f * pgy;
+	}
+
+	float drop_e = S[7];
+	float hs = d < 0.0 ? -drop_e * drop * (1.0 - e) : -2.0 * drop_e - 1.0;
+	float keep_dirt = setts_keep(S[41], fp);
+	vector dn = vector(0.0);
+	if (keep_edge > 0.0) dn = 1.2 * setts_noise(qx / S[41], qy / S[41], 20);
+	float hd = -drop_e * S[40] + S[42] * dn[0];
+	float w = 0.0003 + fp * drop_e * Pw / R;
+	float cover = smoothstep(-w, w, hd - hs);
+	float bare = stone * (1.0 - cover);
+	float keep_pebble = setts_keep(S[43], fp);
+	vector pb = keep_pebble > 0.0 ? setts_noise(qx / S[43], qy / S[43], 22) : vector(0.0);
+	float bt = clamp((pb[0] - 0.35) / 0.35, 0.0, 1.0);
+	float pebble = bt * bt * (3.0 - 2.0 * bt);
+
+	float slx = bare * (ct * lsx - st * lsy), sly = bare * (st * lsx + ct * lsy);
+	vector g1 = vector(0.0);
+	if (keep_grain > 0.0) {
+		g1 = setts_noise(qx / S[20], qy / S[20], 9);
+		vector g2 = setts_noise(qx / (0.43 * S[20]), qy / (0.43 * S[20]), 10);
+		slx += keep_grain * S[11] * (g1[1] / S[20] + 0.5 * g2[1] / (0.43 * S[20]));
+		sly += keep_grain * S[11] * (g1[2] / S[20] + 0.5 * g2[2] / (0.43 * S[20]));
+	}
+	vector gv = keep_gravel > 0.0 ? setts_noise(qx / S[36], qy / S[36], 18) : vector(0.0);
+	float pbs = keep_pebble * S[44] * (6.0 * bt * (1.0 - bt) / 0.35) / S[43];
+	float dsx = keep_gravel * S[37] * gv[1] / S[36] + keep_dirt * S[42] * dn[1] / S[41] + pbs * pb[1];
+	float dsy = keep_gravel * S[37] * gv[2] / S[36] + keep_dirt * S[42] * dn[2] / S[41] + pbs * pb[2];
+	slx = (slx + (1.0 - bare) * dsx) * S[10];
+	sly = (sly + (1.0 - bare) * dsy) * S[10];
+
+	float wear = S[19] * e * bare;
+	float stone_area = (2.0 * hx * 2.0 * hy) / (L * D);
+	float band = min(1.0, (hx + hy) * S[6] / (hx * hy));
+	float dirt = mix(S[34], 1.0, sqrt(e));
+	float dirt_mean = 1.0 - band * (1.0 - S[34]) * 0.33;
+	stone_area *= 1.0 - 0.5 * band * S[40];
+	color base = color(S[56], S[57], S[58]);
+	color j = S[51] > 0.5 ? color(S[48], S[49], S[50]) / max(base, color(1e-4)) : color(S[14]);
+	color mean = mix(j, color(1.0), stone_area);
+	color f_ground = j * (1.0 + keep_dirt * S[46] * dn[0]) * (1.0 + keep_pebble * S[45] * pebble);
+	color f_joint = mix(mean, mix(f_ground, color(dirt / dirt_mean), bare), keep_edge);
+	float shade = 1.0 + (r1 - 0.5) * 2.0 * S[12];
+	float warm = (r8 - 0.5) * 2.0 * S[13];
+	color f_sett = mix(color(1.0), shade * color(1.0 + warm, 1.0, 1.0 - warm), keep_sett);
+	float f_pit = 1.0 - keep_pits * bare * 0.15 * pit;
+	vector mo = keep_mottle > 0.0 ? setts_noise(qx / S[21], qy / S[21], 12) : vector(0.0);
+	float f_mottle = 1.0 + keep_mottle * S[15] * mo[0];
+	float f_speck = 1.0 + keep_grain * 0.5 * S[12] * g1[0];
+	float f_gravel = 1.0 + (1.0 - bare) * keep_gravel * S[38] * gv[0];
+
+	Albedo = base * f_joint * f_sett * f_pit * f_mottle * f_speck * f_gravel;
+	float r_stone = mix(S[16], S[18], wear);
+	float r_mean = mix(S[17], mix(S[16], S[18], 0.5 * S[19]), stone_area);
+	Roughness = mix(r_mean, mix(S[17], r_stone, bare), keep_edge);
+	float sx = ca * slx - sa * sly, sy = sa * slx + ca * sly; // back to p's frame
+	Normal = normalize(normal(-sx, sy, 1.0)); // the engines' (-sx, 1, -sy) in Blender's frame
+}

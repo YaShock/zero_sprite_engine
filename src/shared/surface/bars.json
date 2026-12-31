@@ -1,0 +1,11 @@
+{
+	"about": "Window bars painted on the glass (shared/surface/bars.glsl). A pane's material takes this block as its \"surface\" over its own (the glass); the bars take another material's albedo (the frame's). Width measured from House2's ground-floor windows (one level bar, 8 cm, 0.037 of the half height below the middle). Lengths in metres. First look, 2026-12-20, waiting for the user.",
+	"pattern": "bars",
+	"upright": 0,
+	"level": 1,
+	"width": 0.08,
+	"roughness": 0.75,
+	"edge_darkness": 0.6,
+	"relief": 0.02,
+	"offset": -0.037
+}

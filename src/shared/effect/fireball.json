@@ -1,0 +1,18 @@
+{
+	"pattern": "fireball",
+	"about": "A thrown fireball (2026-12-24): ZSE's look (fireball.glsl). bright: ZSE's light by the display's white (its hottest spots come to some 10 x bright, its orange to 1 x). cooler: its temperature (0 .. 1) lowered by it: fewer white spots. contrast: how strongly it varies over the ball (ZSE's 2.4). lift: its darkest parts (soot, dark orange) shown at this temperature at least, the hot ones hardly changed (0: ZSE's). intensity_cd: its light on the scene, what soot of that size and heat gives (130 cd, by the campfire's formula). flicker: ZSE's.",
+	"radius": 0.25,
+	"tail": 8,
+	"bright": 0.3,
+	"cooler": 0.1,
+	"contrast": 1.6,
+	"lift": 0.3,
+	"intensity_cd": 130,
+	"light_colour": [1.0, 0.22, 0.004],
+	"light_size": 0.2,
+	"light_skip": 0.05,
+	"flicker_hz": 8,
+	"dip": 0.6,
+	"flare": 0.25,
+	"swell": 0.06
+}

@@ -1,0 +1,15 @@
+{
+	"about": "Bilberry, the low shrub that covers the floor of a pine wood: many thin stems, small leaves. Grown by shared/gen/undergrowth.odin. Lengths in m, angles in degrees, colours linear. Shown by nme/run_wood.bat under, which grows it anew on every save",
+	"seed": 31,
+	"differing": 4,
+	"tall": [0.3, 0.46],
+	"stems": {"count": [20, 26], "lean": [6.0, 62.0], "droop": 10.0, "thick": 0.0025, "apart": 0.27, "bare": 1.0, "dark": 0.4},
+	"twig": {"size": 0.34, "roll": 90.0, "shoots": 8, "needle_long": 0.02},
+	"leaf": {"long": 0.036, "wide": 0.023, "apart": 0.0085, "tilt": 60.0},
+	"colours": {
+		"needles": [0.06, 0.112, 0.032],
+		"through": [0.075, 0.14, 0.018],
+		"bark_low": [0.08, 0.075, 0.035],
+		"bark_high": [0.08, 0.085, 0.035]
+	}
+}

@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="800" viewBox="0 0 700 800" font-family="Segoe UI, Arial, sans-serif">
+<title>NME light curve, current layers (LIGHT_CURVE.md)</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M2 1L8 5L2 9" fill="none" stroke="#888780" stroke-width="1.5"/></marker>
+<style>
+.l{fill:#F1EFE8;stroke:#888780;stroke-width:.5}.lt{fill:#2C2C2A;font-size:14px;font-weight:500}.ls{fill:#5F5E5A;font-size:12px}
+.te{fill:#E1F5EE;stroke:#0F6E56;stroke-width:.5}.tet{fill:#085041;font-size:14px;font-weight:500}.tes{fill:#0F6E56;font-size:12px}
+.am{fill:#FAEEDA;stroke:#854F0B;stroke-width:.5}.amt{fill:#633806;font-size:14px;font-weight:500}.ams{fill:#854F0B;font-size:12px}
+.co{fill:#FAECE7;stroke:#993C1D;stroke-width:.5}.cot{fill:#712B13;font-size:14px;font-weight:500}.cos{fill:#993C1D;font-size:12px}
+.h{fill:#5F5E5A;font-size:12px}text{text-anchor:middle;dominant-baseline:central}
+</style></defs>
+<rect width="700" height="800" fill="#FFFFFF"/>
+<text class="lt" x="350" y="20">NME light curve, current (2026-12-17; snapshot shelved/state_2026-12-17_moon)</text>
+<text class="h" x="200" y="48">NME layer (light at top, pixel at bottom)</text>
+<text class="h" x="525" y="48">Used by other engines?</text>
+
+<rect class="l" x="30" y="64" width="340" height="46" rx="6"/>
+<text class="lt" x="200" y="80">0 Lights: 10 m radius, 0.01 lux cap</text>
+<text class="ls" x="200" y="97">torch 3.5 cd; windows = a torch in a room</text>
+<rect class="te" x="390" y="64" width="280" height="46" rx="6"/>
+<text class="tet" x="530" y="80">Yes: UE, Unity HDRP, Frostbite</text>
+<text class="tes" x="530" y="97">the 0.01 lux cap is NME's own</text>
+<line x1="200" y1="110" x2="200" y2="124" stroke="#888780" marker-end="url(#a)"/>
+
+<rect class="l" x="30" y="126" width="340" height="46" rx="6"/>
+<text class="lt" x="200" y="142">1 Scene light in physical units</text>
+<text class="ls" x="200" y="159">the air's sky (haze 1 = AOD 0.1), sun, moon</text>
+<rect class="te" x="390" y="126" width="280" height="46" rx="6"/>
+<text class="tet" x="530" y="142">Yes: Frostbite, UE, Unity HDRP</text>
+<text class="tes" x="530" y="159">Lagarde and de Rousiers 2014</text>
+<line x1="200" y1="172" x2="200" y2="186" stroke="#888780" marker-end="url(#a)"/>
+
+<rect class="l" x="30" y="188" width="340" height="62" rx="6"/>
+<text class="lt" x="200" y="204">1b Tuned night: sky held at the −9° anchor</text>
+<text class="ls" x="200" y="221">its light −2 EV, even airglow pattern</text>
+<text class="ls" x="200" y="237">night light colour = the anchor's zenith blue</text>
+<rect class="co" x="390" y="188" width="280" height="62" rx="6"/>
+<text class="cot" x="530" y="210">NME's own</text>
+<text class="cos" x="530" y="229">the day's curve, only tuned below −9°</text>
+<line x1="200" y1="250" x2="200" y2="264" stroke="#888780" marker-end="url(#a)"/>
+
+<rect class="l" x="30" y="266" width="340" height="62" rx="6"/>
+<text class="lt" x="200" y="282">1c Moon: its own colour, −2 EV as the night</text>
+<text class="ls" x="200" y="299">its sky and beam in clear air (haze 0.2, AOD 0.02)</text>
+<text class="ls" x="200" y="315">the key light (shadows); F4 on/off</text>
+<rect class="am" x="390" y="266" width="280" height="62" rx="6"/>
+<text class="amt" x="530" y="288">Physical sky + NME's dimming</text>
+<text class="ams" x="530" y="307">checked vs Krisciunas and Schaefer 1991</text>
+<line x1="200" y1="328" x2="200" y2="342" stroke="#888780" marker-end="url(#a)"/>
+
+<rect x="30" y="344" width="340" height="40" rx="6" fill="none" stroke="#888780" stroke-width=".5" stroke-dasharray="4 4"/>
+<text class="lt" x="200" y="364">2 Glare veil: removed</text>
+<line x1="200" y1="384" x2="200" y2="398" stroke="#888780" marker-end="url(#a)"/>
+
+<rect class="l" x="30" y="400" width="340" height="46" rx="6"/>
+<text class="lt" x="200" y="416">3 Exposure: picture meter</text>
+<text class="ls" x="200" y="433">log-average at 18%; night: held at the anchor's eye</text>
+<rect class="am" x="390" y="400" width="280" height="46" rx="6"/>
+<text class="amt" x="530" y="416">Yes: Unreal, Unity HDRP, Godot</text>
+<text class="ams" x="530" y="433">they ease it over time; NME: not yet</text>
+<line x1="200" y1="446" x2="200" y2="460" stroke="#888780" marker-end="url(#a)"/>
+
+<rect class="l" x="30" y="462" width="340" height="46" rx="6"/>
+<text class="lt" x="200" y="478">4 Exposure compensation curve</text>
+<text class="ls" x="200" y="495">Krawczyk key (−0.95 EV at night)</text>
+<rect class="am" x="390" y="462" width="280" height="46" rx="6"/>
+<text class="amt" x="530" y="478">Yes: Unreal's curve, min EV clamp</text>
+<text class="ams" x="530" y="495">NME: Krawczyk 2005</text>
+<line x1="200" y1="508" x2="200" y2="522" stroke="#888780" marker-end="url(#a)"/>
+
+<rect class="l" x="30" y="524" width="340" height="46" rx="6"/>
+<text class="lt" x="200" y="540">6 AgX picture formation</text>
+<text class="ls" x="200" y="557">range, shoulder, path to white</text>
+<rect class="te" x="390" y="524" width="280" height="46" rx="6"/>
+<text class="tet" x="530" y="540">Yes: Blender (Cycles), Godot 4.4</text>
+<text class="tes" x="530" y="557">Blender's AgX, contrast 1.25, white point 1.2</text>
+<line x1="200" y1="570" x2="200" y2="584" stroke="#888780" marker-end="url(#a)"/>
+
+<rect class="l" x="30" y="586" width="340" height="46" rx="6"/>
+<text class="lt" x="200" y="602">5+7 Wanat and Mantiuk night step</text>
+<text class="ls" x="200" y="619">vs daylight; Mantiuk 2009 colour fade per pixel</text>
+<rect class="co" x="390" y="586" width="280" height="46" rx="6"/>
+<text class="cot" x="530" y="602">No shipped engine</text>
+<text class="cos" x="530" y="619">measured; near identity by day</text>
+<line x1="200" y1="632" x2="200" y2="646" stroke="#888780" marker-end="url(#a)"/>
+
+<rect class="l" x="30" y="648" width="340" height="62" rx="6"/>
+<text class="lt" x="200" y="664">8 Night sky drawn: ×0.75, night light blue</text>
+<text class="ls" x="200" y="681">stars &lt; 3.5 mag painted in their own colour (60%)</text>
+<text class="ls" x="200" y="697">moon disc under white (0.5), the near side's map</text>
+<rect class="am" x="390" y="648" width="280" height="62" rx="6"/>
+<text class="amt" x="530" y="670">Art values, as games use</text>
+<text class="ams" x="530" y="689">no published anchor</text>
+<line x1="200" y1="710" x2="200" y2="724" stroke="#888780" marker-end="url(#a)"/>
+
+<rect class="l" x="30" y="726" width="340" height="34" rx="6"/>
+<text class="lt" x="200" y="743">9 sRGB encode + dither</text>
+<rect class="te" x="390" y="726" width="280" height="34" rx="6"/>
+<text class="tet" x="530" y="743">Yes: universal</text>
+
+<rect class="te" x="30" y="774" width="14" height="14" rx="3"/><text class="h" x="52" y="781" style="text-anchor:start">standard</text>
+<rect class="am" x="140" y="774" width="14" height="14" rx="3"/><text class="h" x="162" y="781" style="text-anchor:start">standard parts, NME's use</text>
+<rect class="co" x="360" y="774" width="14" height="14" rx="3"/><text class="h" x="382" y="781" style="text-anchor:start">NME's own / no engine</text>
+<rect x="540" y="774" width="14" height="14" rx="3" fill="none" stroke="#888780" stroke-width=".5" stroke-dasharray="3 3"/><text class="h" x="562" y="781" style="text-anchor:start">removed</text>
+</svg>

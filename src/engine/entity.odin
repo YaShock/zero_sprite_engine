@@ -99,6 +99,7 @@ Layer :: struct {
 	weight:     f32, // the temporal layer's: how much of each frame goes into the history
 	motion:     int, // the temporal layer's motion buffer layer, -1 if none
 	hard:       bool, // below a temporal layer: its vfx.depth looks have hard edges
+	picture:    bool, // shows `image`, which code beside the engine writes (set_layer_picture, vulkan.odin)
 }
 
 @(private)
@@ -806,6 +807,11 @@ render_entities :: proc(camera: Camera2D) {
 		switch {
 		case layer.buffer:
 		// Only read by looks
+		case layer.picture:
+			// Covers the whole screen, as an image layer does
+			flush_batches()
+			draw_layer_picture(&layer)
+			begin_batching(&scene_batcher)
 		case layer.temporal:
 			// Works on the screen as drawn so far; a tone map right after it reads its result
 			// instead of the screen

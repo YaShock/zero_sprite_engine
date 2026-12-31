@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 1032 424" width="1032" height="424" role="img" aria-label="One frame: on the CPU, update, placing 3D entities and instanced records from their bounds, offscreen images (buffer, blurred and multisampled layers), batching (by shader, blend mode, camera and depth testing), the draw list and submit_draws. submit_draws uploads all instance records once into the Instances uniform buffer, then issues one instanced draw per call. On the GPU the vertex shader reads each record and the look's fragment shader reads its parameters from the same buffer.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 1032 424" width="1032" height="424" role="img" aria-label="One frame: on the CPU (run, or a program's own loop between begin_frame and end_frame), update, placing 3D entities and instanced records from their bounds, offscreen images (buffer, blurred and multisampled layers), batching (by shader, blend mode, camera and depth testing), the draw list and submit_draws. submit_draws uploads all instance records once into the Instances uniform buffer, then issues one instanced draw per call. On the GPU the vertex shader reads each record and the look's fragment shader reads its parameters from the same buffer.">
 <style>
   .bg { fill: #f3f4f1; }
   .box { fill: #ffffff; stroke: #cdd2d4; stroke-width: 1.2; }
@@ -66,7 +66,7 @@
     <marker id="f3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah-gpu"/></marker>
   </defs>
   <rect class="lane-cpu" x="0" y="0" width="1000" height="172" rx="10"/>
-  <text class="t-lane" x="20" y="24">CPU · ENGINE.RUN</text>
+  <text class="t-lane" x="20" y="24">CPU · RUN: BEGIN_FRAME · ON_UPDATE · END_FRAME</text>
   <rect class="lane-gpu" x="0" y="222" width="1000" height="170" rx="10"/>
   <text class="t-lane-gpu" x="20" y="248">GPU</text>
 

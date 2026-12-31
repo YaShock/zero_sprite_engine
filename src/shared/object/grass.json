@@ -1,0 +1,17 @@
+{
+	"about": "Meadow grass: blades by rule (nme/shaders/lib/grass.slang), nothing stored. Lengths in m, colours linear. Shown by nme/run_wood.bat meadow, which takes it anew on every save",
+	"blade": {"tall": [0.14, 0.4], "wide": 0.0075, "lean": [0.15, 0.95]},
+	"place": {"step": 0.2, "blades": 26, "full_to": 3.5, "thins": 1.25},
+	"clump": {"size": 0.55, "height": 0.4, "together": 0.6, "colour": 0.3},
+	"ends": {"high": 5.0, "spread": 0.5, "least": 1.2, "curved_to": 7.0},
+	"tufts": {"size": 0.13, "contrast": 0.6, "sides": 0.7, "ruffles": 0.3},
+	"light": {"sun_lost": 0.75, "hides": 3.0, "sky_lost": 1.3, "low": 0.3},
+	"stalks": 0.05,
+	"dry": 0.45,
+	"colours": {
+		"green": [0.074, 0.099, 0.035],
+		"through": [0.102, 0.144, 0.029],
+		"dry": [0.2, 0.175, 0.095],
+		"earth": [0.05, 0.043, 0.026]
+	}
+}

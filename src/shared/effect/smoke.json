@@ -1,0 +1,18 @@
+{
+	"about": "A campfire's smoke (smoke.glsl, 2026-12-29): its flames' torn tips carried on upwards, grey, to be seen over the trees from afar. Saved again: seen at once.",
+	"pattern": "smoke",
+	"start_height": 1.0,
+	"start_radius": 0.22,
+	"spread": 0.075,
+	"height": 120.0,
+	"rise": 2.0,
+	"lean": 0.18,
+	"lean_deg": 35.0,
+	"wander": 0.09,
+	"depth": 0.34,
+	"thins": 0.2,
+	"amp": 1.35,
+	"cut": 0.12,
+	"churn": 0.35,
+	"albedo": [0.6, 0.66, 0.74]
+}

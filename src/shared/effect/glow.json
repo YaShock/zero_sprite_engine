@@ -1,0 +1,8 @@
+{
+	"pattern": "glow",
+	"about": "The faint glow in the air close round a light (2026-12-23): thin smoke, lit by it, seen near by only. Where a mist is thicker it is the mist's glow alone (its density is taken off this).",
+	"density": 0.0018,
+	"radius": 1.6,
+	"full_within": 1.5,
+	"gone_at": 4.4
+}

@@ -1,0 +1,370 @@
+{
+  "about": "Courtyard at dusk (E3, NME's lights; courtyard.json without the destruction): the sun low and dim, the sky at 0.12 of its energy, four coloured point lights circling at 2 m, a spot from the north-west corner on the crate, a glowing lantern on the west wall (lit only by its emission, through GI)",
+  "fixed_dt": 0.016667,
+  "materials": {
+    "paving": {
+      "albedo": [
+        0.46,
+        0.44,
+        0.41
+      ],
+      "roughness": 0.9,
+      "metallic": 0.0
+    },
+    "plaster": {
+      "albedo": [
+        0.78,
+        0.71,
+        0.6
+      ],
+      "roughness": 0.85,
+      "metallic": 0.0
+    },
+    "stone": {
+      "albedo": [
+        0.55,
+        0.55,
+        0.53
+      ],
+      "roughness": 0.7,
+      "metallic": 0.0
+    },
+    "wood": {
+      "albedo": [
+        0.55,
+        0.38,
+        0.22
+      ],
+      "roughness": 0.8,
+      "metallic": 0.0
+    },
+    "rubble": {
+      "albedo": [
+        0.6,
+        0.55,
+        0.48
+      ],
+      "roughness": 0.95,
+      "metallic": 0.0
+    },
+    "lantern": {
+      "albedo": [
+        0.9,
+        0.85,
+        0.75
+      ],
+      "roughness": 0.5,
+      "metallic": 0.0,
+      "emission": [
+        1.0,
+        0.78,
+        0.5
+      ],
+      "emission_strength": 25.0,
+      "note": "emission: sRGB colour; emission_strength: its radiance (Blender's Emission Strength)"
+    }
+  },
+  "ground": {
+    "size": [
+      40.0,
+      40.0
+    ],
+    "material": "paving"
+  },
+  "boxes": [
+    {
+      "name": "wall_north",
+      "center": [
+        0.0,
+        3.0,
+        -10.25
+      ],
+      "size": [
+        21.0,
+        6.0,
+        0.5
+      ],
+      "material": "plaster"
+    },
+    {
+      "name": "wall_south",
+      "center": [
+        0.0,
+        3.0,
+        10.25
+      ],
+      "size": [
+        21.0,
+        6.0,
+        0.5
+      ],
+      "material": "plaster"
+    },
+    {
+      "name": "wall_west",
+      "center": [
+        -10.25,
+        3.0,
+        0.0
+      ],
+      "size": [
+        0.5,
+        6.0,
+        20.0
+      ],
+      "material": "plaster"
+    },
+    {
+      "name": "wall_east",
+      "center": [
+        10.25,
+        3.0,
+        0.0
+      ],
+      "size": [
+        0.5,
+        6.0,
+        20.0
+      ],
+      "material": "plaster"
+    }
+  ],
+  "props": [
+    {
+      "name": "ball",
+      "shape": "sphere",
+      "center": [
+        2.5,
+        0.6,
+        -2.0
+      ],
+      "radius": 0.6,
+      "material": "stone"
+    },
+    {
+      "name": "column",
+      "shape": "capsule",
+      "center": [
+        -3.0,
+        2.0,
+        -8.5
+      ],
+      "radius": 0.35,
+      "height": 4.0,
+      "material": "stone",
+      "note": "height is the whole length, caps included (Godot's CapsuleMesh)"
+    },
+    {
+      "name": "crate",
+      "shape": "box",
+      "center": [
+        0.5,
+        0.6,
+        2.5
+      ],
+      "size": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "yaw": 30.0,
+      "material": "wood",
+      "note": "yaw: degrees about +y"
+    },
+    {
+      "name": "lantern",
+      "shape": "box",
+      "center": [
+        -9.8,
+        2.6,
+        3.0
+      ],
+      "size": [
+        0.3,
+        0.5,
+        0.3
+      ],
+      "yaw": 0.0,
+      "material": "lantern"
+    }
+  ],
+  "sun": {
+    "to_sun": [
+      0.82,
+      0.105,
+      0.56
+    ],
+    "color": [
+      1.0,
+      0.62,
+      0.38
+    ],
+    "energy": 0.5,
+    "shadows": true,
+    "angular_size": 0.5,
+    "note": "6 degrees above the horizon, warm, dim"
+  },
+  "ambient_occlusion": {
+    "radius": 1.0,
+    "note": "darkens the sky's light (not the sun's) where geometry is within radius metres. Godot: the Environment's SSAO at its defaults (radius 1 m is its default); ZSE: cones through the scene field out to the same radius"
+  },
+  "global_illumination": {
+    "enabled": true,
+    "note": "replaces the sky's unoccluded light. Godot: the Environment's SDFGI at its defaults; ZSE: a probe grid traced through the scene field (DDGI-style)"
+  },
+  "sky": {
+    "kind": "procedural",
+    "energy": 0.12,
+    "note": "Godot's ProceduralSkyMaterial at its defaults with energy_multiplier 0.12"
+  },
+  "exposure": {"stops": -2.0, "note": "E3b: lit mostly by its lamps, which the sun-and-sky estimate cannot see (as a game's exposure volume); E3h: kept, the lamps' mean on its ground moves the meter little (EV 14.34 with them)"},
+  "tonemap": "filmic",
+  "camera": {
+    "fov_y": 70.53,
+    "near": 0.05,
+    "far": 200.0
+  },
+  "walk": {
+    "center": [
+      0.0,
+      0.0
+    ],
+    "radius": 6.0,
+    "eye_height": 1.7,
+    "seconds": 12.0,
+    "turn_in": 30.0,
+    "pitch": -8.0,
+    "note": "angle a = 360 * t / seconds degrees; eye = center + radius * (cos a, 0, sin a) at eye_height; looking along the walk (-sin a, 0, cos a) turned turn_in degrees towards the center, pitched down by pitch"
+  },
+  "views": [
+    {
+      "name": "walk_3s",
+      "walk_time": 3.0,
+      "time": 3.0
+    },
+    {
+      "name": "walk_9s",
+      "walk_time": 9.0,
+      "time": 9.0
+    },
+    {
+      "name": "high",
+      "eye": [
+        -9.0,
+        14.0,
+        9.0
+      ],
+      "look_at": [
+        2.0,
+        0.0,
+        -2.0
+      ],
+      "time": 11.5
+    }
+  ],
+  "lights": [
+    {
+      "name": "amber",
+      "kind": "point",
+      "color": [
+        1.0,
+        0.55,
+        0.2
+      ],
+      "power": 250, "range": 10,
+      "orbit": {
+        "center": [
+          0,
+          2.0,
+          0
+        ],
+        "radius": 5.0,
+        "seconds": 20,
+        "phase": 0
+      }
+    },
+    {
+      "name": "teal",
+      "kind": "point",
+      "color": [
+        0.2,
+        0.85,
+        0.8
+      ],
+      "power": 250, "range": 10,
+      "orbit": {
+        "center": [
+          0,
+          2.0,
+          0
+        ],
+        "radius": 5.0,
+        "seconds": 20,
+        "phase": 180
+      }
+    },
+    {
+      "name": "rose",
+      "kind": "point",
+      "color": [
+        1.0,
+        0.3,
+        0.55
+      ],
+      "power": 200, "range": 10,
+      "orbit": {
+        "center": [
+          1,
+          1.2,
+          -1
+        ],
+        "radius": 7.0,
+        "seconds": -30,
+        "phase": 90
+      }
+    },
+    {
+      "name": "white",
+      "kind": "point",
+      "color": [
+        1.0,
+        0.92,
+        0.8
+      ],
+      "power": 150, "range": 10,
+      "orbit": {
+        "center": [
+          -1,
+          3.5,
+          1
+        ],
+        "radius": 3.0,
+        "seconds": 12,
+        "phase": 270
+      }
+    },
+    {
+      "name": "spot",
+      "kind": "spot",
+      "at": [
+        -9.5,
+        5.5,
+        -9.5
+      ],
+      "aim": [
+        0.5,
+        0.0,
+        2.5
+      ],
+      "size": 35,
+      "blend": 0.3,
+      "color": [
+        1.0,
+        0.95,
+        0.85
+      ],
+      "power": 3000, "range": 10
+    }
+  ],
+  "lights_note": "E3: Blender's units: power in watts (a point light sends power / 4 pi W/sr every way; a spot is one masked by its cone, size degrees across, blend as Blender's Spot Blend); orbit: round center at its height, a turn in seconds (below 0 the other way), phase degrees at t = 0 from +x towards +z; range (m) optional, else where the irradiance falls to 0.002 W/m2"
+}

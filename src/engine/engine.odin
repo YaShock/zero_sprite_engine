@@ -46,6 +46,9 @@ InitOptions :: struct {
 	// unless gpu_over_os is set; elsewhere it ranks the GPUs by this.
 	gpu:                GpuPreference,
 	gpu_over_os:        bool, // on Windows too, rank by `gpu` instead of Windows' order
+	// For code that records its own Vulkan commands on the engine's device (vulkan.odin): what
+	// it needs of the GPU
+	device:             DeviceHooks,
 }
 
 @(private)
@@ -60,6 +63,7 @@ Engine :: struct {
 	bg_color:       Color,
 	show_fps:       bool,
 	time:           f64, // scene time, advances with time_scale
+	frame_dt:       f32, // this frame's step of scene time
 	time_scale:     f32,
 	frame_budget:   f64, // seconds per frame at the target FPS; 0 = unlimited
 	vsync:          VSync,
@@ -317,100 +321,126 @@ run :: proc(on_update: proc(delta_time: f32)) {
 	context.allocator = counting_allocator(&profiler.heap)
 	context.temp_allocator = counting_allocator(&profiler.temp)
 
-	if s, ok := strconv.parse_f32(os.get_env("ZSE_FIXED_DT", context.temp_allocator));
-	   ok && s > 0 {
-		engine.fixed_dt = s
-	}
-	for !gfx_window_should_close() && !engine.quitting && !profiler_should_quit() {
-		engine.frame += 1
-		profiler_begin_frame()
-		// Raylib times the first frame from InitWindow, so the second frame's delta would be the
-		// whole startup (seconds with shaders to compile) and the scene would leap ahead at once
-		frame_time := gfx_frame_time() if engine.frame > 2 else 0
-		dt := (engine.fixed_dt if engine.fixed_dt > 0 else frame_time) * engine.time_scale
-		engine.time += f64(dt)
-		update_viewport()
-
+	for {
+		dt := begin_frame() or_break
 		profile_begin("update")
 		on_update(dt)
 		profile_end()
-
-		vp := engine.viewport
-		jitter: Vector2
-		if engine.shake > 0.01 {
-			jitter = {rand.float32_range(-1, 1), rand.float32_range(-1, 1)} * engine.shake
-			engine.shake *= math.pow(0.002, dt) // falls to 0.2% after one second
-		}
-		camera := Camera2D {
-			offset = vp.offset + jitter * vp.scale,
-			zoom   = vp.scale,
-		}
-
-		profile_begin("render")
-		engine.jitter = temporal_jitter(engine.frame, vp.scale) if scene.temporal >= 0 else {}
-		place_3d_entities()
-		// The frame's first GPU work: where some drivers wait for the display (see FLUSH_ZONE)
-		profile_begin(OFFSCREEN_ZONE)
-		refresh_caches()
-		render_layer_images(camera)
-		profile_end()
-		gfx_begin_drawing()
-		gfx_clear(engine.bg_color)
-		viewport_scissor()
-		gfx_begin_mode2d(camera)
-		render_entities(camera)
-		if engine.overlay != nil {
-			engine.overlay()
-		}
-		// Some drivers (e.g. NVIDIA on Windows) return from the buffer swap at once and block
-		// here instead, where raylib hands over its batched drawing, until the display is
-		// ready for another frame; that wait is timed apart from the work.
-		profile_begin(FLUSH_ZONE)
-		gfx_end_mode2d()
-		gfx_end_scissor()
-		gfx_flush()
-		profile_end()
-		if engine.show_fps {
-			gfx_draw_text_simple(
-				fmt.tprintf("%d FPS", int(math.round(1 / max(gfx_frame_time(), 1e-6)))),
-				10,
-				10,
-				20,
-				{0, 228, 48, 255},
-			)
-		}
-		// ZSE_SHOT: the frame without the profiler's overlay; with ZSE_FIXED_DT the same frame in
-		// every build and backend, for comparing them
-		if engine.shot_at > 0 && engine.time >= engine.shot_at {
-			save_screenshot(engine.shot_file)
-			engine.shot_at, engine.quitting = 0, true
-		}
-		gpu_end_frame()
-		profile_end()
-		// For looks that reproject what the next frame draws onto this one (vfx.previous_screen)
-		engine.previous, engine.previous_set = camera_uniforms(), true
-		engine.last_jitter = engine.jitter
-		// Timed apart, so that `render` is the game's drawing only (left out of the verdict)
-		if profiler.overlay {
-			profile_begin(OVERLAY_ZONE)
-			draw_profiler_overlay()
-			profile_end()
-		}
-
-		// Swapping waits for vsync / the target frame rate, so this is mostly idle time.
-		profile_begin("present")
-		present_start := time.tick_now()
-		gfx_end_drawing()
-		present_seconds := time.duration_seconds(time.tick_diff(present_start, time.tick_now()))
-		profile_end()
-
-		profile_begin("cleanup")
-		remove_expired_entities()
-		profile_end()
+		end_frame()
 		free_all(context.temp_allocator)
-		check_vsync(limit_frame_rate(), present_seconds)
+	}
+	close_context()
+}
+
+// One frame of run, for programs that keep their own loop (the 3D world's demos): begin_frame
+// starts it and returns the time step, or false once the window is closing, quit was called
+// or a benchmark is over (then close_context); the program updates and records its own work,
+// and end_frame draws the layers and shows the frame. run also counts allocations for the
+// profiler and frees the temporary allocator after each frame, which these leave to the program.
+begin_frame :: proc() -> (delta_time: f32, ok: bool) {
+	@(static) fixed_read: bool
+	if !fixed_read {
+		fixed_read = true
+		if s, ok := strconv.parse_f32(os.get_env("ZSE_FIXED_DT", context.temp_allocator));
+		   ok && s > 0 {
+			engine.fixed_dt = s
+		}
+	}
+	if gfx_window_should_close() || engine.quitting || profiler_should_quit() {
+		return 0, false
+	}
+	engine.frame += 1
+	profiler_begin_frame()
+	// Raylib times the first frame from InitWindow, so the second frame's delta would be the
+	// whole startup (seconds with shaders to compile) and the scene would leap ahead at once
+	frame_time := gfx_frame_time() if engine.frame > 2 else 0
+	dt := (engine.fixed_dt if engine.fixed_dt > 0 else frame_time) * engine.time_scale
+	engine.time += f64(dt)
+	engine.frame_dt = dt
+	update_viewport()
+	return dt, true
+}
+
+// Draws the frame begun by begin_frame and shows it (see begin_frame)
+end_frame :: proc() {
+	vp := engine.viewport
+	jitter: Vector2
+	if engine.shake > 0.01 {
+		jitter = {rand.float32_range(-1, 1), rand.float32_range(-1, 1)} * engine.shake
+		engine.shake *= math.pow(0.002, engine.frame_dt) // falls to 0.2% after one second
+	}
+	camera := Camera2D {
+		offset = vp.offset + jitter * vp.scale,
+		zoom   = vp.scale,
 	}
 
+	profile_begin("render")
+	engine.jitter = temporal_jitter(engine.frame, vp.scale) if scene.temporal >= 0 else {}
+	place_3d_entities()
+	// The frame's first GPU work: where some drivers wait for the display (see FLUSH_ZONE)
+	profile_begin(OFFSCREEN_ZONE)
+	refresh_caches()
+	render_layer_images(camera)
+	profile_end()
+	gfx_begin_drawing()
+	gfx_clear(engine.bg_color)
+	viewport_scissor()
+	gfx_begin_mode2d(camera)
+	render_entities(camera)
+	if engine.overlay != nil {
+		engine.overlay()
+	}
+	// Some drivers (e.g. NVIDIA on Windows) return from the buffer swap at once and block
+	// here instead, where raylib hands over its batched drawing, until the display is
+	// ready for another frame; that wait is timed apart from the work.
+	profile_begin(FLUSH_ZONE)
+	gfx_end_mode2d()
+	gfx_end_scissor()
+	gfx_flush()
+	profile_end()
+	if engine.show_fps {
+		gfx_draw_text_simple(
+			fmt.tprintf("%d FPS", int(math.round(1 / max(gfx_frame_time(), 1e-6)))),
+			10,
+			10,
+			20,
+			{0, 228, 48, 255},
+		)
+	}
+	// ZSE_SHOT: the frame without the profiler's overlay; with ZSE_FIXED_DT the same frame in
+	// every build and backend, for comparing them
+	if engine.shot_at > 0 && engine.time >= engine.shot_at {
+		save_screenshot(engine.shot_file)
+		engine.shot_at, engine.quitting = 0, true
+	}
+	gpu_end_frame()
+	profile_end()
+	// For looks that reproject what the next frame draws onto this one (vfx.previous_screen)
+	engine.previous, engine.previous_set = camera_uniforms(), true
+	engine.last_jitter = engine.jitter
+	// Timed apart, so that `render` is the game's drawing only (left out of the verdict)
+	if profiler.overlay {
+		profile_begin(OVERLAY_ZONE)
+		draw_profiler_overlay()
+		profile_end()
+	}
+
+	// Swapping waits for vsync / the target frame rate, so this is mostly idle time.
+	profile_begin("present")
+	present_start := time.tick_now()
+	gfx_end_drawing()
+	present_seconds := time.duration_seconds(time.tick_diff(present_start, time.tick_now()))
+	profile_end()
+
+	profile_begin("cleanup")
+	remove_expired_entities()
+	profile_end()
+	check_vsync(limit_frame_rate(), present_seconds)
+}
+
+// Writes the profiler's report (if asked for) and the shader manifest, and closes the window
+// and the device: after run, or after the last end_frame
+close_context :: proc() {
 	if profiler.report_on_exit {
 		write_report()
 	}

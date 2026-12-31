@@ -1,0 +1,19 @@
+{
+	"about": "A meadow for any angle and height (nme/shaders/lib/meadow.slang): clumps first, every blade out of them. Lengths in m, colours linear. Shown by nme/run_wood.bat field, which takes it anew on every save",
+	"clump": {"apart": 0.4, "half_across": [0.18, 0.42], "share": 0.95},
+	"tall": {"clump": [0.22, 0.48], "between": 0.17, "differs": 0.35},
+	"blade": {"wide": 0.0085, "in_a_cell": 47, "cell": 0.2, "curved_to": 7.0},
+	"lies": {"across": 2.6, "over": 0.6, "outwards": 0.6, "own": 0.4},
+	"drifts": {"across": 7.0, "height": 0.2, "kinds_across": 5.0, "colour": 0.15},
+	"light": {"sky_lost": 5.0, "passed_on": 1.2, "gloss": 0.12},
+	"leave": [5.0, 11.0],
+	"stalks": 0.03,
+	"dry": 0.25,
+	"dead": 0.35,
+	"kinds": [
+		{"green": [0.066, 0.095, 0.032], "through": [0.09, 0.14, 0.026], "wide": 1.0, "tall": 1.0},
+		{"green": [0.045, 0.078, 0.032], "through": [0.06, 0.11, 0.026], "wide": 1.4, "tall": 1.15},
+		{"green": [0.095, 0.11, 0.05], "through": [0.115, 0.14, 0.04], "wide": 0.75, "tall": 0.88}
+	],
+	"colours": {"dry": [0.2, 0.175, 0.095], "earth": [0.05, 0.043, 0.026]}
+}

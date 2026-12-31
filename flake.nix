@@ -33,6 +33,9 @@
             vulkan-loader
             shaderc
             vulkan-validation-layers
+
+            # The 3D world's shaders (src/world/shaders, Slang), compiled by slangc at startup
+            shader-slang
           ];
 
           VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";

@@ -39,7 +39,7 @@ REPO = Path(__file__).resolve().parents[2]
 BENCH = REPO / "profiles" / "bench"
 
 # In the order they run; the stress test is not a game and gets its own table.
-DEMOS = ["breakout", "tower_defense", "galcon", "stress", "algo_game", "light_room"]
+DEMOS = ["breakout", "tower_defense", "galcon", "stress", "algo_game", "light_room", "town"]
 NAMES = {
     "breakout": "Breakout",
     "tower_defense": "Tower defense",
@@ -47,6 +47,7 @@ NAMES = {
     "stress": "Stress test",
     "algo_game": "AlgoGame",
     "light_room": "Light Room",
+    "town": "Town",
 }
 BACKEND_NAMES = {"opengl": "OpenGL", "vulkan": "Vulkan"}
 ATTEMPTS = 3  # Xvfb is sometimes not ready in time; raylib then exits at once without a report
@@ -577,6 +578,9 @@ def run(args):
         env.pop("WAYLAND_DISPLAY", None)
 
     for demo in args.demos:
+        if not (root / "src" / "demos" / demo).is_dir():
+            print(f"{demo}: not in {root}, skipped")
+            continue
         report = out / f"{demo}.json"
         legacy = out / f"{demo}.txt"
         for stale in (report, legacy):

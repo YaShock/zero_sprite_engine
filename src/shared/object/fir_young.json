@@ -1,0 +1,16 @@
+{
+	"about": "A young fir under pines and birches: green down to the ground, branches level and close. Many of them close the view in a wood (nme/FOREST.md). The pine's recipe (pine.json) with other numbers. Lengths in m, angles in degrees, colours linear",
+	"seed": 71,
+	"differing": 2,
+	"tall": [3.0, 6.4],
+	"trunk": {"foot": 0.036, "top": 0.008, "bend": 0.08},
+	"crown": {"begins": 0.05, "whorls_apart": 0.36, "branches": [5, 7], "long": 1.45, "widest": 0.08, "rise": [-10.0, 48.0], "upturn": 14.0, "uneven": 0.3, "slim": 0.3, "point": 0.85},
+	"dead": {"count": 6, "from": 0.02, "long": [0.3, 0.7]},
+	"twig": {"size": 0.55, "apart": 0.24, "aside": 46.0, "roll": 26.0, "hang": 0.12, "shoots": 8, "needle_long": 0.03, "needle_wide": 0.002, "needles_per_m": 2600},
+	"colours": {
+		"needles": [0.082, 0.135, 0.046],
+		"through": [0.066, 0.118, 0.018],
+		"bark_low": [0.12, 0.1, 0.08],
+		"bark_high": [0.13, 0.105, 0.08]
+	}
+}

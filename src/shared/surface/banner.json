@@ -1,0 +1,7 @@
+{
+	"about": "A goblin banner's cloth and its painted sign (shared/surface/banner.glsl): painted once at the start, then only read",
+	"pattern": "banner",
+	"brightness": 1.5,
+	"folds": 1.0,
+	"roughness": 0.95
+}

@@ -1,0 +1,149 @@
+package engine
+
+// The engine's Vulkan device for code that records its own commands beside the engine's (the
+// 3D world, src/world). Such code asks for what it needs of the GPU when the device is made
+// (InitOptions.device), records into the frame's command buffer between begin_frame and
+// end_frame (vulkan_frame), and shows its picture on a picture layer (set_layer_picture,
+// layer_picture), which the engine draws in z order with the others.
+
+import "core:fmt"
+import "core:strings"
+import "vendor:glfw"
+import vk "vendor:vulkan"
+
+// What code beside the engine needs of the GPU (InitOptions.device); both are optional
+DeviceHooks :: struct {
+	// What a GPU lacks, in words; one that lacks something isn't picked
+	lacks:   proc(physical: vk.PhysicalDevice) -> []string,
+	// Called with the GPU picked, before the device is made: turns on more features and
+	// extensions (the engine's own are on already)
+	request: proc(physical: vk.PhysicalDevice, request: ^DeviceRequest),
+}
+
+DeviceRequest :: struct {
+	features:   vk.PhysicalDeviceFeatures,
+	vulkan11:   vk.PhysicalDeviceVulkan11Features,
+	vulkan12:   vk.PhysicalDeviceVulkan12Features,
+	vulkan13:   vk.PhysicalDeviceVulkan13Features,
+	extensions: [dynamic]cstring, // beside the engine's
+	next:       rawptr, // more feature structures, chained after these
+}
+
+// The engine's window and device
+VulkanContext :: struct {
+	window:   glfw.WindowHandle,
+	instance: vk.Instance,
+	physical: vk.PhysicalDevice,
+	device:   vk.Device,
+	queue:    vk.Queue, // the one queue, for graphics, compute and presenting
+	family:   u32,
+	frames:   int, // frames in flight
+	name:     string, // the GPU's
+}
+
+vulkan_context :: proc() -> VulkanContext {
+	return {
+		window = vk_window.handle,
+		instance = vkx.instance,
+		physical = vkx.physical,
+		device = vkx.device,
+		queue = vkx.queue,
+		family = vkx.family,
+		frames = VK_FRAMES,
+		name = vkx.device_name,
+	}
+}
+
+// The command buffer of the frame being recorded, outside rendering, and the frame's slot in
+// flight (0 ..< VulkanContext.frames), whose previous frame the GPU has finished. What is
+// recorded into it goes to the GPU with the engine's commands at end_frame, in the order
+// recorded; the engine binds its own pipelines and state again after it.
+vulkan_frame :: proc() -> (cmd: vk.CommandBuffer, slot: int) {
+	vk_end_rendering()
+	vkx.bound = 0
+	return vk_cmd(), vkx.frame
+}
+
+// Makes layer `z` show a picture that code beside the engine writes with its own commands
+// (layer_picture), over the whole virtual screen, unblended. Its entities aren't drawn.
+set_layer_picture :: proc(z: int) {
+	scene.layers[z].picture = true
+}
+
+// The image of picture layer `z` to write this frame, made or remade at `width` × `height`:
+// in TRANSFER_DST_OPTIMAL layout, its rows top first, with TRANSFER_DST and SAMPLED usage and
+// the format R8G8B8A8_UNORM. Write it before end_frame; the engine waits for the writes before
+// drawing it. Until then (or in a frame that doesn't write it) the layer shows the last picture.
+layer_picture :: proc(z: int, width, height: i32) -> vk.Image {
+	layer := &scene.layers[z]
+	assert(layer.picture, "layer_picture: not a picture layer (set_layer_picture)")
+	t := layer.image.texture
+	if t.id == 0 || t.width != width || t.height != height {
+		if t.id != 0 {
+			vk_free_image(i32(t.id))
+		}
+		id := vk_create_image(width, height, .R8G8B8A8_UNORM, {.TRANSFER_DST, .SAMPLED}, .Nearest)
+		layer.image = {
+			id      = u32(id),
+			texture = {u32(id), width, height},
+		}
+	}
+	vk_transition(i32(layer.image.texture.id), .TRANSFER_DST_OPTIMAL)
+	return vkx.images[layer.image.texture.id - 1].image
+}
+
+// Draws a picture layer's image over the virtual screen (render_entities)
+@(private)
+draw_layer_picture :: proc(layer: ^Layer) {
+	t := layer.image.texture
+	if t.id == 0 {
+		return
+	}
+	gfx_begin_blend(.Replace)
+	gfx_draw_texture_pro(
+		t,
+		{0, 0, f32(t.width), f32(t.height)},
+		{0, 0, engine.width, engine.height},
+		{},
+		0,
+		WHITE,
+	)
+	gfx_end_blend(.Replace)
+	gpu_timer.dirty = true
+}
+
+// The GPUs that lack what DeviceHooks.lacks names, said on stderr; whether `physical` may be
+// picked (pick_device)
+@(private)
+device_will_do :: proc(hooks: DeviceHooks, physical: vk.PhysicalDevice, name: string) -> bool {
+	if hooks.lacks == nil {
+		return true
+	}
+	lacks := hooks.lacks(physical)
+	for l in lacks {
+		fmt.eprintfln("%s lacks %s", name, l)
+	}
+	return len(lacks) == 0
+}
+
+// Ends a GPU pass named `name` of the commands recorded since the last one (vulkan_frame): the
+// profiler times it from the previous timestamp and lists it with the looks, as
+// "<name> (gpu pass)". Only while the profiler runs (ZSE_PROFILE, F3).
+gpu_pass :: proc(name: string) {
+	if !gpu_timer.active {
+		return
+	}
+	index := -1
+	for n, i in profiler.pass_names {
+		if n == name {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		index = len(profiler.pass_names)
+		append(&profiler.pass_names, strings.clone(name))
+		append(&profiler.passes, LookStats{})
+	}
+	gpu_stamp(-2 - index, 0)
+}

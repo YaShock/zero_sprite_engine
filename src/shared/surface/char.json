@@ -1,0 +1,33 @@
+{
+	"about": "Charred, burning wood (shared/surface/char.glsl): black char in small cracked blocks, pale ash on its outer side, glowing red to orange on the side facing the fire and in patches, brown wood at the foot; tuned to the user's daylight clip (youtu.be/urTHtxFyxrw, 2026-12-23). The campfire's logs. Lengths in metres; albedos and glow colour sRGB; glow_strength the hottest's linear radiance by day (x 31831: cd/m2).",
+	"pattern": "char",
+	"cell_size": 0.011,
+	"stretch": 1.7,
+	"crack_width": 0.0017,
+	"crack_depth": 0.0005,
+	"crown": 0.0007,
+	"char_albedo": 0.13,
+	"ash_albedo": 0.62,
+	"ash_share": 0.42,
+	"wood_albedo": [
+		0.44,
+		0.31,
+		0.21
+	],
+	"wood_height": 0.13,
+	"patch_size": 0.075,
+	"roughness": 0.75,
+	"ash_roughness": 0.95,
+	"crack_darkness": 0.12,
+	"glow_color": [
+		1.0,
+		0.36,
+		0.08
+	],
+	"glow_strength": 0.066,
+	"glow_share": 0.2,
+	"glow_height": 0.36,
+	"glow_inner": 0.8,
+	"block_glow": 0.5,
+	"stretch_variation": 0.4
+}

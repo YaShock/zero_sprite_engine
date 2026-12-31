@@ -1,0 +1,16 @@
+{
+	"about": "small blades parting the air (the gyrocopter): soft noise that swells and fades with each; picked by the user 2026-12-31. NME reads this file again when it changes",
+	"loud": 1.0,
+	"beats": 16,
+	"swell": 0.70,
+	"narrow": 6,
+	"echo": 0.22,
+	"echo_late": 1.4,
+	"between": 0.33,
+	"uneven": 0.12,
+	"drift_db": 2,
+	"low_cut": 230,
+	"high_cut": 720,
+	"high_cut_load": 100,
+	"wide": 0.55
+}

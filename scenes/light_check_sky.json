@@ -1,0 +1,137 @@
+{
+	"about": "Light and material check (2026-12-10): flat ground and one wall, the town's sun, sky, GI and materials",
+	"fixed_dt": 0.016667,
+	"materials": {
+		"paving": {
+			"albedo": [
+				0.46,
+				0.44,
+				0.41
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"plaster": {
+			"albedo": [
+				0.78,
+				0.71,
+				0.6
+			],
+			"roughness": 0.85,
+			"metallic": 0.0
+		},
+		"stone": {
+			"albedo": [
+				0.55,
+				0.55,
+				0.53
+			],
+			"roughness": 0.7,
+			"metallic": 0.0
+		},
+		"wood": {
+			"albedo": [
+				0.55,
+				0.38,
+				0.22
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		},
+		"rubble": {
+			"albedo": [
+				0.6,
+				0.55,
+				0.48
+			],
+			"roughness": 0.95,
+			"metallic": 0.0
+		}
+	},
+	"ground": {
+		"size": [
+			100.0,
+			100.0
+		],
+		"material": "paving"
+	},
+	"boxes": [
+		{
+			"name": "wall",
+			"center": [
+				0,
+				5,
+				0
+			],
+			"size": [
+				1,
+				10,
+				20
+			],
+			"material": "plaster"
+		}
+	],
+	"props": [],
+	"sun": {
+		"to_sun": [
+			0.627,
+			0.643,
+			0.439
+		],
+		"color": [
+			1.0,
+			1.0,
+			1.0
+		],
+		"energy": 0.0,
+		"shadows": true,
+		"angular_size": 0.5,
+		"note": "angular_size: the sun's diameter in degrees (Godot's light_angular_distance; the real sun is about 0.5)"
+	},
+	"ambient_occlusion": {
+		"radius": 1.0,
+		"note": "darkens the sky's light (not the sun's) where geometry is within radius metres. Godot: the Environment's SSAO at its defaults (radius 1 m is its default); ZSE: cones through the scene field out to the same radius"
+	},
+	"global_illumination": {
+		"enabled": true,
+		"note": "replaces the sky's unoccluded light. Godot: the Environment's SDFGI at its defaults; ZSE: a probe grid traced through the scene field (DDGI-style); cascades: ZSE's probe grids follow the camera, 3 of them, 2, 4 and 8 m apart (Godot's SDFGI cascades follow it on its defaults)",
+		"cascades": 3
+	},
+	"sky": {
+		"kind": "procedural",
+		"note": "Godot's ProceduralSkyMaterial with its defaults; its values are in reports/godot_settings.txt"
+	},
+	"tonemap": "filmic",
+	"camera": {
+		"fov_y": 70.53,
+		"near": 0.05,
+		"far": 200.0
+	},
+	"walk": {
+		"center": [
+			0.0,
+			0.0
+		],
+		"radius": 25.0,
+		"eye_height": 1.7,
+		"seconds": 40.0,
+		"turn_in": 0.0,
+		"pitch": -4.0,
+		"note": "angle a = 360 * t / seconds degrees; eye = center + radius * (cos a, 0, sin a) at eye_height; looking along the walk (-sin a, 0, cos a) turned turn_in degrees towards the center, pitched down by pitch"
+	},
+	"views": [
+		{
+			"name": "check",
+			"eye": [
+				-18,
+				3,
+				-6
+			],
+			"look_at": [
+				0,
+				2.5,
+				2
+			]
+		}
+	]
+}

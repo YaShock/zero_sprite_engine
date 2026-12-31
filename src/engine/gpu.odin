@@ -36,10 +36,7 @@ check_glsl_library :: proc() -> (ok: bool, log: string) {
 	if _, log, ok = compile_spirv(vfx.VERTEX_INSTANCED_SHADER_VK, .Vertex); !ok {
 		return
 	}
-	for source in ([]string {
-			vfx.library_test_source(),
-			vfx.batched_source(vfx.library_test_source(), context.temp_allocator),
-		}) {
+	for source in ([]string{vfx.library_test_source(), vfx.batched_source(vfx.library_test_source(), context.temp_allocator)}) {
 		_, fragment, generated := vfx.vulkan_sources(source, context.temp_allocator)
 		if !generated {
 			return false, "the library's test shader is not a look shader of this build"
@@ -69,7 +66,7 @@ write_png_rows :: proc(path: string, pixels: []u8, w, h: int, bottom_up: bool) {
 		   i32(h),
 		   4,
 		   raw_data(out),
-		   i32(row),
+		   auto_cast row,
 	   ) ==
 	   0 {
 		fmt.eprintln("screenshot: could not write", path)

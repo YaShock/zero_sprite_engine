@@ -1,0 +1,542 @@
+{
+	"about": "Town, rung 7 (camera-following light probes): the courtyard (rung 6's walls and props, no destruction) in the middle of a 100 x 100 m town, a ring street round it at 21..29 m that the walk follows (about 157 m a loop), buildings of 6..18 m. Written by town/make_town.py from courtyard.json; shared by the Godot and ZSE builds as courtyard.json is.",
+	"fixed_dt": 0.016667,
+	"materials": {
+		"paving": {
+			"albedo": [
+				0.46,
+				0.44,
+				0.41
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"plaster": {
+			"albedo": [
+				0.78,
+				0.71,
+				0.6
+			],
+			"roughness": 0.85,
+			"metallic": 0.0
+		},
+		"stone": {
+			"albedo": [
+				0.55,
+				0.55,
+				0.53
+			],
+			"roughness": 0.7,
+			"metallic": 0.0
+		},
+		"wood": {
+			"albedo": [
+				0.55,
+				0.38,
+				0.22
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		},
+		"rubble": {
+			"albedo": [
+				0.6,
+				0.55,
+				0.48
+			],
+			"roughness": 0.95,
+			"metallic": 0.0
+		}
+	},
+	"ground": {
+		"size": [
+			100.0,
+			100.0
+		],
+		"material": "paving"
+	},
+	"boxes": [
+		{
+			"name": "wall_north",
+			"center": [
+				0.0,
+				3.0,
+				-10.25
+			],
+			"size": [
+				21.0,
+				6.0,
+				0.5
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "wall_south",
+			"center": [
+				0.0,
+				3.0,
+				10.25
+			],
+			"size": [
+				21.0,
+				6.0,
+				0.5
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "wall_west",
+			"center": [
+				-10.25,
+				3.0,
+				0.0
+			],
+			"size": [
+				0.5,
+				6.0,
+				20.0
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "wall_east",
+			"center": [
+				10.25,
+				3.0,
+				0.0
+			],
+			"size": [
+				0.5,
+				6.0,
+				20.0
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "inner_0",
+			"center": [
+				15.0,
+				3.9857491472497437,
+				0.0
+			],
+			"size": [
+				6.0,
+				7.971498294499487,
+				10.0
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "inner_1",
+			"center": [
+				-15.0,
+				3.7262737608867527,
+				0.0
+			],
+			"size": [
+				6.0,
+				7.452547521773505,
+				10.0
+			],
+			"material": "stone"
+		},
+		{
+			"name": "inner_2",
+			"center": [
+				0.0,
+				4.476401709559781,
+				15.0
+			],
+			"size": [
+				10.0,
+				8.952803419119562,
+				6.0
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "inner_3",
+			"center": [
+				0.0,
+				3.608654430001314,
+				-15.0
+			],
+			"size": [
+				10.0,
+				7.217308860002628,
+				6.0
+			],
+			"material": "stone"
+		},
+		{
+			"name": "block_0",
+			"center": [
+				24.948,
+				6.0,
+				40.231
+			],
+			"size": [
+				12.822,
+				12.0,
+				11.409
+			],
+			"material": "stone"
+		},
+		{
+			"name": "block_1",
+			"center": [
+				-41.519,
+				3.0,
+				-24.898
+			],
+			"size": [
+				9.344,
+				6.0,
+				10.673
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_2",
+			"center": [
+				41.057,
+				7.5,
+				-9.707
+			],
+			"size": [
+				9.092,
+				15.0,
+				12.804
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_3",
+			"center": [
+				-9.218,
+				3.0,
+				41.743
+			],
+			"size": [
+				9.517,
+				6.0,
+				9.99
+			],
+			"material": "stone"
+		},
+		{
+			"name": "block_4",
+			"center": [
+				-41.554,
+				3.0,
+				-8.745
+			],
+			"size": [
+				12.307,
+				6.0,
+				9.495
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_5",
+			"center": [
+				-9.007,
+				3.0,
+				-40.406
+			],
+			"size": [
+				10.36,
+				6.0,
+				10.401
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_6",
+			"center": [
+				40.968,
+				3.0,
+				-41.828
+			],
+			"size": [
+				12.972,
+				6.0,
+				10.864
+			],
+			"material": "stone"
+		},
+		{
+			"name": "block_7",
+			"center": [
+				-40.047,
+				4.0,
+				8.093
+			],
+			"size": [
+				11.308,
+				8.0,
+				10.587
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_8",
+			"center": [
+				8.556,
+				6.0,
+				-41.726
+			],
+			"size": [
+				9.665,
+				12.0,
+				10.607
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_9",
+			"center": [
+				40.596,
+				3.0,
+				9.286
+			],
+			"size": [
+				12.657,
+				6.0,
+				12.033
+			],
+			"material": "stone"
+		},
+		{
+			"name": "block_10",
+			"center": [
+				-41.764,
+				9.0,
+				24.617
+			],
+			"size": [
+				10.158,
+				18.0,
+				9.577
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_11",
+			"center": [
+				40.733,
+				4.0,
+				24.334
+			],
+			"size": [
+				11.785,
+				8.0,
+				10.044
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_12",
+			"center": [
+				-41.884,
+				3.0,
+				-40.985
+			],
+			"size": [
+				11.144,
+				6.0,
+				10.463
+			],
+			"material": "stone"
+		},
+		{
+			"name": "block_13",
+			"center": [
+				9.31,
+				6.0,
+				41.48
+			],
+			"size": [
+				12.437,
+				12.0,
+				12.801
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_14",
+			"center": [
+				-40.722,
+				7.5,
+				40.745
+			],
+			"size": [
+				9.723,
+				15.0,
+				11.326
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_15",
+			"center": [
+				40.957,
+				7.5,
+				-24.616
+			],
+			"size": [
+				11.999,
+				15.0,
+				11.961
+			],
+			"material": "stone"
+		},
+		{
+			"name": "block_16",
+			"center": [
+				-24.762,
+				7.5,
+				-41.007
+			],
+			"size": [
+				11.848,
+				15.0,
+				11.257
+			],
+			"material": "plaster"
+		},
+		{
+			"name": "block_17",
+			"center": [
+				40.659,
+				4.0,
+				40.446
+			],
+			"size": [
+				11.13,
+				8.0,
+				12.116
+			],
+			"material": "plaster"
+		}
+	],
+	"props": [
+		{
+			"name": "ball",
+			"shape": "sphere",
+			"center": [
+				2.5,
+				0.6,
+				-2.0
+			],
+			"radius": 0.6,
+			"material": "stone"
+		},
+		{
+			"name": "column",
+			"shape": "capsule",
+			"center": [
+				-3.0,
+				2.0,
+				-8.5
+			],
+			"radius": 0.35,
+			"height": 4.0,
+			"material": "stone",
+			"note": "height is the whole length, caps included (Godot's CapsuleMesh)"
+		},
+		{
+			"name": "crate",
+			"shape": "box",
+			"center": [
+				0.5,
+				0.6,
+				2.5
+			],
+			"size": [
+				1.2,
+				1.2,
+				1.2
+			],
+			"yaw": 30.0,
+			"material": "wood",
+			"note": "yaw: degrees about +y"
+		}
+	],
+	"sun": {
+		"to_sun": [
+			0.627,
+			0.643,
+			0.439
+		],
+		"color": [
+			1.0,
+			1.0,
+			1.0
+		],
+		"energy": 1.0,
+		"shadows": true,
+		"angular_size": 0.5,
+		"note": "angular_size: the sun's diameter in degrees (Godot's light_angular_distance; the real sun is about 0.5)"
+	},
+	"ambient_occlusion": {
+		"radius": 1.0,
+		"note": "darkens the sky's light (not the sun's) where geometry is within radius metres. Godot: the Environment's SSAO at its defaults (radius 1 m is its default); ZSE: cones through the scene field out to the same radius"
+	},
+	"global_illumination": {
+		"enabled": true,
+		"note": "replaces the sky's unoccluded light. Godot: the Environment's SDFGI at its defaults; ZSE: a probe grid traced through the scene field (DDGI-style); cascades: ZSE's probe grids follow the camera, 3 of them, 2, 4 and 8 m apart (Godot's SDFGI cascades follow it on its defaults)",
+		"cascades": 3
+	},
+	"sky": {
+		"kind": "procedural",
+		"note": "Godot's ProceduralSkyMaterial with its defaults; its values are in reports/godot_settings.txt"
+	},
+	"tonemap": "filmic",
+	"camera": {
+		"fov_y": 70.53,
+		"near": 0.05,
+		"far": 200.0
+	},
+	"walk": {
+		"center": [
+			0.0,
+			0.0
+		],
+		"radius": 25.0,
+		"eye_height": 1.7,
+		"seconds": 40.0,
+		"turn_in": 0.0,
+		"pitch": -4.0,
+		"note": "angle a = 360 * t / seconds degrees; eye = center + radius * (cos a, 0, sin a) at eye_height; looking along the walk (-sin a, 0, cos a) turned turn_in degrees towards the center, pitched down by pitch"
+	},
+	"views": [
+		{
+			"name": "street_5s",
+			"walk_time": 5.0
+		},
+		{
+			"name": "street_17s",
+			"walk_time": 17.0
+		},
+		{
+			"name": "street_31s",
+			"walk_time": 31.0
+		},
+		{
+			"name": "high",
+			"eye": [
+				-38.0,
+				30.0,
+				38.0
+			],
+			"look_at": [
+				8.0,
+				0.0,
+				-8.0
+			],
+			"time": 0.0
+		}
+	]
+}

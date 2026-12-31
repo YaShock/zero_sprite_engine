@@ -1,0 +1,53 @@
+{
+"about": "Courtyard, rung 6b (schedule step 6, destruction: three hits on a wall during the walk, with debris; rung 6a was the holes standing; before that rung 5, global illumination): ground, four walls, three props (a ball, a column, a turned crate), a sun of the real sun's angular size (soft shadows), sky, ambient occlusion, global illumination (light bouncing off the ground and walls, the walls hiding part of the sky). Shared by the Godot and ZSE builds. Metres; right-handed, y up, as Godot (ZSE uses the same axes). Colours are sRGB, as a colour picker shows them. Camera fov is vertical.",
+"fixed_dt": 0.016667,
+"materials": {
+	"paving": {"albedo": [0.46, 0.44, 0.41], "roughness": 0.9, "metallic": 0.0},
+	"plaster": {"albedo": [0.78, 0.71, 0.60], "roughness": 0.85, "metallic": 0.0},
+	"stone": {"albedo": [0.55, 0.55, 0.53], "roughness": 0.7, "metallic": 0.0},
+	"wood": {"albedo": [0.55, 0.38, 0.22], "roughness": 0.8, "metallic": 0.0},
+	"rubble": {"albedo": [0.60, 0.55, 0.48], "roughness": 0.95, "metallic": 0.0}
+},
+"ground": {"size": [40.0, 40.0], "material": "paving"},
+"boxes": [
+	{"name": "wall_north", "center": [0.0, 3.0, -10.25], "size": [21.0, 6.0, 0.5], "material": "plaster"},
+	{"name": "wall_south", "center": [0.0, 3.0, 10.25], "size": [21.0, 6.0, 0.5], "material": "plaster"},
+	{"name": "wall_west", "center": [-10.25, 3.0, 0.0], "size": [0.5, 6.0, 20.0], "material": "plaster"},
+	{"name": "wall_east", "center": [10.25, 3.0, 0.0], "size": [0.5, 6.0, 20.0], "material": "plaster"}
+],
+"props": [
+	{"name": "ball", "shape": "sphere", "center": [2.5, 0.6, -2.0], "radius": 0.6, "material": "stone"},
+	{"name": "column", "shape": "capsule", "center": [-3.0, 2.0, -8.5], "radius": 0.35, "height": 4.0, "material": "stone",
+		"note": "height is the whole length, caps included (Godot's CapsuleMesh)"},
+	{"name": "crate", "shape": "box", "center": [0.5, 0.6, 2.5], "size": [1.2, 1.2, 1.2], "yaw": 30.0, "material": "wood",
+		"note": "yaw: degrees about +y"}
+],
+"destruction": {"wall": "wall_east", "cell": 0.45, "layers": 2, "jitter": 0.25, "seed": 1, "core": "rubble",
+	"live": true,
+	"hits": [
+		{"center": [10.25, 1.9, -2.0], "radius": 1.3, "time": 2.5},
+		{"center": [10.25, 4.0, 4.5], "radius": 0.9, "time": 5.0},
+		{"center": [10.25, 6.0, -6.5], "radius": 1.1, "time": 7.0}
+	],
+	"debris": {"direction": [-1.0, 0.0, 0.0], "speed": 5.0, "spread": 2.5, "lift": 1.5, "spin": 6.0,
+		"density": 1500.0, "restitution": 0.2, "friction": 0.6, "gravity": 9.81,
+		"note": "each removed cell flies off as one piece: its own Voronoi cell, clipped to the wall. Start velocity (m/s) = direction x speed x (0.6 + 0.8 r5) + (seed - hit centre) / radius x spread x r6 + (0, lift x r7, 0); spin (rad/s) about the axis (r8, r9, r10) - 0.5 normalised, times spin x r8. r5 = pcg(r4), r6 = pcg(r5), ... (r4 as for the hit). From then on each engine's own physics: Godot's rigid bodies, ZSE's own solver."},
+	"note": "Rung 6a: the wall is cut into Voronoi cells, one seed per cell of a grid (cell metres along its long side and height, layers through its thickness), each moved by up to jitter of a grid cell; a hit removes the cells whose seed lies within radius x (0.8 + 0.4 r) of its centre. The random numbers r come from one integer hash every program computes alike (fracture/fracture.py has the reference definition). Broken faces get the core material. Rung 6b (live true): the wall starts whole and each hit lands at its time (seconds into the walk's loop); the loop starts again with the wall whole every walk.seconds. Live false (or no times): all hits apply at the start, rung 6a."},
+"sun": {"to_sun": [0.627, 0.643, 0.439], "color": [1.0, 1.0, 1.0], "energy": 1.0, "shadows": true, "angular_size": 0.5,
+	"note": "angular_size: the sun's diameter in degrees (Godot's light_angular_distance; the real sun is about 0.5)"},
+"ambient_occlusion": {"radius": 1.0,
+	"note": "darkens the sky's light (not the sun's) where geometry is within radius metres. Godot: the Environment's SSAO at its defaults (radius 1 m is its default); ZSE: cones through the scene field out to the same radius"},
+"global_illumination": {"enabled": true,
+	"note": "replaces the sky's unoccluded light. Godot: the Environment's SDFGI at its defaults; ZSE: a probe grid traced through the scene field (DDGI-style)"},
+"sky": {"kind": "procedural", "note": "Godot's ProceduralSkyMaterial with its defaults; its values are in reports/godot_settings.txt"},
+"tonemap": "filmic",
+"camera": {"fov_y": 70.53, "near": 0.05, "far": 200.0},
+"walk": {"center": [0.0, 0.0], "radius": 6.0, "eye_height": 1.7, "seconds": 12.0, "turn_in": 30.0, "pitch": -8.0,
+	"note": "angle a = 360 * t / seconds degrees; eye = center + radius * (cos a, 0, sin a) at eye_height; looking along the walk (-sin a, 0, cos a) turned turn_in degrees towards the center, pitched down by pitch"},
+"views": [
+	{"name": "walk_3s", "walk_time": 3.0},
+	{"name": "walk_9s", "walk_time": 9.0},
+	{"name": "high", "eye": [-9.0, 14.0, 9.0], "look_at": [2.0, 0.0, -2.0], "time": 11.5,
+		"note": "time: the moment in the loop the shot is taken (for live destruction; walk views use walk_time)"}
+]
+}

@@ -1,0 +1,18 @@
+{
+	"pattern": "fire",
+	"about": "A wood fire's flames (fire.glsl: Heskestad, McCaffrey, Cetegen & Ahmed, Planck soot). The hearth of Medina-Alcaide et al. 2021 (flames 0.45 m, 3.07 cd) scaled 2026-12-19 to 1 m flames: D x2.22, its light x4.94 (the flames' area). 'ours' in fire.odin: not from a source. Saved: every fire using this file redraws (NME).",
+	"flame_height": 1.0,
+	"diameter": 0.889,
+	"spread": 0.33,
+	"puff": 0.12,
+	"puff_spacing": 1.5,
+	"eddy": 0.3,
+	"stretch": 3.5,
+	"edge": 0.03,
+	"steps": 20,
+	"intensity_cd": 15.16,
+	"air_temperature": 293,
+	"base_height": 0.08,
+	"light_skip": 0.15,
+	"light_size": 0.267
+}

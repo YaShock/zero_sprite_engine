@@ -1,0 +1,23 @@
+{
+	"about": "A painted iron knob on a back plate (shared/surface/knob.glsl), on a shutter's front face (a piece's core plane). A material takes this block as its \"surface\" over its own albedo; a material that also says \"mirror\": true puts the knob on the left (the other shutter of a pair: House2's ShutterKnobAtLeft). Placement and size measured from House2's handles (16 rings, 0.55 of the half width out from the middle, 0.05 below it; 6.5 cm across, 7 mm thick, 8 mm proud, no plate). Lengths in metres, colours sRGB. Approved by the user, 2026-12-20.",
+	"pattern": "knob",
+	"x": 0.55,
+	"y": -0.05,
+	"knob_radius": 0.0326,
+	"plate_half": 0.0,
+	"knob_albedo": [
+		0.32,
+		0.2,
+		0.13
+	],
+	"knob_roughness": 0.55,
+	"plate_albedo": [
+		0.15,
+		0.11,
+		0.085
+	],
+	"plate_roughness": 0.7,
+	"dome": 0.008,
+	"ring": 0.0066,
+	"rim_darkness": 0.6
+}

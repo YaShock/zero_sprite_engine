@@ -1,0 +1,12 @@
+{
+	"about": "A portal's light (shared/surface/portal.glsl): thin veils drifting up. Colour and strength: the material's emission.",
+	"pattern": "portal",
+	"veil_size": 0.45,
+	"veil_height": 2.2,
+	"veil_sharp": 3.0,
+	"darkest": 0.12,
+	"rise": 0.12,
+	"change": 0.15,
+	"bend": 1.6,
+	"white": 0.35
+}

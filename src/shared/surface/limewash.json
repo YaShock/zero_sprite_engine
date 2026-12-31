@@ -1,0 +1,20 @@
+{
+	"about": "Limewash on plaster (shared/surface/limewash.glsl): a thin chalky coat brushed by hand: soft clouds, criss-cross strokes, thin spots, a hand-floated plaster under it. The material's albedo is the wash's colour. Lengths in metres. Coarse thrown render after the user's look reference (courtyard/look_reference/medieval_street.png, 2026-12-20): lumps in three octaves, a little dirt in the hollows, no brush strokes (stroke_contrast 0 skips them); then no blotches (mottle and thin patches 0) and the plaster's own colour. Waiting for the user.",
+	"pattern": "limewash",
+	"mottle": 0,
+	"mottle_size": 0.35,
+	"mottle_detail": 0.6,
+	"warm_cool": 0,
+	"stroke_contrast": 0,
+	"stroke_width": 0.05,
+	"stroke_length": 0.4,
+	"stroke_spread": 0.9,
+	"thin_share": 0,
+	"thin_darkness": 1,
+	"thin_size": 0.5,
+	"bump": 0.009,
+	"bump_size": 0.08,
+	"stroke_ridge": 0,
+	"roughness": 0.95,
+	"hollow_darkness": 0.12
+}

@@ -1,0 +1,18 @@
+{
+	"about": "Wooden shingles (shared/surface/shingles.glsl): a roof's rows with parallax occlusion and their own sun shadow. Sizes measured from House2's roof texture (rows about 0.3-0.36 m, shingles 0.10-0.20 m wide). Lengths in metres. First look, 2026-12-20, waiting for the user.",
+	"pattern": "shingles",
+	"row": 0.32,
+	"width_min": 0.1,
+	"width_max": 0.2,
+	"gap": 0.008,
+	"thickness": 0.022,
+	"parallax_steps": 12,
+	"shadow_steps": 6,
+	"tone_variation": 0.18,
+	"grain_contrast": 0.4,
+	"grain_width": 0.006,
+	"butt_darkness": 0.45,
+	"roughness": 0.9,
+	"gap_darkness": 0.25,
+	"lift": 0.01
+}

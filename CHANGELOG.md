@@ -10,7 +10,57 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Shade Light Room's letters from the G-buffer
+## Merge NME's 3D world onto the engine's window and device
+
+NME ("No Mesh Engine"), the 3D-only engine that branched off an older ZSE, is merged in as the engine's 3D world renderer: steps 1 and 2 of "Merging NME" in `docs/3D_TRANSITION.md`, which lists what is left.
+
+- Code: NME's engine layer is `src/world/gpu` (`package gpu`), its world, scenes and terrain `src/world`, `src/world/scene`, `src/world/land`, the shading model, sky, shapes and generators shared with its shaders `src/shared`, its Slang shaders `src/world/shaders`, the AgX tables `src/world/data`, its scene files `scenes/` and its documents `docs/world/`. Its demos are `src/demos/town` (with run_town.bat's presets as `TOWN=`, `presets.odin`), `wood` and `terrain`, its tools `src/tools/surface_preview`, `world_count` and `world_far`. The shaders are compiled at startup by `slangc` into the user's cache (`src/world/gpu/shaders.odin`, `SHADER_RULES`), beside the sky tables and the store of far pictures.
+- Engine: the world runs on the engine's window, device and frame. `InitOptions.device` (`DeviceHooks`) lets a program turn GPUs down and ask for features and extensions (`DeviceRequest`); `pick_device` also requires a queue family with compute. `run` is now `begin_frame`, the update and `end_frame`, then `close_context`, for programs with their own loop; `vulkan_context` and `vulkan_frame` hand out the device and the frame's command buffer; picture layers (`set_layer_picture`, `layer_picture`) take an image written by the program and draw it over the virtual screen; `gpu_pass` adds the world's compute passes to the profiler as `<pass> (gpu pass)` rows. The world's `frame_begin`/`frame_end` wrap the engine's frame, record its passes into the engine's command buffer and blit its picture onto layer 0, so `ZSE_SHOT`, `ZSE_FIXED_DT`, `ZSE_PROFILE_SECONDS`, `ZSE_AUTOPLAY`, `ZSE_GPU` and `ZSE_VALIDATE` work for it. Its swapchain, frames in flight and late-start Vsync are gone (`NME_VSYNC=late` is plain Vsync for now). Town plays itself under autoplay (`hills forest auto`, without sound) and is in `benchmark.py`, which skips demos a `--root` checkout doesn't have.
+- Toolchain: the flake's nixpkgs moved to 2026-12-29 for Odin dev-2026-12 (dev-2026-07's LLVM 18 crashed compiling town), shaderc 2026.1, and `shader-slang` for `slangc`. `stbi.write_png`'s stride is now a `ptrdiff_t`.
+- Formatting: all of NME's Odin code (about 130 files) was formatted with odinfmt for the first time, which makes most of its diff layout; three one-line `do` statements that the new odinfmt breaks were rewritten with braces or a named struct.
+- Fixes on the way: wood bound null pipelines without `NME_W_TREE` (its grass map is made only for the new meadow), which crashed on the NVIDIA driver; wood and terrain's walk take `NME_SHOT`.
+- Frames: the merged world draws NME's frames (street and maze identical, town, the sun and fire scenes within NME's own run-to-run differences; on the engine's device street's shot differs from NME's in 2 pixels), and `ZSE_SHOT` is the world's picture pixel for pixel. Breakout's frame is the same as 9e132ab's, Light Room's within its run-to-run differences. Validation reports only the messages NME's own build has (a depth image used before its first transition, an R16_UINT image sampled linearly through an R32ui view). Every demo, tool and the editor type-check, also for Windows; `editor --check` passes.
+- Performance: the existing demos' code is unchanged apart from the frame split, and their numbers are within the session's noise: GPU times moved both ways (Light Room -9%, AlgoGame +5%), and Breakout's +10% came to 0.42 → 0.44 and 0.55 → 0.56 ms in an A/B of Breakout alone (both builds draw the same SPIR-V, the cache being keyed by source). `render` and `update` are a little lower under the new compiler. Town, at 1280×720 under Xvfb, holds 58 FPS on 1.35 ms of GPU work (`land` 0.38 ms, `scene_shade_land` 0.22 ms), its hitches being present stalls; its 6.3 s startup is the world's opening (scene, sky tables, far pictures), and its shaders, compiled by `slangc`, aren't counted in the shader column.
+
+Measured alternately with 9e132ab in one session (old, new, new, old); town only in the new runs.
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 81.5 | 11.95 / 18.52 / 31.18 | 6 | 0.63 | 95% | 53 | 0 (36 from manifest in 18–19 ms) |
+| Tower defense | 59.4 | 16.69 / 20.77 / 33.64 | 1 | 0.17 | 86% | 60 | 0 (42 from manifest in 9–18 ms) |
+| Galcon | 58.7 | 16.68 / 22.57 / 34.54 | 2 | 0.59 | 90% | 46 | 0 (29 from manifest in 5–12 ms) |
+| AlgoGame | 52.5 | 18.72 / 26.61 / 33.10 | 0 | 1.44 | 95% | 79 | 0 (24 from manifest in 4–9 ms) |
+| Light Room | 38.6 | 25.48 / 34.31 / 44.82 | 0 | 2.20 | 97% | 252 | 0 (37–52 from manifest in 23–30 ms) |
+| Town | 58.0 | 16.58 / 28.21 / 43.32 | 13 | 1.35 | 159% | 6287 | 0 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.33 ms, `brick_look` 0.23 ms; Tower defense: `tree_look` 0.04 ms, `boulder_look` 0.03 ms; Galcon: `space_look` 0.42 ms, `planet_look` 0.14 ms; AlgoGame: `light_splats_look` 0.36 ms, `unless_hidden` 0.34 ms, `jelly_look` 0.24 ms; Light Room: `surface_buffer_look` 0.45 ms, `room_look` 0.35 ms, `object_gbuffer_look` 0.28 ms; Town: `land` 0.38 ms, `scene_shade_land` 0.22 ms.
+
+Stress test, the average of two runs (nme-old-1, nme-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 13.7 | 22.9 (23.7) | 27.5 (31.9) |
+| 2. animated | 800 | 12.6 | 25.0 (26.1) | 30.5 (32.4) |
+| 3. movers and lights | 1,160 | 8.6 | 26.2 (26.8) | 31.5 (33.0) |
+| 4. spawn churn | 1,160 | 0 | 27.0 (27.9) | 33.8 (33.8) |
+| 5. double load | 1,860 | 21.8 | 28.9 (31.3) | 34.7 (38.2) |
+
+Over the whole run: draw calls per frame 605 → 606 on Vulkan; GPU 1.54 → 1.57 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 79.0 → 81.5 (+3%) | 0.57 → 0.63 (+10%) | 0.159 → 0.141 (-11%) | 0.293 → 0.177 (-40%) | 11.13 → 11.04 (-1%) | 44 → 53 (+19%) |
+| Tower defense | 58.9 → 59.4 (+1%) | 0.18 → 0.17 (-4%) | 0.066 → 0.059 (-9%) | 0.252 → 0.231 (-8%) | 14.03 → 13.97 | 66 → 60 (-8%) |
+| Galcon | 58.6 → 58.7 | 0.58 → 0.59 (+1%) | 0.203 → 0.149 (-26%) | 0.309 → 0.298 (-3%) | 14.44 → 14.51 | 44 → 46 (+4%) |
+| Stress test | 36.8 → 38.2 (+4%) | 1.54 → 1.57 (+2%) | 0.418 → 0.361 (-14%) | 2.236 → 1.841 (-18%) | 23.58 → 23.12 (-2%) | 89 → 91 (+3%) |
+| AlgoGame | 51.2 → 52.5 (+2%) | 1.36 → 1.44 (+5%) | 2.189 → 2.073 (-5%) | 0.722 → 0.702 (-3%) | 15.26 → 15.21 | 94 → 79 (-15%) |
+| Light Room | 37.8 → 38.6 (+2%) | 2.43 → 2.20 (-9%) | 0.786 → 0.708 (-10%) | 0.600 → 0.577 (-4%) | 23.99 → 23.74 (-1%) | 272 → 252 (-8%) |
+
+## 9e132ab — Shade Light Room's letters from the G-buffer
 
 Light Room's logo letters join the deferred G-buffer and take their shadows and occlusion from the surface buffer, as the room and the objects do (phase 3 of `docs/3D_TRANSITION.md`).
 

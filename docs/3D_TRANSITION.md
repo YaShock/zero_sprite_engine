@@ -7,6 +7,7 @@ This document looks at how well Zero Sprite Engine suits 3D procedural games, wh
 - **Today the engine is 2D:** it draws one generated fragment shader per screen-space quad, ordered by layer. 3D is possible on top of it, as Light Room shows, but Light Room brings its own 3D renderer to do it: camera, projection, culling, draw order, shadows and reflections, part of the demo's ~5,400 lines.
 - **What works now:** small, enclosed scenes with tens of separate objects. **What doesn't:** terrain, large or interpenetrating objects, many objects, gameplay that needs to know where surfaces are, and running well on integrated GPUs. Light Room takes 2.8 ms of GPU time per frame on an RTX 3070 Laptop GPU but 29.5 ms per frame on an Intel Iris Xe (see the "Merge AlgoGame and Light Room" entry in `CHANGELOG.md`).
 - **The main blockers are engine design, not the graphics API:** there's no 3D scene model, no depth buffer, objects can't see each other, the look language is 2D, and there are no meshes. Vulkan (or OpenGL 4.5) adds the compute shaders and large buffers that the fixes need.
+- **NME, a 3D-only sister engine, is being merged in** as the engine's 3D world renderer (terrain, forests, scene files, compute visibility, physical sky and lights): its code builds here and its demos run on the engine's window, device and frame (steps 1 and 2 of "Merging NME"); the later steps put 2D over it and share shaders and materials.
 - **One engine for 2D and 3D is feasible** with a shared core and two scene front ends. "Equally well" is realistic for this engine's niche, procedural visuals described in math, not as a general-purpose 3D engine.
 
 ## How 3D works today
@@ -231,6 +232,58 @@ Next:
 | 4 | Meshing for terrain, compute, CPU evaluation of looks, 3D physics | Several months |
 
 After phase 3, the engine would support small and medium SDF-based 3D games about as well as it supports 2D games today. Phase 4 is what large procedural worlds need.
+
+## Merging NME
+
+NME ("No Mesh Engine", `docs/world/CONCEPT.md`) is a sister engine that branched off a line of ZSE that isn't in this repository: the courtyard and town scenes, on Windows and OpenGL 3.3. It was rebuilt on Vulkan as a 3D-only, fully procedural engine and has gone much further in 3D than this repository: it is most of phase 4 above, and more. Instead of porting its features one at a time, its renderer is merged into this repository as the engine's 3D world renderer, and the two are then unified step by step.
+
+### What NME has
+
+- **A frame of compute passes.** Visibility comes from rasterizing the shapes' box faces and then hitting each shape exactly (box, sphere, capsule, convex hull), with distance bricks for generated objects. Prototypes and instances, up to 16,384 objects.
+- **Scene files** (`scenes/*.json`, NME's `courtyard/`) with named views, reloaded live, and far objects drawn as pictures (impostors) kept in a store on disk.
+- **Shading:** a PBR model written once in GLSL (`src/shared/shade/shade.glsl`, imported by the Slang shaders), a physical sky and atmosphere (baked tables, cached), an eye model with AgX tone mapping.
+- **Lighting:** the sun's shadow map in tiles, point and spot lights with traced shadows, GI from surface cells, ambient occlusion.
+- **Materials and effects:** parametric surfaces (setts, stones, planks, glass…), rooms, fire, sparks, smoke, fog and mist, lens flare; an FSR-like temporal upscaler.
+- **Large worlds:** 16 km of terrain (heights as triangles in rings), forests, grass, the world streamed in pieces (`docs/world/LARGE_TERRAIN.md`, `FOREST.md`, `GRASS.md`, `WORLD_IN_PIECES.md`).
+- **Game parts:** a walker, a gyrocopter, goblins, a maze, a portal, a breakable wall and its debris, CPU queries of the world, sound (miniaudio), films (ffmpeg), controllers.
+- About 30,000 lines of Odin, 12,000 of Slang and 2,600 of shared GLSL.
+
+### What this repository has that NME lacks
+
+The 2D engine and its demos; the look language (`vfx`), look scripts and the editor; the shader manifest; the profiler's zone tree, overlay and JSON reports; `benchmark.py` with autoplay, fixed steps, `ZSE_SHOT` and the changelog's measurements; GPU choice by kind; and Light Room's quad-based 3D (depth layers, temporal anti-aliasing, the scene grid, deferred shading).
+
+### Where the two overlap
+
+Both open their own window and Vulkan device and read their own input. Both have a profiler, screenshots, a tone map (ZSE's exponential one against NME's eye and AgX), temporal anti-aliasing (ZSE's TAA against NME's upscaler), a 3D camera and 3D lights. Each of these has to end up as one.
+
+### Steps
+
+1. **The code in, building and running with this repository's toolchain.** NME's packages under `src/world/` (its engine layer as `src/world/gpu`), the code it shared with ZSE under `src/shared/`, its scene files under `scenes/`, its demos under `src/demos/town`, `wood` and `terrain` and its tools under `src/tools/`. Odin and Slang come from the flake, the shaders are compiled at startup into a cache, paths count from the repository's root, and town's presets work without the `.bat` files. Measure of success: the same frames as NME's own build.
+2. **One device and one frame.** Rebuild `src/world/gpu` on the engine's Vulkan device (`vk_device.odin`): the world records its passes into the engine's command buffer and its picture becomes a layer the engine composites. One window, one input, one set of timestamps; `ZSE_SHOT`, `ZSE_FIXED_DT`, autoplay and `benchmark.py` for town.
+3. **Shaders through the engine.** Compile Slang in the engine's process (libslang) or keep `slangc`, and check the world's shaders in `editor --check`, as the look library is.
+4. **2D over the world.** The engine's layers and text drawn over the world's picture, the world's depth readable by looks, and one tone map: ZSE's or NME's eye and AgX, chosen by measuring both on Light Room and town.
+5. **Looks and the world's materials.** NME's shared surfaces as `vfx` looks, and `vfx` shapes and looks as world prototypes and materials, so the editor can author both.
+6. **Docs.** A section and a diagram of the world renderer in `ARCHITECTURE.md`; `docs/world/` folded into it where it describes the current code rather than its history.
+7. **Platform clean-up.** The Windows-only parts (the `.bat` scripts, PowerShell lines in debugging code), the Python generators of the shapeshifter houses and of the courtyard, and the AgX lookup tables in `src/world/data`, baked from their formula instead of kept as files.
+8. **Light Room on the world renderer**, if it turns out cheaper there than as quads: the one 3D demo then shows both paths, or only one remains.
+
+### Progress on step 1
+
+- **Toolchain.** The flake's nixpkgs moved to 2026-12-29: Odin dev-2026-12 (dev-2026-07's LLVM 18 crashed compiling town; the only API change for the engine was `stbi.write_png`'s stride), shaderc 2026.1, and `shader-slang` (2026.21; NME pins 2026.23.1) for `slangc`.
+- **Layout.** NME's `src/engine` is `src/world/gpu` (`package gpu`, imported as `eng`), `src/scene` and `src/land` are `src/world/scene` and `src/world/land`, `src/world` stays `src/world`, `shaders/` is `src/world/shaders`, `../shared` is `src/shared` (with the shapeshifter houses' JSON, not their generators), `../courtyard` is `scenes/`, NME's own documents are in `docs/world/`. Imports are relative paths, not collections.
+- **Shaders** (`src/world/gpu/shaders.odin`): `slangc` (`ZSE_SLANGC` names another) compiles each one on first use, and every one at startup, in parallel, into `$XDG_CACHE_HOME/zero_sprite_engine/world/shaders`. A shader is compiled again when its source or anything it includes is newer (slangc's depfile). The variants that `build.bat`, `run_terrain.bat` and `run_wood.bat` compiled with defines are rules in `SHADER_RULES`. A first run compiles 180 shaders in about 11 s. The sky tables and the store of far pictures went to the same cache.
+- **Presets.** `TOWN=<words>` (`src/demos/town/presets.odin`) does what `run_town.bat`'s arguments did, setting only the `NME_*` variables not already set.
+- **Fixes.** Wood bound pipelines it never made when started without `NME_W_TREE` (crashed on Linux's NVIDIA driver). `pack.odin` uses the pointer cases of `runtime.Type_Info` that the new Odin asks for. Wood and terrain's walk take `NME_SHOT` like town.
+- **Frames.** At 1600×900 with `NME_FIXED_DT`, the merged build's frames match NME's own: the maze and street pixel for pixel, the town, the sun on the fire and the candle-lit room as closely as two runs of NME's build match each other (a mean difference of 0.2–0.6 levels, from loading spread over frames by time budgets).
+- **Validation.** The validation layers report three things that NME's own build reports too: a depth image drawn with before its first layout transition, and an R16_UINT image sampled with a linear filter through a shader that declares it R32ui. Step 2 kept the world's own Vulkan code where it records its passes, so they are still there, to be fixed in the world's code.
+
+### Progress on step 2
+
+- **One window and device.** `src/world/gpu` no longer makes a window, instance, device or swapchain: `gpu.init` opens the engine (`zse.init_context`) and takes its window, device and queue (`zse.vulkan_context`). What the world needs of the GPU goes through `InitOptions.device` (`src/engine/vulkan.odin`): `card_lacks` turns down GPUs without it, `device_request` turns on its features and extensions (maintenance4, shader draw parameters, storage image formats, fragment stores, anisotropy, the memory budget; the statistics and shader clock when asked for). The engine's GPU choice (`ZSE_GPU`, `InitOptions.gpu`) now picks the world's GPU too, and it requires a queue family with compute.
+- **One frame.** The engine's `run` is split into `begin_frame`, `end_frame` and `close_context`, which the world's `frame_begin`, `frame_end` and `shutdown` call: the world records its passes into the engine's command buffer (`zse.vulkan_frame`) between them, with the engine's frames in flight, and `frame_end` blits its frame onto the engine's picture layer (`set_layer_picture`, `layer_picture`), which the engine draws with its other layers and presents. The engine's screenshot of a town frame (`ZSE_SHOT`) is identical to the world's own (`NME_SHOT`), and both to NME's build. The existing demos draw the same frames as before (breakout pixel for pixel; Light Room within its own run-to-run variation, which is larger than earlier samples showed: 0.003 to 0.05 levels on average between runs of one build).
+- **One input, timings and settings.** Keys, buttons and the cursor come from the engine's input. Each of the world's passes is a GPU row in the engine's profiler (`gpu_pass`, `<pass> (gpu pass)`), its frame work the `update` zone. `ZSE_FIXED_DT` also sets the world's clock, `ZSE_SHOT`, `ZSE_PROFILE_SECONDS`, `ZSE_GPU` and `ZSE_VALIDATE` work, `NME_FULLSCREEN` fills a monitor through `fill_monitor` (on Wayland too), and `NME_MONITOR` chooses which.
+- **Benchmarks.** Under autoplay town flies by itself over the hills (`hills forest auto`, silent), and `benchmark.py` runs it as `town`, skipping it for checkouts that don't have it.
+- **Left for later steps.** The world still keeps its own query pool beside the engine's (its tools read `on_timings`), its gamepad, cursor capture and scripted keys (`NME_KEYS`), its text pass and its own text report (`NME_PROFILE_SECONDS`). NME's late-start Vsync (`NME_VSYNC=late`) needs the engine's present to wait for each picture and is plain Vsync until then. A world loop doesn't count allocations for the profiler, as `run` does. The world's picture is copied once per frame (a blit of the frame, about as cheap as NME's copy to its swapchain was).
 
 ## Recommended path
 

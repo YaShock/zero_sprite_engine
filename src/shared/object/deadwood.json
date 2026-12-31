@@ -1,0 +1,15 @@
+{
+	"about": "Dead wood on a forest's floor: a fallen trunk (the first), heaps of dry branches (the others). Grown by shared/gen/undergrowth.odin. Lengths in m, colours linear",
+	"seed": 81,
+	"differing": 3,
+	"tall": [1.0, 1.0],
+	"fallen": {"sticks": 34, "long": [0.7, 2.1], "thick": 0.022, "wide": 1.3, "high": 0.95},
+	"stems": {"dark": 0.35},
+	"twig": {"size": 0.1},
+	"colours": {
+		"needles": [0.05, 0.08, 0.03],
+		"through": [0.0, 0.0, 0.0],
+		"bark_low": [0.115, 0.088, 0.066],
+		"bark_high": [0.2, 0.165, 0.13]
+	}
+}

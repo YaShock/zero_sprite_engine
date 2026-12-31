@@ -288,7 +288,7 @@ vk_open_window :: proc(init: InitOptions) {
 		"glfwCreateWindowSurface",
 	)
 
-	pick_device(init.gpu, ODIN_OS == .Windows && !init.gpu_over_os)
+	pick_device(init.gpu, ODIN_OS == .Windows && !init.gpu_over_os, init.device)
 	vk.GetPhysicalDeviceProperties(vkx.physical, &vkx.props)
 	vk.GetPhysicalDeviceMemoryProperties(vkx.physical, &vkx.memory)
 	vkx.device_name = strings.clone(string(cstring(&vkx.props.deviceName[0])))
@@ -314,21 +314,37 @@ vk_open_window :: proc(init: InitOptions) {
 		queueCount       = 1,
 		pQueuePriorities = &priority,
 	}
-	features13 := vk.PhysicalDeviceVulkan13Features {
-		sType            = .PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-		dynamicRendering = true,
-		synchronization2 = true,
+	// The engine's features and extensions, and those code beside it asks for (vulkan.odin)
+	request := DeviceRequest {
+		vulkan13 = {dynamicRendering = true, synchronization2 = true},
+		extensions = make([dynamic]cstring, context.temp_allocator),
 	}
-	device_extensions := []cstring {
+	append(
+		&request.extensions,
 		vk.KHR_SWAPCHAIN_EXTENSION_NAME,
 		vk.KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
+	)
+	if init.device.request != nil {
+		init.device.request(vkx.physical, &request)
 	}
+	request.vulkan13.sType, request.vulkan13.pNext =
+		.PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, request.next
+	request.vulkan12.sType, request.vulkan12.pNext =
+		.PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &request.vulkan13
+	request.vulkan11.sType, request.vulkan11.pNext =
+		.PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &request.vulkan12
+	features := vk.PhysicalDeviceFeatures2 {
+		sType    = .PHYSICAL_DEVICE_FEATURES_2,
+		pNext    = &request.vulkan11,
+		features = request.features,
+	}
+	device_extensions := request.extensions[:]
 	vk_check(
 		vk.CreateDevice(
 			vkx.physical,
 			&vk.DeviceCreateInfo {
 				sType = .DEVICE_CREATE_INFO,
-				pNext = &features13,
+				pNext = &features,
 				queueCreateInfoCount = 1,
 				pQueueCreateInfos = &queue_info,
 				enabledExtensionCount = u32(len(device_extensions)),
@@ -449,7 +465,7 @@ vk_open_window :: proc(init: InitOptions) {
 	// virtual, cpu), else the first in the loader's order if `os_order` (Windows: the order
 	// Windows prefers for the program), else the best kind for `preference`, ties in the
 	// loader's order
-	pick_device :: proc(preference: GpuPreference, os_order: bool) {
+	pick_device :: proc(preference: GpuPreference, os_order: bool, hooks: DeviceHooks) {
 		Candidate :: struct {
 			device: vk.PhysicalDevice,
 			family: u32,
@@ -476,11 +492,14 @@ vk_open_window :: proc(init: InitOptions) {
 			for f, i in family_props {
 				present: b32
 				vk.GetPhysicalDeviceSurfaceSupportKHR(d, u32(i), vkx.surface, &present)
-				if .GRAPHICS in f.queueFlags && present {
+				if f.queueFlags >= {.GRAPHICS, .COMPUTE} && present {
 					name := strings.clone(
 						string(cstring(&props.deviceName[0])),
 						context.temp_allocator,
 					)
+					if !device_will_do(hooks, d, name) {
+						break
+					}
 					append(
 						&candidates,
 						Candidate{d, u32(i), f.timestampValidBits, props.deviceType, name},

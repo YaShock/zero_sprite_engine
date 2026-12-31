@@ -1,0 +1,17 @@
+{
+	"about": "A young birch in a gap of the wood: a thin brown stem, not white yet. The birch's recipe (birch.json) with other sizes. Lengths in m, angles in degrees, colours linear. Shown by nme/run_wood.bat under",
+	"seed": 61,
+	"differing": 3,
+	"tall": [1.8, 4.2],
+	"trunk": {"foot": 0.02, "top": 0.005, "bend": 0.12},
+	"crown": {"begins": 0.16, "whorls_apart": 0.2, "branches": [1, 2], "long": 0.85, "widest": 0.25, "rise": [38.0, 74.0], "upturn": -46.0, "uneven": 0.4, "slim": 0.45},
+	"dead": {"count": 0, "from": 0.1, "long": [0.1, 0.2]},
+	"twig": {"size": 0.55, "apart": 0.2, "aside": 50.0, "roll": 80.0, "hang": 0.35, "shoots": 8, "needle_long": 0.055, "needle_wide": 0.04, "needles_per_m": 0},
+	"leaf": {"long": 0.058, "wide": 0.043, "apart": 0.0135, "tilt": 55.0},
+	"colours": {
+		"needles": [0.056, 0.1, 0.028],
+		"through": [0.054, 0.104, 0.013],
+		"bark_low": [0.1, 0.088, 0.076],
+		"bark_high": [0.56, 0.53, 0.47]
+	}
+}

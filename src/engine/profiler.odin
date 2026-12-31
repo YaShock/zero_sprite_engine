@@ -125,6 +125,8 @@ Profiler :: struct {
 	avg_frame_ms:    f64,
 	// GPU
 	looks:           [dynamic]LookStats, // indexed like shader_cache.entries
+	passes:          [dynamic]LookStats, // GPU passes of code beside the engine (gpu_pass), indexed like pass_names
+	pass_names:      [dynamic]string,
 	avg_gpu_ms:      f64,
 	total_gpu_ms:    f64,
 	gpu_frames:      int,
@@ -346,6 +348,9 @@ discard_warmup :: proc(now: time.Tick) {
 	for &l in profiler.looks {
 		l.total_ms, l.total_draws, l.total_pixels = 0, 0, 0
 	}
+	for &l in profiler.passes {
+		l.total_ms, l.total_draws, l.total_pixels = 0, 0, 0
+	}
 	profiler.total_gpu_ms, profiler.gpu_frames = 0, 0
 	profiler.total_allocs = 0
 	profiler.cpu_sum, profiler.cpu_samples = 0, 0
@@ -383,7 +388,18 @@ read_gpu_results :: proc() {
 			l.frame_draws += 1
 			l.frame_pixels += f64(s.pixels)
 			pixels += f64(s.pixels)
+		} else if pass := -2 - s.shader; pass >= 0 && pass < len(profiler.passes) {
+			l := &profiler.passes[pass]
+			l.frame_ms += ms
+			l.frame_draws += 1
 		}
+	}
+	for &l in profiler.passes {
+		l.avg_ms = math.lerp(l.avg_ms, l.frame_ms, PROFILE_SMOOTHING)
+		l.avg_draws = math.lerp(l.avg_draws, f64(l.frame_draws), PROFILE_SMOOTHING)
+		l.total_ms += l.frame_ms
+		l.total_draws += l.frame_draws
+		l.frame_ms, l.frame_draws = 0, 0
 	}
 	for &l in profiler.looks {
 		l.avg_ms = math.lerp(l.avg_ms, l.frame_ms, PROFILE_SMOOTHING)
@@ -558,7 +574,7 @@ LookRow :: struct {
 look_rows :: proc(session, short: bool) -> []LookRow {
 	rows := make([dynamic]LookRow, context.temp_allocator)
 	frames := f64(max(profiler.gpu_frames, 1))
-	for l, i in profiler.looks {
+	for l, i in all_gpu_rows() {
 		row := LookRow{look_label(i), l.avg_ms, l.avg_draws, l.avg_pixels / 1e6}
 		if session {
 			row = {
@@ -591,8 +607,25 @@ look_rows :: proc(session, short: bool) -> []LookRow {
 	return rows[:]
 }
 
+// The looks' rows and then the passes' (look_label tells them apart by index)
+@(private)
+all_gpu_rows :: proc() -> []LookStats {
+	rows := make(
+		[dynamic]LookStats,
+		0,
+		len(profiler.looks) + len(profiler.passes),
+		context.temp_allocator,
+	)
+	append(&rows, ..profiler.looks[:])
+	append(&rows, ..profiler.passes[:])
+	return rows[:]
+}
+
 @(private)
 look_label :: proc(index: int) -> string {
+	if pass := index - len(profiler.looks); pass >= 0 {
+		return fmt.tprintf("%s (gpu pass)", profiler.pass_names[pass])
+	}
 	label := shader_cache.entries[index].label
 	return label if label != "" else fmt.tprintf("shader %d", index)
 }
