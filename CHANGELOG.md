@@ -10,7 +10,56 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Merge NME's 3D world onto the engine's window and device
+## Compile the 3D world's Slang shaders in the engine's process
+
+Step 3 of "Merging NME" in `docs/3D_TRANSITION.md`: the engine compiles the world's Slang shaders itself, and `editor --check` checks them.
+
+- Engine: `vk_slang.odin` binds Slang's C API (the flake's `shader-slang`, now on the library paths too). `slang_open` makes a global session with GLSL enabled (13 world shaders `import glsl`); `slang_compile` takes a source and slangc's own arguments (`spProcessCommandLineArguments`) and returns the SPIR-V (the target's code: `spGetEntryPointCodeBlob` crashes on a request set up from arguments), the files Slang read and its diagnostics, in memory; `slang_close` destroys the session and, on Linux, trims glibc's arenas (`malloc_trim`), which kept 1.3 of 1.66 GB after 8 sessions closed (46 MB left). Odin links the library only into programs that call it, so the 2D demos don't load it.
+- World: `src/world/gpu/shaders.odin` compiles through it instead of running `slangc` per shader (`slangc` and `ZSE_SLANGC` are gone), with a session per thread and at most `SHADER_THREADS` = 8 threads, since each session holds about 230 MB (on 20 cores: 8 threads 3.9 s and 2.1 GB, 20 threads 3.6 s and 4.7 GB, one 17.8 s). A cold cache compiles 178 shaders in 4.0 s instead of 180 in 11.6 s: a `slangc` process loaded Slang's core module every time (0.2 s of a tiny shader's 0.24 s). The cache key adds Slang's version (a new Slang used to keep stale SPIR-V), and the files a shader read are listed beside it (`<spv>.files`, in place of slangc's depfile). `all_shader_files` lists the sources that only compile with a value (`PARTS=2`) only through their rules, so the ten plain variants that always failed, and a second `wood_tile_draw`, aren't compiled.
+- Editor: `--check` compiles every world shader afresh, in memory, after the look library (`check_shaders`, 178 in about 4 s), and fails with the logs of those that don't compile (a stray line in `lib/halves.slang` failed every shader that includes it).
+- Frames: the SPIR-V is byte for byte slangc's (all 187 files of a cold cache compared), and so are the lists of files read, so the world draws the same frames; town, wood and surface_preview run. Every demo, tool and the editor type-check, also for Windows (linking needs Slang's `slang.lib`).
+- Performance: no demo's drawing changed, and the 2D demos' programs are the same code. The GPU's clock fell through the session (Breakout 0.55 ms in the first old run, 2.23 ms in the last; Light Room 2.03 → 6.40 ms), which is all the GPU column shows. Tower defense's -14% FPS is one new run with 31 hitches; alone, alternately, it came to 58.5/59.2 FPS old and 59.0/59.2 new. Town's startup -32% is mostly the first old run compiling 41 shaders that were stale in the old build's cache (4.4 s with `slangc`); with warm caches the two start alike.
+
+Measured alternately with 7eadd32 in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 81.2 | 11.68 / 21.88 / 42.73 | 23 | 0.56 | 95% | 51 | 0 (36 from manifest in 19–23 ms) |
+| Tower defense | 50.2 | 18.53 / 41.05 / 88.42 | 40 | 0.16 | 92% | 89 | 0 (42 from manifest in 22–29 ms) |
+| Galcon | 55.6 | 17.01 / 28.35 / 50.59 | 7 | 0.64 | 94% | 50 | 0 (29 from manifest in 12–14 ms) |
+| AlgoGame | 50.3 | 19.17 / 30.56 / 62.79 | 8 | 2.04 | 96% | 76 | 0 (24 from manifest in 9 ms) |
+| Light Room | 37.5 | 25.79 / 37.27 / 71.70 | 3 | 3.38 | 98% | 228 | 0 (37 from manifest in 34–40 ms) |
+| Town | 51.0 | 18.89 / 32.14 / 45.71 | 9 | 4.07 | 150% | 6918 | 0 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.30 ms, `brick_look` 0.21 ms; Tower defense: `tree_look` 0.04 ms, `boulder_look` 0.03 ms; Galcon: `space_look` 0.46 ms, `planet_look` 0.16 ms; AlgoGame: `light_splats_look` 0.51 ms, `unless_hidden` 0.45 ms, `jelly_look` 0.32 ms; Light Room: `surface_buffer_look` 0.75 ms, `room_look` 0.53 ms, `object_gbuffer_look` 0.43 ms; Town: `land` 0.90 ms, `scene_shade_land` 0.54 ms, `upscale_blend` 0.49 ms.
+
+Stress test, the average of two runs (slang-old-1, slang-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 13.4 | 23.3 (22.7) | 28.8 (37.9) |
+| 2. animated | 800 | 12.2 | 26.3 (27.7) | 32.4 (33.3) |
+| 3. movers and lights | 1,160 | 8.1 | 27.7 (30.2) | 41.7 (49.2) |
+| 4. spawn churn | 1,160 | 0 | 26.7 (32.7) | 35.5 (56.9) |
+| 5. double load | 1,860 | 19.7 | 33.4 (32.3) | 51.1 (38.7) |
+
+Over the whole run: draw calls per frame 601 → 600 on Vulkan; GPU 2.70 → 1.56 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 73.4 → 81.2 (+11%) | 1.39 → 0.56 (-60%) | 0.129 → 0.132 (+2%) | 0.533 → 0.170 (-68%) | 12.10 → 11.17 (-8%) | 51 → 51 |
+| Tower defense | 58.3 → 50.2 (-14%) | 0.50 → 0.16 (-68%) | 0.056 → 0.067 (+21%) | 0.290 → 0.262 (-10%) | 14.74 → 17.98 (+22%) | 62 → 89 (+45%) |
+| Galcon | 55.9 → 55.6 | 1.56 → 0.64 (-59%) | 0.149 → 0.158 (+6%) | 0.359 → 0.317 (-12%) | 15.56 → 16.03 (+3%) | 44 → 50 (+13%) |
+| Stress test | 34.8 → 36.0 (+4%) | 2.70 → 1.56 (-42%) | 0.347 → 0.355 (+2%) | 1.873 → 1.857 (-1%) | 25.68 → 24.68 (-4%) | 80 → 96 (+19%) |
+| AlgoGame | 48.3 → 50.3 (+4%) | 2.35 → 2.04 (-13%) | 1.975 → 1.987 (+1%) | 0.910 → 0.771 (-15%) | 16.77 → 16.05 (-4%) | 72 → 76 (+5%) |
+| Light Room | 35.8 → 37.5 (+5%) | 4.22 → 3.38 (-20%) | 0.675 → 0.661 (-2%) | 0.661 → 0.581 (-12%) | 25.88 → 24.63 (-5%) | 225 → 228 (+1%) |
+| Town | 50.0 → 51.0 (+2%) | 4.06 → 4.07 | 0.880 → 0.857 (-3%) | 0.086 → 0.083 (-3%) | 18.82 → 18.44 (-2%) | 10220 → 6918 (-32%) |
+
+## 7eadd32 — Merge NME's 3D world onto the engine's window and device
 
 NME ("No Mesh Engine"), the 3D-only engine that branched off an older ZSE, is merged in as the engine's 3D world renderer: steps 1 and 2 of "Merging NME" in `docs/3D_TRANSITION.md`, which lists what is left.
 

@@ -34,7 +34,8 @@
             shaderc
             vulkan-validation-layers
 
-            # The 3D world's shaders (src/world/shaders, Slang), compiled by slangc at startup
+            # The 3D world's shaders (src/world/shaders, Slang), compiled at startup by libslang
+            # (src/engine/vk_slang.odin)
             shader-slang
           ];
 
@@ -51,6 +52,7 @@
           LIBRARY_PATH = "${pkgs.lib.makeLibraryPath [
             pkgs.vulkan-loader
             pkgs.shaderc.lib
+            pkgs.shader-slang
             pkgs.glfw
             pkgs.libX11
             pkgs.libXrandr
@@ -63,6 +65,7 @@
           LD_LIBRARY_PATH = "${pkgs.lib.makeLibraryPath [
             pkgs.vulkan-loader
             pkgs.shaderc.lib
+            pkgs.shader-slang
             pkgs.glfw
             pkgs.libX11
             pkgs.libXrandr

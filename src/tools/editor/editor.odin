@@ -8,10 +8,12 @@ package main
 //
 //     odin run src/tools/editor                  open the editor (on the first preset)
 //     odin run src/tools/editor -- FILE.look     open the editor on a look script
-//     odin run src/tools/editor -- --check       compile every preset and exit (non-zero on errors)
+//     odin run src/tools/editor -- --check       compile the look library, every preset and the
+//                                                3D world's shaders, and exit (non-zero on errors)
 
 import eng "../../engine"
 import fx "../../engine/vfx"
+import world "../../world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:os"
@@ -141,15 +143,15 @@ load_preset_list :: proc() {
 	slice.sort(app.presets[:])
 }
 
-// Checks the shared GLSL library, then compiles every preset, printing errors; true if all of
-// them compile.
+// Checks the shared GLSL library, then compiles every preset and the 3D world's shaders,
+// printing errors; true if all of them compile.
 check_presets :: proc() -> bool {
 	if ok, log := eng.check_glsl_library(); !ok {
 		fmt.eprintf("FAIL glsl library (src/engine/vfx/glsl)\n%s\n", log)
 		return false
 	}
 	fmt.println("ok   glsl library")
-	all_ok := true
+	all_ok := check_world_shaders()
 	for path in app.presets {
 		data, err := os.read_entire_file(path, context.temp_allocator)
 		if err != nil {
@@ -184,6 +186,23 @@ check_presets :: proc() -> bool {
 		eng.delete_material(m)
 	}
 	return all_ok
+}
+
+// Compiles every shader of the 3D world (src/world/shaders, Slang), as the world's programs do,
+// without keeping them
+check_world_shaders :: proc() -> bool {
+	start := time.now()
+	count, failures := world.check_shaders()
+	if failures != "" {
+		fmt.eprintf("FAIL world shaders (src/world/shaders)\n%s", failures)
+		return false
+	}
+	fmt.printfln(
+		"ok   world shaders    %d in %.1f s",
+		count,
+		time.duration_seconds(time.since(start)),
+	)
+	return true
 }
 
 set_owned :: proc(field: ^string, value: string) {

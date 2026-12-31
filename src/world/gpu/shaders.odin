@@ -1,8 +1,9 @@
-// The world's shaders: Slang sources (src/world/shaders) compiled to SPIR-V by slangc (the flake's
-// shader-slang; on the PATH, or ZSE_SLANGC) the first time a program asks for one, and kept in the
-// cache (cache_path("shaders"), under a hash of the source and the options) until the source or
-// a file it includes is newer (slangc's depfile). precompile_shaders compiles every stale one at
-// once on all cores, before the first frame.
+// The world's shaders: Slang sources (src/world/shaders) compiled to SPIR-V by the engine
+// (zse.slang_compile: libslang in this process, given slangc's arguments) the first time a program
+// asks for one, and kept in the cache (cache_path("shaders"), under a hash of the source, the
+// options and Slang's version) until the source or a file it includes is newer (the files Slang
+// read, listed beside it). precompile_shaders compiles every stale one at once on several cores,
+// before the first frame; check_shaders compiles every one there is, for the editor's --check.
 //
 // A program asks for "<name>.spv" (compute) or "<name>.vert.spv" / "<name>.frag.spv" (raster: the
 // entries vs_main and fs_main). The source is shaders/<name>.slang, shaders/raster/<name>.slang
@@ -11,6 +12,7 @@
 // defines they are compiled with (NME's build.bat, run_terrain.bat and run_wood.bat had them).
 package gpu
 
+import zse "../../engine"
 import "core:fmt"
 import "core:hash/xxhash"
 import "core:os"
@@ -87,13 +89,13 @@ cache_path :: proc(sub: string, allocator := context.temp_allocator) -> string {
 // A shader's job: what to compile and where it goes
 @(private)
 Shader_Job :: struct {
-	file:    string, // as asked: <name>.spv, <name>.vert.spv, <name>.frag.spv
-	source:  string,
-	args:    []string, // slangc's, after the source
-	out:     string, // the SPIR-V in the cache
-	depfile: string,
-	log:     string, // slangc's output when it failed
-	ok:      bool,
+	file:   string, // as asked: <name>.spv, <name>.vert.spv, <name>.frag.spv
+	source: string,
+	args:   []string, // slangc's, after the source
+	out:    string, // the SPIR-V in the cache
+	files:  string, // beside it: the files Slang read, one a line
+	log:    string, // Slang's diagnostics when it failed
+	ok:     bool,
 }
 
 @(private)
@@ -154,14 +156,14 @@ shader_job :: proc(file: string) -> (job: Shader_Job) {
 	job.args = args[:]
 	key := xxhash.XXH3_64(
 		transmute([]byte)strings.join(
-			{job.source, strings.join(job.args, " ", context.temp_allocator)},
+			{job.source, strings.join(job.args, " ", context.temp_allocator), zse.slang_version()},
 			"|",
 			context.temp_allocator,
 		),
 	)
 	dir := cache_path("shaders")
 	job.out = fmt.tprintf("%s/%s-%016x.spv", dir, strings.trim_suffix(file, ".spv"), key)
-	job.depfile = fmt.tprintf("%s.d", job.out)
+	job.files = fmt.tprintf("%s.files", job.out)
 	return
 }
 
@@ -170,41 +172,34 @@ shader_job :: proc(file: string) -> (job: Shader_Job) {
 shader_stale :: proc(job: ^Shader_Job) -> bool {
 	made, err := os.modification_time_by_path(job.out)
 	if err != nil do return true
-	deps, derr := os.read_entire_file(job.depfile, context.temp_allocator)
-	if derr != nil do return true
-	// "out: dep dep \\\n dep ...": spaces in paths are written "\ "
-	text := string(deps)
-	if colon := strings.index(text, ": "); colon >= 0 do text = text[colon + 2:]
-	text, _ = strings.replace_all(text, "\\\n", " ", context.temp_allocator)
-	text, _ = strings.replace_all(text, "\\ ", "\x00", context.temp_allocator)
-	for dep in strings.fields(text, context.temp_allocator) {
-		path, _ := strings.replace_all(dep, "\x00", " ", context.temp_allocator)
+	files, ferr := os.read_entire_file(job.files, context.temp_allocator)
+	if ferr != nil do return true
+	for path in strings.split_lines(string(files), context.temp_allocator) {
+		if path == "" do continue
 		t, terr := os.modification_time_by_path(path)
 		if terr != nil || time.diff(made, t) > 0 do return true
 	}
 	return false
 }
 
+// Compiles the job with the thread's Slang session; `keep` writes the SPIR-V and the list of the
+// files read into the cache
 @(private)
-shader_compile :: proc(job: ^Shader_Job) {
-	slangc := env("ZSE_SLANGC")
-	if slangc == "" do slangc = "slangc"
-	cmd := make([dynamic]string, context.temp_allocator)
-	part := fmt.tprintf("%s.%d.part", job.out, os.get_pid())
-	append(&cmd, slangc, job.source)
-	append(&cmd, ..job.args)
-	append(&cmd, "-o", part, "-depfile", job.depfile)
-	state, stdout, stderr, err := os.process_exec({command = cmd[:]}, context.temp_allocator)
-	if err != nil {
-		job.log = fmt.aprintf(
-			"cannot run %s: %v (the flake's shader-slang has it; ZSE_SLANGC names another)",
-			slangc,
-			err,
-		)
+shader_compile :: proc(job: ^Shader_Job, session: ^zse.SlangSession, keep: bool) {
+	out := zse.slang_compile(session, job.source, job.args, context.temp_allocator)
+	if !out.ok {
+		job.log = strings.clone(out.log)
 		return
 	}
-	if !state.success || state.exit_code != 0 {
-		job.log = fmt.aprintf("%s%s", string(stdout), string(stderr))
+	if !keep {
+		job.ok = true
+		return
+	}
+	part := fmt.tprintf("%s.%d.part", job.out, os.get_pid())
+	files := strings.join(out.files, "\n", context.temp_allocator)
+	if os.write_entire_file(part, out.spirv) != nil ||
+	   os.write_entire_file(job.files, transmute([]byte)files) != nil {
+		job.log = fmt.aprintf("cannot write %s", part)
 		os.remove(part)
 		return
 	}
@@ -216,7 +211,9 @@ shader_spirv :: proc(file: string, allocator := context.temp_allocator) -> []byt
 	job := shader_job(file)
 	if shader_stale(&job) {
 		start := time.now()
-		shader_compile(&job)
+		session := zse.slang_open()
+		shader_compile(&job, &session, true)
+		zse.slang_close(&session)
 		if !job.ok do fmt.panicf("shader %s (%s) doesn't compile:\n%s", file, job.source, job.log)
 		if env("NME_SHADER_LOG") == "on" do fmt.printfln("shader %s compiled in %.0f ms", file, time.duration_milliseconds(time.since(start)))
 	}
@@ -225,40 +222,36 @@ shader_spirv :: proc(file: string, allocator := context.temp_allocator) -> []byt
 	return code
 }
 
-// Compiles every stale shader of `files` at once, on all cores (the first start, or after the
-// sources changed); false if any doesn't compile. A failure is kept beside where its SPIR-V would
-// be (<out>.fail, its log; NME_SHADER_LOG=on prints them), as `files` may name variants that
-// compile only with defines; a program that asks for one gets the log from shader_spirv.
-precompile_shaders :: proc(files: []string) -> bool {
-	jobs := make([dynamic]Shader_Job, context.temp_allocator)
-	for f in files {
-		job := shader_job(f)
-		if !shader_stale(&job) do continue
-		// a variant that failed here before (and nobody asked for since): not again until its
-		// source changes
-		if failed, err := os.modification_time_by_path(fmt.tprintf("%s.fail", job.out));
-		   err == nil {
-			if source, serr := os.modification_time_by_path(job.source); serr == nil && time.diff(source, failed) > 0 do continue
-		}
-		append(&jobs, job)
-	}
-	if len(jobs) == 0 do return true
-	start := time.now()
+// At most this many threads compile at once: each holds a Slang session of about 230 MB, and
+// more than 8 save little (all 178 shaders on 20 cores: 17.8 s on one thread, 3.9 s on 8 with
+// 2.1 GB, 3.6 s on 20 with 4.7 GB)
+@(private)
+SHADER_THREADS :: 8
+
+// Compiles the jobs on up to SHADER_THREADS cores, each thread with its own Slang session (they
+// aren't thread-safe); `keep` as in shader_compile. Returns how many failed.
+@(private)
+shader_compile_all :: proc(jobs: []Shader_Job, keep: bool) -> (failed: int) {
+	if len(jobs) == 0 do return
 	Shared :: struct {
 		jobs: []Shader_Job,
 		next: int,
+		keep: bool,
 	}
-	shared := Shared{jobs[:], 0}
+	shared := Shared{jobs, 0, keep}
 	worker :: proc(t: ^thread.Thread) {
 		s := (^Shared)(t.data)
+		session := zse.slang_open()
+		defer zse.slang_close(&session)
 		for {
 			i := sync.atomic_add(&s.next, 1)
 			if i >= len(s.jobs) do return
-			shader_compile(&s.jobs[i])
+			shader_compile(&s.jobs[i], &session, s.keep)
+			free_all(context.temp_allocator)
 		}
 	}
 	threads := make([dynamic]^thread.Thread, context.temp_allocator)
-	for _ in 0 ..< max(1, min(os.get_processor_core_count(), len(jobs))) {
+	for _ in 0 ..< max(1, min(os.get_processor_core_count(), SHADER_THREADS, len(jobs))) {
 		t := thread.create(worker)
 		t.data = &shared
 		thread.start(t)
@@ -268,12 +261,32 @@ precompile_shaders :: proc(files: []string) -> bool {
 		thread.join(t)
 		thread.destroy(t)
 	}
-	failed := 0
-	for &j in jobs {
-		if !j.ok {
-			_ = os.write_entire_file(fmt.tprintf("%s.fail", j.out), transmute([]byte)j.log)
-			failed += 1
+	for j in jobs do if !j.ok do failed += 1
+	return
+}
+
+// Compiles every stale shader of `files` at once, on several cores (the first start, or after the
+// sources changed); false if any doesn't compile. A failure is kept beside where its SPIR-V would
+// be (<out>.fail, its log; NME_SHADER_LOG=on prints them), and a program that asks for the
+// shader gets the log from shader_spirv.
+precompile_shaders :: proc(files: []string) -> bool {
+	jobs := make([dynamic]Shader_Job, context.temp_allocator)
+	for f in files {
+		job := shader_job(f)
+		if !shader_stale(&job) do continue
+		// one that failed here before (and nobody asked for since): not again until its source
+		// changes
+		if failed, err := os.modification_time_by_path(fmt.tprintf("%s.fail", job.out));
+		   err == nil {
+			if source, serr := os.modification_time_by_path(job.source); serr == nil && time.diff(source, failed) > 0 do continue
 		}
+		append(&jobs, job)
+	}
+	if len(jobs) == 0 do return true
+	start := time.now()
+	failed := shader_compile_all(jobs[:], true)
+	for &j in jobs {
+		if !j.ok do _ = os.write_entire_file(fmt.tprintf("%s.fail", j.out), transmute([]byte)j.log)
 	}
 	fmt.printfln(
 		"shaders: %d compiled in %.1f s",
@@ -281,13 +294,29 @@ precompile_shaders :: proc(files: []string) -> bool {
 		time.duration_seconds(time.since(start)),
 	)
 	if failed > 0 && env("NME_SHADER_LOG") == "on" {
-		for &j in jobs do if !j.ok do fmt.eprintfln("shader %s (%s) doesn't compile on its own:\n%s", j.file, j.source, j.log)
+		for &j in jobs do if !j.ok do fmt.eprintfln("shader %s (%s) doesn't compile:\n%s", j.file, j.source, j.log)
 	}
 	return failed == 0
 }
 
+// Compiles every world shader there is (all_shader_files) afresh, keeping nothing: how many
+// there are, and the names, sources and logs of those that don't compile (in the temporary
+// allocator; empty if all do)
+check_shaders :: proc() -> (count: int, failures: string) {
+	files := all_shader_files()
+	jobs := make([]Shader_Job, len(files), context.temp_allocator)
+	for f, i in files do jobs[i] = shader_job(f)
+	shader_compile_all(jobs, false)
+	b := strings.builder_make(context.temp_allocator)
+	for j in jobs {
+		if !j.ok do fmt.sbprintf(&b, "%s (%s):\n%s\n", j.file, j.source, j.log)
+	}
+	return len(jobs), strings.to_string(b)
+}
+
 // Every world shader there is a source for: each compute source as <name>.spv and each raster
-// one as both stages, under the names SHADER_RULES and the folders give them
+// one as both stages, under the names SHADER_RULES and the folders give them. A source that a
+// rule compiles with a value (PARTS=2) is listed only through its rules: it needs one.
 all_shader_files :: proc() -> []string {
 	files := make([dynamic]string, context.temp_allocator)
 	list :: proc(files: ^[dynamic]string, dir, prefix: string, raster: bool) {
@@ -298,6 +327,7 @@ all_shader_files :: proc() -> []string {
 		if err != nil do return
 		for e in entries {
 			if e.type == .Directory || filepath.ext(e.name) != ".slang" do continue
+			if needs_value(fmt.tprintf("%s%s", dir == "" ? "" : fmt.tprintf("%s/", dir), e.name)) do continue
 			name := fmt.tprintf("%s%s", prefix, strings.trim_suffix(e.name, ".slang"))
 			kind := source_kind(e.fullpath)
 			if kind == .Raster || (raster && kind != .Library) {
@@ -320,6 +350,16 @@ all_shader_files :: proc() -> []string {
 		}
 	}
 	return files[:]
+}
+
+// Whether a rule compiles `source` (under SHADER_SOURCE_DIR) with a define that has a value
+@(private)
+needs_value :: proc(source: string) -> bool {
+	for r in SHADER_RULES {
+		if r.source != source do continue
+		for d in r.defines do if strings.contains(d, "=") do return true
+	}
+	return false
 }
 
 @(private)
