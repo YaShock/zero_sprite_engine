@@ -10,7 +10,16 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Make vfx looks' 3D shapes objects of the 3D world
+## Describe the 3D world renderer in the architecture document
+
+Step 6 of "Merging NME" in `docs/3D_TRANSITION.md`: the docs.
+
+- `docs/ARCHITECTURE.md` has a section "6. The 3D world" with a diagram of its frame (`docs/diagrams/5-world-frame.svg`): the scene (prototypes and instances, shapes and materials, what goes to the GPU, the bricks, the CPU's queries), a frame of `world.draw` pass by pass, the shadows from maps, cost following size and the world's engine layer. "Where each step lives" has rows for the world.
+- `docs/world/` stays as NME wrote it, as history; each design document opens with a note pointing to section 6, and the README's layout, repository and build sections (NME's standalone setup) are replaced by a short "Now" section that maps NME's paths onto the engine's.
+- `CLAUDE.md` and `docs/3D_TRANSITION.md` point to the new section.
+- Performance: not measured, since only documents changed.
+
+## 46b1b73 — Make vfx looks' 3D shapes objects of the 3D world
 
 Part 3 of step 5 of "Merging NME" in `docs/3D_TRANSITION.md`: shapes as world objects.
 

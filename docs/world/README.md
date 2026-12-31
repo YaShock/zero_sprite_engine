@@ -2,66 +2,11 @@
 
 The 3D-native, fully procedural sister of ZSE. Concept: [CONCEPT.md](CONCEPT.md).
 
-## Layout
+## Now
 
-| Path | What |
-|---|---|
-| `src/engine/gpu.odin` | Vulkan 1.3 base: GLFW window, device, swapchain, frames in flight, timestamp queries |
-| `src/engine/resources.odin` | images, buffers (device addresses), compute programs (one descriptor set + push constants), barriers |
-| `src/engine/raster.odin` | raster programs (vertex + fragment, dynamic rendering, reversed depth): only for drawing shapes' box faces as the places to meet them exactly |
-| `src/engine/frame.odin` | frame loop (compute → blit → present), pass timers, benchmark report, fixed clock, PNG shots |
-| `src/demos/first` | S0a test: one compute pass sphere-traces a test scene |
-| `src/scene/sun_lists.odin` | which instances a shadow ray can meet, by the cell of a grid across the sun it starts in (built on the CPU at the start; `scene_shadow`) |
-| `src/world/lights.odin`, `shaders/scene_lights*.slang`, `shaders/lib/lights.slang`, `shaders/lib/lights_trace.slang` | E3: point and spot lights (Blender's units), glowing objects' own lights (panels for thin ones), their shadow rays: half-resolution samples, 2x2 blocks settled from them, the rest traced from a list |
-| `src/scene/groups.odin` | E2: the instances in at most 64 groups (a box round each), which the GI's rays, probe placement and AO test first |
-| `src/world` | E1/E2: the world a program drives (`world.odin`), CPU queries (`query.odin`), breakable boxes (`breakable.odin`), debris (`debris.odin`), the GI (`gi.odin`) |
-| `src/scene/bricks.odin` | S0c: each prototype's grid of cells and distance bricks, built on the GPU at the start (`shaders/brick_mark.slang`, `brick_fill.slang`) |
-| `shaders/lib/*.slang` | shared shader code: `scene.slang` (layouts, shape distances), `hit.slang` (the exact ray–shape test), `march.slang` (the march), `light.slang` (S0d: the shading model shared with ZSE, `../shared/shade/shade.glsl`, through Slang's `import glsl`); included, not compiled alone |
-| `shaders/raster/*.slang` | raster programs, entries `vs_main` and `fs_main`, compiled to `build/shaders/<name>.vert.spv` / `.frag.spv` |
-| `src/scene` | the benchmark scene file (`../courtyard/*.json`) as prototypes (shapes in their own frame) and instances; `gpu.odin` packs them into storage buffers (layouts mirrored in the shaders) |
-| `src/demos/town` | S0b: the scene on the GPU, drawn by the check view; `NME_SCENE`, `NME_VIEW`, `NME_SHOTS=<dir>`, `NME_SIZE=1600x900` |
-| `../shared` | packages shared with ZSE: `shape` (the scene shape type), `gen` (the house generator; E2: `fracture.odin`, the breakable wall's cells as `fracture.py` cuts them), `shade` (the shading model: `shade.glsl` for the shaders, `sky.odin` for the sky's parameters and SH light); collection `shared:` |
-| `shaders/*.slang` | compute shaders, compiled to `build/shaders/*.spv` by `build.bat` |
-| `tools/slang` | the Slang compiler, pinned at v2026.23.1 (official Windows x86_64 zip from GitHub shader-slang/slang, sha256 88957ecb…2eca43); upgrade only on purpose, with a picture check |
+NME is merged into Zero Sprite Engine as its 3D world renderer (`docs/3D_TRANSITION.md`, "Merging NME"). How it works now, with a diagram of its frame and where each part lives, is section 6 of [`../ARCHITECTURE.md`](../ARCHITECTURE.md). How to build and run its demos is in the repository's `CLAUDE.md`, and the settings (`NME_*`) are listed at the top of `src/demos/town/main.odin`.
 
-The frame is compute only: passes write storage images, and `frame_end` blits the last one to the swapchain (scaled if sizes differ). Each `compute_run` writes a GPU timestamp named after its program.
-
-## Repository (2026-12-19)
-
-Git since 2026-12-19; GitHub: HanayakaGames/nme (private). The repository's root is the folder
-above this one (`zero_sprite_engine-main`), which also holds other projects: only `nme/`,
-`../shared` (packages shared with ZSE) and `../courtyard`'s scene files with the house parameters
-they load (`house/fit/house2*.json`) are in it (the root's `.gitignore` lists them). Not in it, to
-set up after a clone:
-- `tools/slang`: the Slang compiler, unpacked there (pinned version below);
-- the Odin compiler at the path in `build.bat`.
-Left out as made by runs: `build/`, `debug/`, `profiles/`, `data/sky/` (the sky tables' cache, baked
-again on the first run). `shelved/` stays as the older backup copies; from now on git's history
-keeps the versions.
-
-## Build and run
-
-```
-build.bat [demo]     (builds shaders + a demo: first (default), town)
-build\first.exe
-```
-
-Environment switches:
-
-| Variable | Meaning |
-|---|---|
-| `NME_VSYNC=on`, `late` | Vsync; `late` (2026-12-31, `run_town.bat tv`, `engine/pace.odin`): 60 frames a second, each begun as late as can be to be ready for the next refresh. At a real 60 Hz (GTX 1070, 1440p, flying over the forest): 14.5 ms from the input to the screen, 3 refreshes missed in 16 s |
-| `NME_FULLSCREEN=on` | full screen at the monitor's resolution (benchmarks) |
-| `NME_VSYNC=on` | FIFO present; default is IMMEDIATE (uncapped) |
-| `NME_PROFILE_SECONDS=10`, `NME_PROFILE_WARMUP=2` | benchmark; report printed and saved in `profiles/`, with the card's memory the engine takes, the RAM and the disk (`src/engine/usage.odin`) |
-| `NME_CARD="memory=1000 uniform=16384 texels=65536"` | a smaller card than the one there, for tests: megabytes, bytes in a uniform block, entries in a table (`src/engine/card.odin`) |
-| `NME_STORE=off` or `=<MB>` | the store of finished things on the disk (`data/store`, `src/engine/store.odin`): not used, or how much it may hold (512) |
-| `NME_FIXED_DT=0.016667` | fixed clock, repeatable frames |
-| `NME_SHOT=file.png`, `NME_SHOT_FRAMES=30` | save that frame and quit |
-| `NME_VALIDATE=on` | Khronos validation layer, if installed |
-| `NME_SHADER_STATS=on` | print the driver's statistics of each compute program (register count etc.; `VK_KHR_pipeline_executable_properties`) |
-
-The town demo's own switches are listed at the top of `src/demos/town/main.odin` (`NME_RENDER=exact`, `NME_VOXEL`, `NME_SHADOW=off`, `NME_EXACT=off`, `NME_PRIMARY=march`, `NME_STATS=camera|shadow`, `NME_TONEMAP=linear`, `NME_SUN=off`, `NME_SKY=off`, ...).
+This file and the design documents beside it are kept as they were written: NME's development log from its first step (S0) on, with what was tried, measured and decided, and paths as they were then. `src/engine` is now `src/world/gpu`, `src/scene` is `src/world/scene`, `shaders` is `src/world/shaders`, `../shared` is `src/shared` and `../courtyard` is `scenes`. The build files (`build.bat`, `run_*.bat`) are gone: shaders compile at startup, and town's presets are `TOWN=`.
 
 ## Hardware notes (GTX 1070, driver 581.80)
 

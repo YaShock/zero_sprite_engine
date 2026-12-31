@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 1032 502" width="1032" height="502" role="img" aria-label="A frame of the 3D world: on the CPU the scene is loaded once into prototypes and instances, and each frame the moved shapes, the lights and the camera go to the GPU; the shadow maps of the sun and the lamps are built on the CPU, and queries use the same shapes. On the GPU the boxes of the placed shapes, the land, far pictures and bodies are rasterized only to find which shape each pixel shows; scene_resolve meets it exactly and looks up the shadows in the maps, writing the visibility buffer; the surfaces pass writes the materials, GI and fog add light and air, scene_shade lights each pixel, eye_apply applies exposure and AgX, the upscaler builds the frame over time, and frame_end copies it onto the engine's picture layer 0, under the engine's own layers.">
+<style>
+  .bg { fill: #f3f4f1; }
+  .box { fill: #ffffff; stroke: #cdd2d4; stroke-width: 1.2; }
+  .box-gpu { fill: #ffffff; stroke: #2c5a84; stroke-width: 1.2; }
+  .box-hot { fill: #f6e2cf; stroke: #b55309; stroke-width: 1.4; }
+  .lane-cpu { fill: #e7e9e3; opacity: 0.55; }
+  .lane-gpu { fill: #dce8f2; }
+  .t-title { font-family: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif; font-weight: 600; font-size: 15px; fill: #1c2229; }
+  .t-sub { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12px; fill: #5a636e; }
+  .t-code { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; fill: #1c2229; }
+  .t-code-hot { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; fill: #b55309; font-weight: 500; }
+  .t-label { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 11.5px; fill: #5a636e; }
+  .t-label-hot { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 11.5px; fill: #b55309; font-weight: 500; }
+  .t-lane { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 11px; letter-spacing: 0.08em; fill: #5a636e; }
+  .t-lane-gpu { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 11px; letter-spacing: 0.08em; fill: #2c5a84; }
+  .t-cell { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 10.5px; fill: #1c2229; }
+  .t-idx, .t-idx text { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 10px; fill: #5a636e; }
+  .ln { stroke: #5a636e; stroke-width: 1.3; fill: none; }
+  .ln-hot { stroke: #b55309; stroke-width: 1.6; fill: none; }
+  .ln-gpu { stroke: #2c5a84; stroke-width: 1.4; fill: none; }
+  .ln-dash { stroke-dasharray: 5 4; }
+  .ah { fill: #5a636e; }
+  .ah-hot { fill: #b55309; }
+  .ah-gpu { fill: #2c5a84; }
+  .cell-head { fill: #e7e9e3; stroke: #cdd2d4; }
+  .cell-param { fill: #f6e2cf; stroke: #b55309; stroke-width: 0.8; }
+  .cell-pad { fill: none; stroke: #cdd2d4; stroke-dasharray: 3 3; }
+  .node { fill: #ffffff; stroke: #cdd2d4; stroke-width: 1.2; }
+  .node-param { fill: #f6e2cf; stroke: #b55309; stroke-width: 1.3; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #14181d; }
+    .box { fill: #1b2027; stroke: #353c45; stroke-width: 1.2; }
+    .box-gpu { fill: #1b2027; stroke: #8fbbe3; stroke-width: 1.2; }
+    .box-hot { fill: #3a2a1c; stroke: #f0943f; stroke-width: 1.4; }
+    .lane-cpu { fill: #212730; opacity: 0.55; }
+    .lane-gpu { fill: #182a3a; }
+    .t-title { font-family: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif; font-weight: 600; font-size: 15px; fill: #e3e6e9; }
+    .t-sub { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12px; fill: #9aa3ad; }
+    .t-code { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; fill: #e3e6e9; }
+    .t-code-hot { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; fill: #f0943f; font-weight: 500; }
+    .t-label { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 11.5px; fill: #9aa3ad; }
+    .t-label-hot { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 11.5px; fill: #f0943f; font-weight: 500; }
+    .t-lane { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 11px; letter-spacing: 0.08em; fill: #9aa3ad; }
+    .t-lane-gpu { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 11px; letter-spacing: 0.08em; fill: #8fbbe3; }
+    .t-cell { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 10.5px; fill: #e3e6e9; }
+    .t-idx, .t-idx text { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 10px; fill: #9aa3ad; }
+    .ln { stroke: #9aa3ad; stroke-width: 1.3; fill: none; }
+    .ln-hot { stroke: #f0943f; stroke-width: 1.6; fill: none; }
+    .ln-gpu { stroke: #8fbbe3; stroke-width: 1.4; fill: none; }
+    .ah { fill: #9aa3ad; }
+    .ah-hot { fill: #f0943f; }
+    .ah-gpu { fill: #8fbbe3; }
+    .cell-head { fill: #212730; stroke: #353c45; }
+    .cell-param { fill: #3a2a1c; stroke: #f0943f; stroke-width: 0.8; }
+    .cell-pad { fill: none; stroke: #353c45; stroke-dasharray: 3 3; }
+    .node { fill: #1b2027; stroke: #353c45; stroke-width: 1.2; }
+    .node-param { fill: #3a2a1c; stroke: #f0943f; stroke-width: 1.3; }
+  }
+</style>
+<rect class="bg" x="-16" y="-16" width="1032" height="502" rx="12"/>
+<g>
+  <defs>
+    <marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah"/></marker>
+    <marker id="f5-h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah-hot"/></marker>
+    <marker id="f5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah-gpu"/></marker>
+  </defs>
+  <rect class="lane-cpu" x="0" y="0" width="1000" height="150" rx="10"/>
+  <text class="t-lane" x="20" y="24">CPU · WORLD.OPEN ONCE, WORLD.DRAW EACH FRAME</text>
+  <rect class="lane-gpu" x="0" y="200" width="1000" height="270" rx="10"/>
+  <text class="t-lane-gpu" x="460" y="224">GPU · COMPUTE PASSES; RASTER ONLY TO FIND WHERE RAYS MEET SHAPES</text>
+  <rect class="box" x="20" y="40" width="220" height="96" rx="8"/>
+  <text class="t-title" x="34" y="64">scene</text>
+  <text class="t-sub" x="34" y="86">load: prototypes (shapes in</text>
+  <text class="t-sub" x="34" y="104">their frame) and instances;</text>
+  <text class="t-sub" x="34" y="122">houses made once, stored</text>
+  <rect class="box" x="260" y="40" width="220" height="96" rx="8"/>
+  <text class="t-title" x="274" y="64">each frame</text>
+  <text class="t-sub" x="274" y="86">moved shapes flushed;</text>
+  <text class="t-sub" x="274" y="104">lights_pack: 32 for the view;</text>
+  <text class="t-sub" x="274" y="122">the camera, jittered</text>
+  <rect class="box-hot" x="500" y="40" width="240" height="96" rx="8"/>
+  <text class="t-title" x="514" y="64">shadow maps</text>
+  <text class="t-sub" x="514" y="86">shape map: the sun's grid,</text>
+  <text class="t-sub" x="514" y="104">tiles made round the viewer;</text>
+  <text class="t-sub" x="514" y="122">a map for each lamp</text>
+  <rect class="box" x="760" y="40" width="220" height="96" rx="8"/>
+  <text class="t-title" x="774" y="64">queries</text>
+  <text class="t-sub" x="774" y="86">query.odin: distance, ray,</text>
+  <text class="t-sub" x="774" y="104">overlap, on grids of the</text>
+  <text class="t-sub" x="774" y="122">same shapes (walker, debris)</text>
+  <rect class="box" x="20" y="240" width="190" height="96" rx="8"/>
+  <text class="t-title" x="34" y="264">visibility</text>
+  <text class="t-sub" x="34" y="286">boxes of placed shapes,</text>
+  <text class="t-sub" x="34" y="304">land, pictures, bodies</text>
+  <text class="t-code" x="34" y="322">raster/outline.slang</text>
+  <rect class="box-gpu" x="240" y="240" width="190" height="96" rx="8"/>
+  <text class="t-title" x="254" y="264">scene_resolve</text>
+  <text class="t-sub" x="254" y="286">each pixel's shape met</text>
+  <text class="t-sub" x="254" y="304">exactly; sun and lamps</text>
+  <text class="t-sub" x="254" y="322">from their maps</text>
+  <rect class="box" x="460" y="240" width="150" height="96" rx="8"/>
+  <text class="t-title" x="474" y="264">vis buffer</text>
+  <text class="t-sub" x="474" y="286">distance, object,</text>
+  <text class="t-sub" x="474" y="304">material, normal,</text>
+  <text class="t-sub" x="474" y="322">sun hidden</text>
+  <rect class="box" x="640" y="240" width="170" height="96" rx="8"/>
+  <text class="t-title" x="654" y="264">surfaces</text>
+  <text class="t-sub" x="654" y="286">scene_faces, glass,</text>
+  <text class="t-sub" x="654" y="304">scene_faces_look</text>
+  <text class="t-sub" x="654" y="322">→ faces</text>
+  <rect class="box" x="840" y="240" width="140" height="96" rx="8"/>
+  <text class="t-title" x="854" y="264">light and air</text>
+  <text class="t-sub" x="854" y="286">GI surface cells,</text>
+  <text class="t-sub" x="854" y="304">gather; fires, fog</text>
+  <rect class="box-gpu" x="800" y="360" width="180" height="96" rx="8"/>
+  <text class="t-title" x="814" y="384">scene_shade</text>
+  <text class="t-sub" x="814" y="406">shared shading model:</text>
+  <text class="t-sub" x="814" y="424">sun, sky, lights, GI</text>
+  <text class="t-sub" x="814" y="442">→ light, physical units</text>
+  <rect class="box" x="590" y="360" width="180" height="96" rx="8"/>
+  <text class="t-title" x="604" y="384">eye_apply</text>
+  <text class="t-sub" x="604" y="406">exposure at 0.18,</text>
+  <text class="t-sub" x="604" y="424">AgX, night step, sRGB</text>
+  <rect class="box" x="380" y="360" width="180" height="96" rx="8"/>
+  <text class="t-title" x="394" y="384">upscaler</text>
+  <text class="t-sub" x="394" y="406">drawn smaller, built</text>
+  <text class="t-sub" x="394" y="424">up over the frames</text>
+  <rect class="box-hot" x="20" y="360" width="330" height="96" rx="8"/>
+  <text class="t-title" x="34" y="384">frame_end</text>
+  <text class="t-sub" x="34" y="406">blit onto the engine's picture layer 0</text>
+  <text class="t-sub" x="34" y="424">(and its depth); the engine's layers</text>
+  <text class="t-sub" x="34" y="442">drawn over it, then present</text>
+  <polyline class="ln" points="370,136 370,168 115,168 115,236" marker-end="url(#f5-a)"/>
+  <text class="t-label" x="128" y="186">camera, moved shapes, lights</text>
+  <polyline class="ln-hot" points="620,136 620,184 335,184 335,236" marker-end="url(#f5-h)"/>
+  <text class="t-label-hot" x="632" y="180">entries of whole shapes</text>
+  <line class="ln-gpu" x1="210" y1="288" x2="236" y2="288" marker-end="url(#f5-g)"/>
+  <line class="ln-gpu" x1="430" y1="288" x2="456" y2="288" marker-end="url(#f5-g)"/>
+  <line class="ln-gpu" x1="610" y1="288" x2="636" y2="288" marker-end="url(#f5-g)"/>
+  <line class="ln-gpu" x1="810" y1="288" x2="836" y2="288" marker-end="url(#f5-g)"/>
+  <line class="ln-gpu" x1="910" y1="336" x2="910" y2="356" marker-end="url(#f5-g)"/>
+  <line class="ln-gpu" x1="800" y1="408" x2="774" y2="408" marker-end="url(#f5-g)"/>
+  <line class="ln-gpu" x1="590" y1="408" x2="564" y2="408" marker-end="url(#f5-g)"/>
+  <line class="ln-gpu" x1="380" y1="408" x2="354" y2="408" marker-end="url(#f5-g)"/>
+</g>
+</svg>

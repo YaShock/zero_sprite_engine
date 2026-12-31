@@ -1,5 +1,7 @@
 # The world in pieces: design and test plan
 
+> NME's design document, kept as written, with its measurements and history; paths are NME's (`docs/world/README.md`, "Now"). How the world renderer works now: section 6 of [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
+
 Status (2026-12-28): **stages 1 to 3 built, the first four steps of stage 4 (§4.9, §4.10) and stage 5 (§4.11); left: kinds that come and go (stage 4, step 5), and the user's flight (test 6).** E7 step 6 (CONCEPT.md §7.2). It takes in step 3 (only what changed is written) and the first two
 to-dos of §7.3 (read the card's limits and memory, and keep to them).
 

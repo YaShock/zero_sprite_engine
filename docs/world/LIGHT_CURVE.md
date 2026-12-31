@@ -1,5 +1,7 @@
 # NME's light curve: the design case (2026-12-15)
 
+> NME's design document, kept as written, with its measurements and history; paths are NME's (`docs/world/README.md`, "Now"). How the world renderer works now: section 6 of [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
+
 What turns the scene's light (physical units) into the 8-bit frame, why each layer is the one
 chosen, and why they fit together. The drawing: `light_curve_scheme.svg`. The to-do and the build
 log: `README.md`, "To-do: back to the measured night curve".

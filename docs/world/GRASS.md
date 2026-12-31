@@ -1,5 +1,7 @@
 # Grass and what else grows underfoot
 
+> NME's design document, kept as written, with its measurements and history; paths are NME's (`docs/world/README.md`, "Now"). How the world renderer works now: section 6 of [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
+
 Status (2026-12-30): **the combined grass, drawn from one map, is approved** ("Put it into the hills") **and stands in the hills** (`run_town.bat hills forest`), in place of the first grass and its tufts; approved there too. Preview: `run_wood.bat soft`.
 The user's aims: cover rare-wood patches ("dents") and larger openings; be extra careful with cost, **cheaper than trees on the same patch**; perhaps later stand in for some of the forest's undergrowth.
 

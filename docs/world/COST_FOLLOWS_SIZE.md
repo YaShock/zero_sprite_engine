@@ -1,5 +1,7 @@
 # Cost follows size: design and test plan
 
+> NME's design document, kept as written, with its measurements and history; paths are NME's (`docs/world/README.md`, "Now"). How the world renderer works now: section 6 of [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
+
 Status (2026-12-27): **stages 1 to 4 done: House2's pictures are in the engine and fade in**; stage 7: on by default (F1: "Far houses
 from pictures"; `NME_PICTURES=off`). **Stage 6 built**: House3 and the ten-house wall have pictures too
 (`run_town.bat mixed`). **Stage 5 built**: shapes that can't be seen are skipped, the

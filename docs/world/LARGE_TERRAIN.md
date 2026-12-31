@@ -1,5 +1,7 @@
 # Large terrain: design and test plan
 
+> NME's design document, kept as written, with its measurements and history; paths are NME's (`docs/world/README.md`, "Now"). How the world renderer works now: section 6 of [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
+
 Status (2026-12-27): **stage 1 done: the ground is drawn as triangles made from the heights (way C, 4.4), follows the walker and can change while playing (stage 1b). Stage 2 done: it is in the engine (`run_town.bat hills`; section 4.11). Stage 3 done: the hills' shadow (`hills low`; 4.12). Stage 4 done: the ground's surface (4.13), look approved by the user. Stage 5 built: the light of hidden sky and sunlit hills, and mist in the valleys (4.14; `hills mist`), look to be judged by the user, mist off elsewhere.** E7 step 4 (CONCEPT.md §7.2). The user: "Before building those [hills, mountains, the sea, roads,
 forests], we need to have a large terrain capability and optimization."
 

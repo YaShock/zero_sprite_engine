@@ -12,9 +12,9 @@ This document follows that path from game code to the GPU. The diagrams are SVG 
 | `src/engine` | The runtime: frame loop (`engine.odin`), entities and layers (`entity.odin`), materials and the shader cache (`material.odin`), batching (`batching.odin`), scene lights, the shader manifest and the profiler; the renderer boundary (`gfx.odin`, `gpu.odin`), plain 2D drawing for tools (`draw2d.odin`) and input (`window.odin`), carried out with Vulkan (`vk_*.odin`), see section 5; its basic types and color helpers (`types.odin`). |
 | `src/demos/*` | Games. Each is a `package main` with its colors, its looks (compositions of `fx.*` calls) and its game logic. |
 | `src/tools/editor` | Entity editor: look scripts with a live preview and parameter sliders, and an orbit camera for looks that read the camera; also the 3D world's face surfaces (their JSON), shown on a box as the world draws them. |
-| `src/world`, `src/shared` | The 3D world renderer merged from NME (`docs/3D_TRANSITION.md`, "Merging NME"): scene files, compute passes in Slang (`src/world/shaders`), terrain, forests, lights and sky, on the engine's device through `src/world/gpu` (NME's engine layer, now built on `vulkan.odin`); `src/shared` holds the shading model, shapes, generators and surfaces it reads. Its demos are `src/demos/town`, `wood` and `terrain`; its own documents are in `docs/world/`. |
+| `src/world`, `src/shared` | The 3D world renderer merged from NME (`docs/3D_TRANSITION.md`, "Merging NME"): scene files, compute passes in Slang (`src/world/shaders`), terrain, forests, lights and sky, on the engine's device through `src/world/gpu` (NME's engine layer, now built on `vulkan.odin`); `src/shared` holds the shading model, shapes, generators and surfaces it reads. Its demos are `src/demos/town`, `wood` and `terrain`; section 6 describes it, and its design documents and development log are in `docs/world/`. |
 
-The world renderer draws on the engine's window and device but not through looks: it records its own compute passes into the engine's frame and copies its picture onto a picture layer (see "Code beside the engine" below). A section on its passes comes with a later step of the merge.
+The world renderer draws on the engine's window and device but not through looks: it records its own compute passes into the engine's frame and copies its picture onto a picture layer (section 6, and "Code beside the engine" below).
 
 The engine keeps one global scene: `add_entity`, `set_param`, `run` and the rest act on it.
 
@@ -128,6 +128,68 @@ The renderer (`vk_window.odin`, `vk_device.odin`, `vk_draw.odin`, `vk_shaderc.od
 - **Pipelines** are made the first time a shader is drawn with a blend mode into an 8-bit or half-float target, with or without depth, through a pipeline cache saved on disk.
 - **Depth.** An image gets a depth image (32-bit float) the first time a depth layer draws into it; clearing the image clears it too. Draws of a depth layer restart dynamic rendering with it attached; a look with `vfx.depth` tests and writes it, any other draw is tested at z = 0, which always passes.
 
+## 6. The 3D world
+
+The world renderer (`src/world`, merged from NME, "No Mesh Engine") draws whole 3D scenes without meshes or triangles of content. Every object is made of shapes that rays meet exactly: boxes, spheres, capsules, convex shapes (a box cut by planes), goblins' bodies (bones melted together) and vfx looks' shapes. The frame is compute passes in Slang (`src/world/shaders`). It runs on the engine's window, device and frame but not through looks. A program (town, wood, terrain) opens a world with `world.open` and then, each frame, calls `gpu.frame_begin`, `world.draw` and `gpu.frame_end`. The world records its passes into the engine's command buffer, and `frame_end` copies its picture onto the engine's picture layer 0, under the engine's own layers.
+
+![A frame of the 3D world: the CPU loads the scene into prototypes and instances once, and each frame sends the moved shapes, the lights and the camera; it builds the shadow maps of the sun and the lamps. On the GPU the shapes' boxes are rasterized to find which shape each pixel shows, scene_resolve meets it exactly and reads the shadows from the maps into the visibility buffer, then come the surfaces, GI and fog, scene_shade, the eye and the upscaler, and frame_end hands the picture to the engine](diagrams/5-world-frame.svg)
+
+### The scene
+
+- **Prototypes and instances** (`scene/scene.odin`). A scene file (`scenes/*.json`; paths in it count from the file) names boxes, props, houses, lights, fires, the sun, the sky, fog, the ground or a land, and a forest. `scene.load` turns it into prototypes (shapes in their own frame) and instances (a prototype placed and turned). Every house with the same parameters is generated once (`src/shared/gen`, `scene/houses.odin`) and placed as often as the file names it, so 18 identical houses are one prototype of about 1,000 shapes. A finished house is kept in a store on disk (`gpu/store.odin`, keyed by its file, its seed and the code that lays it) and read back in milliseconds. Prototype 0 is the world itself: the file's boxes and props, in world coordinates.
+- **Shapes and materials.** A shape (`src/shared/shape`) has a kind, a center, half sizes, a rotation, a rounding and a material. Materials are blocks in one buffer, two each (color and roughness; metal, specular reflectance and emission), followed by a face surface's numbers (planks, setts, stones…, `src/shared/surface`) or a look's slots (section 2). The shared shading model (`src/shared/shade/shade.glsl`, Godot 4.6's: Burley diffuse, GGX) is GLSL that the Slang shaders include through `import glsl`.
+- **On the GPU** (`scene/gpu.odin`, mirrored in `shaders/lib/scene.slang`): the shapes, the convex shapes' planes, the instances and the materials. The instances sit in one table with a tree of boxes over them (`scene/objects.odin`), which a ray that looks for objects walks without a stack (GI, ambient occlusion, the lights' rays, glass). At startup each prototype gets a grid of cells (`scene/bricks.odin`, `brick_mark.slang`, `brick_fill.slang`). A cell a surface may cross lists the shapes near it, so a ray there meets them exactly, and an empty cell knows how far the nearest surface is, so a ray skips it. Instances share their prototype's grid.
+- **On the CPU** the same shapes answer the game's questions (`query.odin`): the distance to the nearest solid shape, the first shape along a ray, the objects in a box. They use a tree of the objects' boxes and a grid per kind of object in its own frame. The walker, debris and picking use them.
+
+### A frame
+
+`world.draw` does the following, in this order:
+
+1. **CPU.** What moved (swaying trees, goblins, rotors, what the program moved) is written to the GPU (`flush`). The lights that matter most for the view go into one block (`lights_pack`, up to 32: lamps, fires, glowing objects). The camera goes to the passes, moved by a part of a pixel under the upscaler (`upscale_begin`), and, unjittered, into the engine's camera slot 0 for the looks over the world.
+2. **Visibility.** Raster finds which shape each pixel shows; it never draws content. `unseen.slang` first leaves out every placed shape nothing of whose box can show. It runs two rounds: the shapes seen in the last frames, then the rest against the depth those left. The land's triangles go first (`raster/land.slang`). Then `raster/outline.slang` draws the front faces of each remaining shape's box. Each fragment meets its shape exactly along its pixel's ray and writes that hit's depth, never nearer than the box face, so the GPU still rejects hidden fragments early. The nearest shape wins the depth test and leaves its (instance, shape) in an id image. Far objects drawn from pictures (`raster/picture.slang`) and goblins' bodies (`raster/figure.slang`) draw into the same image, and the forest's trees are drawn after. `scene_resolve` then meets each pixel's shape again exactly and writes the visibility buffer: per pixel the distance, the object, the material, the shape, how much of the sun is hidden, and the normal. The sun's shadow comes from the shape map, without rays, and which lamps see the pixel comes from the lamps' maps (below). With `NME_PRIMARY=march` the camera's rays march through the bricks instead (`instance_tiles`, `scene_march`), and shadows are rays too (`scene_shadow` with sun lists, `scene_lights*`).
+3. **Surfaces.** `scene_faces` computes the face surfaces of every pixel that has one into `faces`: albedo, roughness, the normal bent by the relief, and how much sun the relief lets in. `scene_faces_rock` and `scene_faces_stone` do the same for rock and field stone, and `scene_glass` for what is seen through window panes. `scene_faces_look` writes the looks worn as materials, and the far pictures' near pixels are blended in.
+4. **Light and air.**
+   - **Fires:** the flames are glowing volumes marched at half resolution (`fire_march`).
+   - **Fog:** the haze near the eye is a grid of cells in the view, each lit by the sun through its shadow (`fog_grid`), and the lights' glow carries their shadows (`fog_lights`).
+   - **Land:** the land adds its air and the mist in its valleys.
+   - **Bounced light (GI):** kept on the objects themselves, in surface cells (`gi.odin`, `lib/gi_cells.slang`). These are squares of each instance's faces in its own frame, held in a hash table. Cells seen lately trace a few rays a frame (`gi_cells`), and settled ones sleep; a ray's hit reads the cell it lands on, which gives the bounce. `gi_gather` reads them back at a quarter of the resolution each way and `gi_filter` smooths them along each surface. The cells stay put as the eye moves, so moving adds no noise.
+5. **Shading.** `scene_shade` (`scene_shade_gi` with GI) lights the visibility buffer: the shared shading model, the sun or the moon, the sky's light from tables of a physical sky (`src/shared/shade`, cached on disk), the lights, the GI, the meadow's grass and the fog. Its result is an image of the light in physical units. Smoke, the gyrocopter's rotors and the fires' sparks are drawn over it.
+6. **The eye.**
+   - **Picture:** `eye_apply` meters the picture, puts its adapting luminance at 0.18, forms the picture with Blender's AgX (the curve the engine's tone map shares, `agx_table`) and retargets it for a display at night (Wanat and Mantiuk's step: darker, less colorful, as the eye sees it), then writes sRGB.
+   - **Upscaler:** the scene is drawn smaller than the frame and built up over the frames (`upscale_prepare`, `upscale_blend`; FSR 3.1 fitted to the world). The last frame's shapes, distances and lights tell which history to keep. Without the upscaler, a smaller view is stretched.
+   - **Flare and depth:** a lens flare is drawn when the sun is in view. `depth_frame` writes each pixel's distance for the engine when a program asks (`share_depth`).
+7. **Hand-over.** `frame_end` blits the frame onto the engine's picture layer, along with its depth when shared. The engine draws its layers over it (looks with depth on `LOOKS_LAYER`, text on `TEXT_LAYER`) and presents.
+
+### Shadows from maps
+
+The sun's and the lamps' shadows on the camera's pixels come from maps of whole shapes, not from rays (`scene/shape_map.odin`, `scene/lamp_maps.odin`).
+
+- **The sun's map** is a grid across the light. Each texel is either empty (lit), closed below a height (dark), or a list of the shapes over part of it. Shapes are kept as planes in the map's frame, so a ray towards the sun runs along one axis, and each plane costs one multiply-add (a box's faces in pairs, a convex shape's own planes, a sphere's or capsule's end points and radius, a look's shape by its box and frame, traced within its span).
+- **Tiles.** The grid is cut into tiles of 64 × 64 texels in 8 levels round the viewer. Each level has twice the texel of the one before and reaches twice as far, from 10 cm at level 0. New tiles are made on other threads as the viewer moves, and what moves gets a list of its own each frame.
+- **Lamps.** Each lamp has an octahedral map round it, its texels listing the shapes nearest first.
+
+`scene_resolve` reads both maps, so the shadows are exact, and the texel's size affects only speed.
+
+### Cost follows size
+
+- **Far objects.** An object of many shapes (a house, 500 shapes or more) is drawn far away as one box wearing pictures of it (`pictures.odin`, `scene/pictures.odin`, `lib/picture.slang`). A picture is taken from 64 directions: each square holds its color, roughness, facing, depth and coverage. The pictures are made from the shapes when the world opens (rays on the CPU, surfaces painted on the GPU by `picture_paint.odin`) and kept in a store (`picture_store.odin`). The box takes over once a picture's squares are no larger than a pixel, fading in over a distance (`raster/fade.slang`). Its shadow, its bounced light and the game's queries stay those of its shapes.
+- **Near objects:** `unseen` skips the shapes nothing can see.
+- **Land** (`land.odin`, `src/world/land`). Rings of 1,024 × 1,024 height points follow the eye, each twice as wide as the last. The heights come from a recipe, with changes (craters, levelled places) laid over it wherever points are made. The rings are drawn as triangles into the id image and met by the walker and the queries. The land has its own shadow, surface (`src/shared/surface/land.glsl`), sky light and mist.
+- **Forest** (`forest.odin`). A rule on the GPU says where trees stand (`lib/forest_rule.slang`), so no tree is listed on the CPU. The same trees are drawn three ways by their size in the picture: near ones from their own twigs, branches and trunk (`src/shared/gen/pine.odin`), middle ones as one square each wearing that pine's picture, and far ones as a raised layer of the land.
+- **Grass** (`grass.odin`). Every pixel follows its ray down into one map of a 6.4 m piece of meadow, with real blades drawn near the eye.
+
+### Its engine layer
+
+`src/world/gpu` (imported as `eng` in the world) wraps the engine's device for the world:
+
+- images, buffers and compute programs (`resources.odin`, one descriptor set and push constants each) and raster programs (`raster.odin`, reversed depth, for the shapes' boxes);
+- timestamps, shown in the engine's profiler as `<pass> (gpu pass)`;
+- the card's limits, which `NME_CARD` can lower for tests (`card.odin`);
+- the store (`store.odin`);
+- the shaders (`shaders.odin`): compiled by the engine's libslang into a cache, the variants with defines in `SHADER_RULES`, and the includes generated from the scene's looks and looks' shapes (`generated_folder`, `set_shapes_folder`).
+
+NME's own documents in [`world/`](world/) give each part's design, the alternatives measured against it and its history. For the forests that's `FOREST.md`, for the land `LARGE_TERRAIN.md`, for far objects and skipped shapes `COST_FOLLOWS_SIZE.md`, for what the GPU keeps `WORLD_IN_PIECES.md`, for the eye `LIGHT_CURVE.md`, for the grass `GRASS.md`, and the development log is `README.md`. Their file paths are NME's (`src/engine` is now `src/world/gpu`, `src/scene` is `src/world/scene`, `shaders` is `src/world/shaders`, `../shared` is `src/shared`, `../courtyard` is `scenes`).
+
 ## Around the draw path
 
 - **Scene lights** (`lights.odin`): up to 8 point or directional lights and an ambient color, read by looks built with `lit_scene`, and the 3D lights (`set_lights_3d`, up to 32 positions in the world with a reach, a color and an intensity), which `point_lights`, `capsule_shadows` and `haze_lights` read through `vfx.lights_3d`. Both go to the shaders once per frame in the frame block, so no entity carries them in its parameters.
@@ -157,6 +219,12 @@ The renderer (`vk_window.odin`, `vk_device.odin`, `vk_draw.odin`, `vk_shaderc.od
 | Lights | `lights.odin`, `vk_draw.odin`, `vfx/node.odin` | `add_light`, `light_uniforms`, `set_lights_3d`, `frame_block`; `vfx.lit_scene`, `vfx.lights_3d` |
 | Drawing | `material.odin`, `gpu.odin`, `vk_draw.odin` | `add_instance` builds records and calls; `submit_draws`, `draw_instances` (`vk_draw_instances`) |
 | Code beside the engine | `vulkan.odin`, `engine.odin`, `vk_slang.odin` | `DeviceHooks`, `vulkan_frame`, `set_layer_picture`, `layer_picture`, `layer_picture_depth`, `gpu_pass`; `begin_frame`, `end_frame`, `close_context`; `slang_open`, `slang_compile`, `slang_close` |
+| The world's frame | `src/world/world.odin`, `src/world/gpu/frame.odin` | `open`, `open_scene`, `draw`, `close`; `frame_begin`, `frame_end` |
+| The world's scene | `src/world/scene/scene.odin`, `gpu.odin`, `objects.odin`, `bricks.odin`, `houses.odin`, `src/world/shaders/lib/scene.slang` | `load`, `upload`, `shape_pack`, `instances_pack` |
+| The world's visibility | `src/world/unseen.odin`, `world.odin`, `src/world/shaders/raster/outline.slang`, `scene_resolve.slang` | `shapes_draw`, `placed_sort`; `shape_hit` in `shaders/lib/hit.slang` |
+| The world's shadows and light | `src/world/scene/shape_map.odin`, `lamp_maps.odin`, `src/world/lights.odin`, `gi.odin`, `src/world/shaders/lib/shape_map.slang`, `lib/lamp_maps.slang`, `scene_shade.slang` | `shape_map_dark`, `lamp_dark` (Slang); `lights_pack`; `gi_frame` |
+| The world's eye | `src/world/world.odin`, `display.odin`, `upscale.odin`, `src/world/shaders/eye_apply.slang` | `exposure_apply`, `upscale_begin`, `upscale_end` |
+| The world's shaders | `src/world/gpu/shaders.odin` | `shader_job`, `SHADER_RULES`, `precompile_shaders`, `generated_folder`, `set_shapes_folder`, `check_shaders` |
 | Renderer | `gfx.odin`, `window.odin`, `draw2d.odin`, `vk_device.odin` | The `gfx_*` procedures and what they call; frames, images and presenting |
 | GLSL library | `vfx/glsl/`, `vfx/glsl_vk.odin` | `header.glsl` (`u_p`), `vertex.glsl`, `vertex_instanced.glsl`, `prelude.glsl`, `shape.glsl`; their Vulkan forms (`*_vk.glsl`, `vulkan_sources`); `library.glsl` and `LIBRARY_GLSL` (the world's face surfaces, `src/shared/surface/faces.glsl`); `world.glsl` (looks as the world's materials and shapes, `world_source`) |
 
