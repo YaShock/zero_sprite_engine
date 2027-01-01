@@ -8,8 +8,9 @@
 package main
 
 import eng "../../engine"
-import "../../engine/world/gpu"
+import nw "../../engine/world"
 import "../../engine/world/land"
+import "../../engine/world/shaders"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -44,8 +45,7 @@ forest_main :: proc(mode: string) {
 	a.size = {2560, 1440} if walking else FULL
 	a.samples = 4 if walking else 1
 	a.haze = 1
-	gpu.init(
-		&a.g,
+	nw.init(
 		{
 			title = "NME forest test",
 			width = 1280,
@@ -54,15 +54,15 @@ forest_main :: proc(mode: string) {
 			vsync = walking,
 		},
 	)
-	defer gpu.shutdown(&a.g)
-	g, l := &a.g, &a.land
-	image :: proc(g: ^gpu.Gpu, w, h: u32) -> (i: eng.Image) {
+	defer nw.shutdown()
+	l := &a.land
+	image :: proc(w, h: u32) -> (i: eng.Image) {
 		i = eng.image_create(w, h, .R32_SFLOAT, {.STORAGE, .COLOR_ATTACHMENT})
 		eng.image_general(&i)
 		return
 	}
-	a.found = image(g, a.size.x, a.size.y)
-	a.hides = image(g, (a.size.x + 7) / 8, (a.size.y + 7) / 8)
+	a.found = image(a.size.x, a.size.y)
+	a.hides = image((a.size.x + 7) / 8, (a.size.y + 7) / 8)
 	a.depth = eng.image_create(a.size.x, a.size.y, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT})
 	a.frame = eng.image_create(a.size.x, a.size.y, .R8G8B8A8_UNORM, {.STORAGE, .TRANSFER_SRC})
 	a.tiles = eng.buffer_create(1 << 21, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
@@ -71,7 +71,7 @@ forest_main :: proc(mode: string) {
 		32,
 		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC},
 	)
-	a.text = eng.add_text_grid(gpu.TEXT_LAYER, rows = 4)
+	a.text = eng.add_text_grid(nw.TEXT_LAYER, rows = 4)
 	fo.canopy = eng.image_create(land.N, land.RINGS * land.N, .R32_UINT, {.STORAGE, .SAMPLED})
 	eng.image_general(&fo.canopy)
 	fo.mean = eng.image_create(64, 8, .R32G32B32A32_SFLOAT, {.STORAGE})
@@ -81,45 +81,45 @@ forest_main :: proc(mode: string) {
 	fo.list = eng.buffer_create(16 << 20, {.STORAGE_BUFFER})
 	l.over = F_TOP
 	spots := forest_views()
-	land_make(g, l, {spots[0].eye.x, spots[0].eye.z})
+	land_make(l, {spots[0].eye.x, spots[0].eye.z})
 	S :: size_of(Live_Push)
 	h := eng.Sampled{&l.image, eng.sampler_create()}
 	c := eng.Sampled{&fo.canopy, h.sampler}
-	a.grid = gpu.raster_create(
+	a.grid = shaders.raster_create(
 		"terrain_forest_grid",
 		[]eng.Binding{h, c, eng.Texels{&a.tiles, .R32G32B32A32_SINT}},
 		S,
 		.R32_SFLOAT,
 		.D32_SFLOAT,
 	)
-	a.hide = gpu.compute_create("terrain_live_hide", []eng.Binding{h, &a.found, &a.hides}, S)
-	a.shade = gpu.compute_create(
+	a.hide = shaders.compute_create("terrain_live_hide", []eng.Binding{h, &a.found, &a.hides}, S)
+	a.shade = shaders.compute_create(
 		"terrain_forest_shade",
 		[]eng.Binding{h, c, &a.found, &a.frame, &a.sums, &fo.mean, &fo.places},
 		S,
 	)
-	fo.place = gpu.compute_create("terrain_forest_place", []eng.Binding{h, &fo.places}, S)
-	fo.make_ = gpu.compute_create("terrain_forest_make", []eng.Binding{h, &fo.canopy}, S)
-	fo.seen = gpu.compute_create(
+	fo.place = shaders.compute_create("terrain_forest_place", []eng.Binding{h, &fo.places}, S)
+	fo.make_ = shaders.compute_create("terrain_forest_make", []eng.Binding{h, &fo.canopy}, S)
+	fo.seen = shaders.compute_create(
 		"terrain_forest_seen",
 		[]eng.Binding{h, &a.hides, &a.args, &fo.list},
 		S,
 	)
-	fo.trees = gpu.raster_create(
+	fo.trees = shaders.raster_create(
 		"terrain_forest_trees",
 		[]eng.Binding{h, &fo.list},
 		S,
 		.R32_SFLOAT,
 		.D32_SFLOAT,
 	)
-	fo.mean_pass = gpu.compute_create("terrain_forest_mean", []eng.Binding{h, &fo.mean}, S)
+	fo.mean_pass = shaders.compute_create("terrain_forest_mean", []eng.Binding{h, &fo.mean}, S)
 	fo.begins, fo.wide, fo.edges = 2, 1, true
 	for k in 0 ..< 40 { 	// how deep one sees into the forest
-		if !gpu.frame_begin(g, &a.frame) do return
+		if !nw.frame_begin(&a.frame) do return
 		p := live_push(a, spots[0])
 		p.more.x = i32(k)
 		eng.compute_run(&fo.mean_pass, 64, 8, &p)
-		gpu.frame_end(g, &a.frame)
+		nw.frame_end(&a.frame)
 	}
 	land_settle(a, spots[0].eye)
 	if walking do forest_walk(a, spots[:])
@@ -222,7 +222,7 @@ push_of :: proc(a: ^Live, v: View) -> (p: Live_Push) {
 // The layer's points for where the rings have moved to
 @(private = "file")
 layer_make :: proc(a: ^Live, v: View) {
-	g, l, fo := &a.g, &a.land, &forest
+	l, fo := &a.land, &forest
 	N :: land.N
 	strip :: proc(a: ^Live, v: View, r: int, lo, hi: [2]int) {
 		p := push_of(a, v)
@@ -270,7 +270,7 @@ layer_make :: proc(a: ^Live, v: View) {
 }
 
 forest_draw :: proc(a: ^Live, v: View) {
-	g, fo := &a.g, &forest
+	fo := &forest
 	p := push_of(a, v)
 	tiles := make([dynamic][4]i32, 0, 8192, context.temp_allocator)
 	aspect := f32(a.size.x) / f32(a.size.y)
@@ -357,7 +357,7 @@ forest_draw :: proc(a: ^Live, v: View) {
 // ---------------------------------------------------------------- the walk
 
 forest_walk :: proc(a: ^Live, spots: []View) {
-	g, l, fo := &a.g, &a.land, &forest
+	l, fo := &a.land, &forest
 	eye: [3]f32
 	yaw, pitch: f32
 	fly, by_itself := false, false
@@ -370,9 +370,9 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 	}
 	stand(spots[0], &eye, &yaw, &pitch)
 	last := time.tick_now()
-	auto, n := gpu.env("NME_T_AUTO") != "", 0
+	auto, n := eng.env("NME_T_AUTO") != "", 0
 	eng.capture_mouse(true)
-	for gpu.frame_begin(g, &a.frame) {
+	for nw.frame_begin(&a.frame) {
 		dt := min(f32(time.duration_seconds(time.tick_since(last))), 0.05)
 		last = time.tick_now()
 		n += 1
@@ -410,7 +410,7 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 		if move != {} do eye += linalg.normalize(move) * ((f32(100) if fast else 25) if fly else (f32(6) if fast else 3)) * dt
 		if by_itself do eye += level * 50 * dt
 		eye.x, eye.z = clamp(eye.x, -12000, 12000), clamp(eye.z, -12000, 12000)
-		land_frame(g, l, {eye.x, eye.z}, dt)
+		land_frame(l, {eye.x, eye.z}, dt)
 		ground := land_height(l, {eye.x, eye.z}) + 1.6
 		if by_itself {
 			most := ground
@@ -447,7 +447,7 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 			fmt.tprintf("GPU %.1f ms (4 samples a pixel; no upscaler here)", eng.passes_ms()),
 		)
 		eng.show_text_grid(&a.text)
-		gpu.frame_end(g, &a.frame)
+		nw.frame_end(&a.frame)
 		if eng.key_pressed(.F12) || auto && n % 240 == 0 {
 			os.make_directory_all("debug/terrain")
 			shot += 1
@@ -470,7 +470,7 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 // ---------------------------------------------------------------- the test
 
 forest_test :: proc(a: ^Live, spots: []View) {
-	g, fo := &a.g, &forest
+	fo := &forest
 	os.make_directory_all("debug/terrain")
 	Try :: struct {
 		name:              string,
@@ -496,18 +496,18 @@ forest_test :: proc(a: ^Live, spots: []View) {
 		for t in tries {
 			fo.way, fo.begins, fo.wide, fo.soft = t.way, t.begins, t.wide, t.soft
 			a.samples = 4
-			if !gpu.frame_begin(g, &a.frame) do return
+			if !nw.frame_begin(&a.frame) do return
 			forest_draw(a, v)
-			gpu.frame_end(g, &a.frame)
+			nw.frame_end(&a.frame)
 			eng.image_save(&a.frame, fmt.tprintf("debug/terrain/forest_%s_%s.png", v.name, t.name))
-			if gpu.env("NME_T_SHORT") != "" do continue
+			if eng.env("NME_T_SHORT") != "" do continue
 			a.samples = 1
 			eng.pass_sums_clear(&sums)
 			for n in 0 ..< 200 {
-				if !gpu.frame_begin(g, &a.frame) do return
+				if !nw.frame_begin(&a.frame) do return
 				if n >= 60 do eng.pass_sums_add(&sums)
 				forest_draw(a, v)
-				gpu.frame_end(g, &a.frame)
+				nw.frame_end(&a.frame)
 				free_all(context.temp_allocator)
 			}
 			fmt.printf("  %-6s", t.name)

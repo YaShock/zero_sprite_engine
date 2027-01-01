@@ -9,8 +9,8 @@ import "core:math"
 import "core:math/linalg"
 import "core:slice"
 import "core:time"
-import "gpu"
 import "scene"
+import "shaders"
 
 PICTURE_SHAPES :: 500 // fewer: they cost less than they show
 PICTURE_ACROSS :: 16 // m: anything longer or wider is cut into pieces no larger, each with its own pictures
@@ -155,23 +155,22 @@ pictures_set :: proc(w: ^World, on: bool) {
 		return
 	}
 	pictures_fit(w, &tiles, &depths, &squares)
-	g := w.g
-	device :: proc(g: ^gpu.Gpu, data: []byte) -> eng.Buffer {
+	device :: proc(data: []byte) -> eng.Buffer {
 		b := eng.buffer_create(len(data), {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
 		eng.buffer_upload(&b, data)
 		return b
 	}
 	p.views, p.tiles, p.depths, p.squares =
-		device(g, slice.to_bytes(views[:])),
-		device(g, slice.to_bytes(tiles[:])),
-		device(g, slice.to_bytes(depths[:])),
-		device(g, slice.to_bytes(squares[:]))
+		device(slice.to_bytes(views[:])),
+		device(slice.to_bytes(tiles[:])),
+		device(slice.to_bytes(depths[:])),
+		device(slice.to_bytes(squares[:]))
 	p.list = eng.buffer_create(
 		PICTURE_ROWS * size_of(Far_Row),
 		{.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST},
 	)
 	binds := picture_binds(w)
-	p.draw = gpu.raster_create(
+	p.draw = shaders.raster_create(
 		"picture",
 		append_to([]eng.Binding{eng.Table{&w.bricks.top, &w.gs.instances}}, binds[:4]),
 		size_of(Push),
@@ -243,14 +242,14 @@ pictures_fit :: proc(
 // The fading shapes' list, with the draw lists' room (room.odin: made again when that changes)
 @(private)
 pictures_room :: proc(w: ^World) {
-	p, g := &w.pictures, w.g
+	p := &w.pictures
 	if len(p.kinds) == 0 do return
 	if p.fade.pipeline != 0 {
 		eng.program_destroy(&p.fade)
 		eng.buffer_destroy(&p.fading)
 	}
 	p.fading = eng.buffer_create(w.placed_room * 8, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
-	p.fade = gpu.raster_create(
+	p.fade = shaders.raster_create(
 		"fade",
 		[]eng.Binding {
 			eng.Table{&w.bricks.top, &w.gs.instances},
@@ -315,7 +314,7 @@ picture_resolve_make :: proc(w: ^World) {
 	if !p.made || len(p.kinds) == 0 do return
 	if p.resolve.pipeline != 0 do eng.program_destroy(&p.resolve)
 	more := picture_binds(w)
-	p.resolve = gpu.compute_create(
+	p.resolve = shaders.compute_create(
 		"scene_resolve_forest_far" if w.forest.on else "scene_resolve_land_far" if w.land.on else "scene_resolve_far",
 		forest_binds(
 			w,
@@ -330,7 +329,7 @@ picture_resolve_make :: proc(w: ^World) {
 	)
 	if p.blend.pipeline != 0 do eng.program_destroy(&p.blend)
 	m := &w.shape_map
-	p.blend = gpu.compute_create(
+	p.blend = shaders.compute_create(
 		"scene_faces_near",
 		[]eng.Binding {
 			&w.vis,

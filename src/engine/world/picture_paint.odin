@@ -6,8 +6,8 @@ package world
 import eng ".."
 import "core:math/linalg"
 import "core:sync"
-import "gpu"
 import "scene"
+import "shaders"
 
 @(private = "file")
 AWAY :: 8000 // m: the camera so far off that its rays are as good as parallel (1 cm over a house, put back onto the surface)
@@ -29,7 +29,7 @@ Picture_Desk :: struct {
 
 @(private)
 desk_open :: proc(w: ^World, p: ^Picture_Desk) {
-	g, gs := w.g, &w.gs
+	gs := &w.gs
 	p.vis = eng.buffer_create(PIXELS * 16, {.STORAGE_BUFFER}, host = true, cached = true)
 	p.faces = eng.buffer_create(PIXELS * 16, {.STORAGE_BUFFER}, host = true, cached = true)
 	p.list = eng.buffer_create((8 + PIXELS) * 4, {.STORAGE_BUFFER}, host = true, cached = true)
@@ -42,14 +42,13 @@ desk_open :: proc(w: ^World, p: ^Picture_Desk) {
 		eng.Texels{&gs.planes, .R32G32B32A32_SFLOAT},
 		&p.list,
 	}
-	p.faces_pass = gpu.compute_create("scene_faces", reads, size_of(Push))
-	if w.stone_pass.pipeline != 0 do p.stone_pass = gpu.compute_create("scene_faces_stone", []eng.Binding{reads[0], reads[1], reads[2], reads[3], reads[4], reads[5], &p.list}, size_of(Push))
-	if w.look_pass.pipeline != 0 do p.look_pass = gpu.compute_create("scene_faces_look", reads[:6], size_of(Push), w.looks_folder)
+	p.faces_pass = shaders.compute_create("scene_faces", reads, size_of(Push))
+	if w.stone_pass.pipeline != 0 do p.stone_pass = shaders.compute_create("scene_faces_stone", []eng.Binding{reads[0], reads[1], reads[2], reads[3], reads[4], reads[5], &p.list}, size_of(Push))
+	if w.look_pass.pipeline != 0 do p.look_pass = shaders.compute_create("scene_faces_look", reads[:6], size_of(Push), w.looks_folder)
 }
 
 @(private)
 painter_close :: proc(p: ^Picture_Painter) {
-	g := p.w.g
 	for &k in p.desks do if k.faces_pass.pipeline != 0 {
 		eng.program_destroy(&k.faces_pass)
 		if k.stone_pass.pipeline != 0 do eng.program_destroy(&k.stone_pass)
@@ -84,7 +83,6 @@ picture_paint :: proc(
 	out: []scene.Painted,
 ) {
 	p := (^Picture_Painter)(user)
-	g := p.w.g
 	n := v.w * v.h
 	if n > PIXELS do return
 	desk := &p.desks[worker]

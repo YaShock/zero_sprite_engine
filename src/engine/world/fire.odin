@@ -19,8 +19,8 @@ import "core:path/filepath"
 import "core:strconv"
 import "core:time"
 import "effect"
-import "gpu"
 import shade "shade"
+import "shaders"
 
 MAX_FIRES :: 32 // (as many as a frame's lights)
 // The fires' exposure is made for one of at least this strength (2026-12-24: a campfire's): a torch or a candle
@@ -51,7 +51,7 @@ FIRE_AGX: f32 = 0.33 // (the user's pick 2026-12-20)
 // NME_FIRE_EXPOSURE=night: the night's exposure, as before
 FIRE_METER_DIST :: 2 // m: round a campfire, and Hobaiter & Dominy 2026's ~3 lux there
 fire_meter_la :: proc(w: ^World) -> f32 {
-	if gpu.env("NME_FIRE_EXPOSURE") == "night" do return 0
+	if eng.env("NME_FIRE_EXPOSURE") == "night" do return 0
 	f := &w.fires
 	if f.n == 0 do return 0
 	cd := FIRE_ANCHOR_CD
@@ -191,11 +191,10 @@ FIRE_MEASURE_T0 :: 10 // lib/fire.slang's
 
 @(private)
 fires_open :: proc(w: ^World, size: [2]u32) {
-	if v, ok := strconv.parse_f32(gpu.env("NME_FLAME_EV")); ok do FIRE_FLAME_EV = v
-	if v, ok := strconv.parse_f32(gpu.env("NME_ROOM_EV")); ok do ROOM_EV = v
-	if v, ok := strconv.parse_f32(gpu.env("NME_FIRE_AGX")); ok do FIRE_AGX = v
-	if v, ok := strconv.parse_f32(gpu.env("NME_FLAME_KEY")); ok do FIRE_FLAME_KEY = v
-	g := w.g
+	if v, ok := strconv.parse_f32(eng.env("NME_FLAME_EV")); ok do FIRE_FLAME_EV = v
+	if v, ok := strconv.parse_f32(eng.env("NME_ROOM_EV")); ok do ROOM_EV = v
+	if v, ok := strconv.parse_f32(eng.env("NME_FIRE_AGX")); ok do FIRE_AGX = v
+	if v, ok := strconv.parse_f32(eng.env("NME_FLAME_KEY")); ok do FIRE_FLAME_KEY = v
 	f := &w.fires
 	f.ubo = eng.buffer_create(size_of(Fire_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	f.n = min(len(w.s.file.fires), MAX_FIRES)
@@ -215,7 +214,7 @@ fires_open :: proc(w: ^World, size: [2]u32) {
 	) // (half resolution; the glow in the air under the flames)
 	f.measure_ubo = eng.buffer_create(size_of(Fire_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	f.sums = eng.buffer_create(FIRE_GRID_X * FIRE_GRID_Y * 16, {.STORAGE_BUFFER, .TRANSFER_SRC})
-	f.march = gpu.compute_create(
+	f.march = shaders.compute_create(
 		"fire_march",
 		[]eng.Binding {
 			&f.image,
@@ -227,7 +226,7 @@ fires_open :: proc(w: ^World, size: [2]u32) {
 		},
 		size_of(Push),
 	)
-	f.measure = gpu.compute_create(
+	f.measure = shaders.compute_create(
 		"fire_measure",
 		[]eng.Binding{&f.sums, eng.Uniform{&f.measure_ubo}},
 	)
@@ -268,7 +267,7 @@ fires_open :: proc(w: ^World, size: [2]u32) {
 	f.spark_block.count.x = u32(f.n)
 	if f.spark_block.count.y > 0 {
 		f.spark_ubo = eng.buffer_create(size_of(Spark_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-		f.spark_pass = gpu.compute_create(
+		f.spark_pass = shaders.compute_create(
 			"sparks",
 			[]eng.Binding {
 				&w.hdr,
@@ -281,9 +280,9 @@ fires_open :: proc(w: ^World, size: [2]u32) {
 			size_of(Push),
 		)
 	}
-	for q in f.smoke_block.place[:f.n] do if g.fragment_writes && q.w >= 0 && f.smoke_pass.pipeline == 0 && w.hdr.image != 0 {
+	for q in f.smoke_block.place[:f.n] do if fragment_writes() && q.w >= 0 && f.smoke_pass.pipeline == 0 && w.hdr.image != 0 {
 		f.smoke_ubo = eng.buffer_create(size_of(Smoke_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-		f.smoke_pass = gpu.raster_create("smoke", []eng.Binding{&w.vis, eng.Uniform{&f.smoke_ubo}, eng.Uniform{&w.fog}, eng.Uniform{&w.light}, &w.gs.materials, &w.sky_buf, &w.up.notes[0], &w.up.notes[1]}, size_of(Push), .R16G16B16A16_SFLOAT, .UNDEFINED, .Over)
+		f.smoke_pass = shaders.raster_create("smoke", []eng.Binding{&w.vis, eng.Uniform{&f.smoke_ubo}, eng.Uniform{&w.fog}, eng.Uniform{&w.light}, &w.gs.materials, &w.sky_buf, &w.up.notes[0], &w.up.notes[1]}, size_of(Push), .R16G16B16A16_SFLOAT, .UNDEFINED, .Over)
 		eng.buffer_upload(&f.smoke_ubo, ([^]byte)(&f.smoke_block)[:size_of(Smoke_Block)])
 	}
 	f.block.count.x = u32(f.n)
@@ -791,7 +790,6 @@ fires_update :: proc(w: ^World, t: f32) {
 
 @(private)
 fires_close :: proc(w: ^World) {
-	g := w.g
 	f := &w.fires
 	eng.buffer_destroy(&f.ubo)
 	if f.n == 0 do eng.image_destroy(&f.image) // (the full one is the screen's)

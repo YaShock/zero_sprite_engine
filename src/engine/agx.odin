@@ -45,7 +45,7 @@ agx_table_data :: proc(look: AgxLook, allocator := context.allocator) -> []f32 {
 	look := look
 	a := hash.fnv64a(SOURCE)
 	b := hash.fnv64a(([^]u8)(&look)[:size_of(look)], a)
-	dir := fmt.tprintf("%s/zero_sprite_engine/agx", cache_base_dir())
+	dir := cache_path("agx")
 	path := fmt.tprintf("%s/%016x%016x.bin", dir, a, b)
 	if data, err := os.read_entire_file(path, context.temp_allocator);
 	   err == nil && len(data) == N * N * N * 12 {
@@ -54,12 +54,7 @@ agx_table_data :: proc(look: AgxLook, allocator := context.allocator) -> []f32 {
 		return table
 	}
 	table := agx_bake(look, allocator)
-	if os.make_directory_all(dir) == nil || os.exists(dir) {
-		part := fmt.tprintf("%s.%d.part", path, os.get_pid())
-		if os.write_entire_file(part, ([^]u8)(raw_data(table))[:len(table) * 4]) == nil {
-			_ = os.rename(part, path) // whole or not at all, if two programs bake at once
-		}
-	}
+	_ = write_whole_file(path, ([^]u8)(raw_data(table))[:len(table) * 4])
 	return table
 }
 

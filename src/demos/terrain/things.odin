@@ -4,7 +4,6 @@
 package main
 
 import eng "../../engine"
-import "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -39,7 +38,7 @@ Things :: struct {
 	buffer, seen: eng.Buffer,
 }
 
-things_make :: proc(g: ^gpu.Gpu, t: ^Things, middle: [2]f32) {
+things_make :: proc(t: ^Things, middle: [2]f32) {
 	begun := time.tick_now()
 	SIDE_ :: 2 * SPAN
 	Work :: struct {
@@ -156,7 +155,7 @@ things_make :: proc(g: ^gpu.Gpu, t: ^Things, middle: [2]f32) {
 }
 
 // Those in a crater are gone (inside a frame, between writes_begin and writes_end)
-things_hit :: proc(g: ^gpu.Gpu, t: ^Things, at: [2]f32, r: f32) {
+things_hit :: proc(t: ^Things, at: [2]f32, r: f32) {
 	for b, i in t.boxes {
 		if at.x + r < b[0].x || at.x - r > b[1].x || at.y + r < b[0].z || at.y - r > b[1].z do continue
 		some := false

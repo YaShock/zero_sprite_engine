@@ -4,8 +4,8 @@
 package scene
 
 import "../gen"
-import "../gpu"
 import sh "../shape"
+import "../store"
 import "base:runtime"
 import "core:fmt"
 import "core:mem"
@@ -18,7 +18,7 @@ import "core:strings"
 @(private = "file")
 LAID_BY := [?][]runtime.Load_Directory_File{#load_directory("../gen"), #load_directory("../shape")}
 @(private = "file")
-KEPT_BY := [?]u64{#load_hash("houses.odin", "fnv64a"), #load_hash("../gpu/pack.odin", "fnv64a")}
+KEPT_BY := [?]u64{#load_hash("houses.odin", "fnv64a"), #load_hash("../store/pack.odin", "fnv64a")}
 
 @(private = "file")
 code_hash :: proc() -> u128 {
@@ -31,7 +31,7 @@ code_hash :: proc() -> u128 {
 			append(&b, ..f.data)
 		}
 		for &k in KEPT_BY do append(&b, ..mem.ptr_to_bytes(&k))
-		hash = gpu.store_key(b[:])
+		hash = store.key_of(b[:])
 	}
 	return hash
 }
@@ -57,20 +57,20 @@ house_read :: proc(
 		seed:   u32,
 		amount: f32,
 	}
-	from := Made_From{code_hash(), gpu.store_key(file), seed, amount}
-	key := gpu.store_key(mem.ptr_to_bytes(&from))
+	from := Made_From{code_hash(), store.key_of(file), seed, amount}
+	key := store.key_of(mem.ptr_to_bytes(&from))
 	name := fmt.tprintf("house-%s#%d", filepath.stem(path), seed)
-	if data, _, kept := gpu.store_read(name, key); kept {
+	if data, _, kept := store.read(name, key); kept {
 		at := 0
-		if gpu.unpack(data, &at, p) && at == len(data) do return p, true
+		if store.unpack(data, &at, p) && at == len(data) do return p, true
 		p = {}
 	}
 	p = gen.house_load(path) or_return
 	if amount > 0 do p, _ = gen.house_mutate(p, seed, amount)
 	p.source, p.variants, p.picked = nil, nil, nil // (chosen)
 	b := make([dynamic]byte)
-	gpu.pack(&b, p)
-	gpu.store_write(name, key, b[:])
+	store.pack(&b, p)
+	store.write(name, key, b[:])
 	return p, true
 }
 

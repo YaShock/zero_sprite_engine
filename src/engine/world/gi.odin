@@ -13,8 +13,8 @@ import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:strconv"
-import "gpu"
 import "scene"
+import "shaders"
 
 GI_BOUNCE :: 1.0 // physical (ZSE's default; Godot's is 0.5)
 GI_AO_STRENGTH :: 1.0 // scene_ao's hidden fraction as it is
@@ -63,7 +63,6 @@ Gi :: struct {
 }
 
 gi_create :: proc(
-	g: ^gpu.Gpu,
 	gi: ^Gi,
 	extent: [2]u32,
 	bounce: f32,
@@ -76,19 +75,19 @@ gi_create :: proc(
 ) {
 	gi.block.gains = {bounce, sky, 0, 0}
 	ref: f32 = 0 // E3g: NME_GI_REF=<rays>: gi_gather traces the light itself (a check, slow)
-	if v, ok := strconv.parse_f32(gpu.env("NME_GI_REF")); ok do ref = v
+	if v, ok := strconv.parse_f32(eng.env("NME_GI_REF")); ok do ref = v
 	ao_strength: f32 = GI_AO_STRENGTH
-	if v, ok := strconv.parse_f32(gpu.env("NME_AO_STRENGTH")); ok do ao_strength = v // fitting
+	if v, ok := strconv.parse_f32(eng.env("NME_AO_STRENGTH")); ok do ao_strength = v // fitting
 	gi.block.ao = {ao_radius, ao_strength, ref, 0}
 	rays, young, kept := f32(GI_CELL_RAYS), f32(GI_CELL_YOUNG_RAYS), f32(GI_CELL_KEPT)
-	if v, ok := strconv.parse_f32(gpu.env("NME_GI_CELL_RAYS")); ok do rays = v // (tests)
-	if v, ok := strconv.parse_f32(gpu.env("NME_GI_CELL_KEPT")); ok do kept = v
+	if v, ok := strconv.parse_f32(eng.env("NME_GI_CELL_RAYS")); ok do rays = v // (tests)
+	if v, ok := strconv.parse_f32(eng.env("NME_GI_CELL_KEPT")); ok do kept = v
 	gi.block.cells = {rays, kept, 0, max(young, rays)}
 	radius := f32(GI_FILTER)
-	if v, ok := strconv.parse_f32(gpu.env("NME_GI_FILTER")); ok do radius = v
+	if v, ok := strconv.parse_f32(eng.env("NME_GI_FILTER")); ok do radius = v
 	if ref > 0 do radius = 0 // (the check unsmoothed)
 	gi.block.filter = {radius, 0, 0, 0}
-	gi.block.wake.z = 0 if gpu.env("NME_GI_SLEEP") == "off" else 1
+	gi.block.wake.z = 0 if eng.env("NME_GI_SLEEP") == "off" else 1
 	gi.low = {(extent.x + 3) / 4, (extent.y + 3) / 4}
 	gi.ubo = eng.buffer_create(size_of(Gi_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	gi.gather = eng.buffer_create(
@@ -134,12 +133,12 @@ gi_create :: proc(
 		&gi.cell_list,
 	) // (24-26: gi_gather's, the lamps' shape maps; 27: gi_cells_due's list)
 	// (23: gi_filter's reads of gather_raw, through the texture cache)
-	gi.due_pass = gpu.compute_create("gi_cells_due", binds[:], size_of(Push))
-	gi.cells_pass = gpu.compute_create("gi_cells", binds[:], size_of(Push))
-	gi.smooth_pass = gpu.compute_create("gi_cells_smooth", binds[:], size_of(Push))
-	gi.gather_pass = gpu.compute_create("gi_gather", binds[:], size_of(Push))
-	gi.mark_pass = gpu.compute_create("gi_gather_mark", binds[:], size_of(Push))
-	gi.filter_pass = gpu.compute_create("gi_filter", binds[:], size_of(Push))
+	gi.due_pass = shaders.compute_create("gi_cells_due", binds[:], size_of(Push))
+	gi.cells_pass = shaders.compute_create("gi_cells", binds[:], size_of(Push))
+	gi.smooth_pass = shaders.compute_create("gi_cells_smooth", binds[:], size_of(Push))
+	gi.gather_pass = shaders.compute_create("gi_gather", binds[:], size_of(Push))
+	gi.mark_pass = shaders.compute_create("gi_gather_mark", binds[:], size_of(Push))
+	gi.filter_pass = shaders.compute_create("gi_filter", binds[:], size_of(Push))
 	fmt.printfln(
 		"GI: surface cells (%g m near the eye, %d in the table), %g rays a seen cell a frame (%g while young), %g kept; darkening out to %g m%s",
 		0.25,
@@ -152,7 +151,7 @@ gi_create :: proc(
 	)
 }
 
-gi_destroy :: proc(g: ^gpu.Gpu, gi: ^Gi) {
+gi_destroy :: proc(gi: ^Gi) {
 	for c in ([]^eng.GpuProgram{&gi.due_pass, &gi.cells_pass, &gi.smooth_pass, &gi.mark_pass, &gi.gather_pass, &gi.filter_pass}) do eng.program_destroy(c)
 	delete(gi.was)
 	for b in ([]^eng.Buffer{&gi.ubo, &gi.gather, &gi.gather_raw, &gi.cell_keys, &gi.cell_light, &gi.cell_point, &gi.cell_asked, &gi.cell_meta, &gi.cell_smooth, &gi.cell_fast, &gi.cell_list}) do eng.buffer_destroy(b)
@@ -238,7 +237,7 @@ gi_wake_lights :: proc(w: ^World) {
 
 // A frame: the cells' update (the cells seen and asked for lately), then the gather from them (or
 // the gather's check, NME_GI_REF, or the night's sky light). The first frame starts from nothing.
-gi_frame :: proc(g: ^gpu.Gpu, gi: ^Gi, push: ^Push) {
+gi_frame :: proc(gi: ^Gi, push: ^Push) {
 	b := &gi.block
 	low := [2]u32{(u32(push.size_time.x) + 3) / 4, (u32(push.size_time.y) + 3) / 4} // (gi.low or less: E5's smaller view)
 	if gi.frame == 0 {

@@ -61,10 +61,10 @@ sway_write :: proc(w: ^World) {
 	slice.sort(w.sways[:])
 	records_write(w, w.sways[:])
 	if w.shades { 	// what dances, among the lights' moving things
-		scene.shape_map_moves(w.g, &w.shape_map, &w.s)
+		scene.shape_map_moves(&w.shape_map, &w.s)
 		now: [scene.LAMP_MAPS][3]f32
 		for l in w.lights do if l.lamp > 0 do now[l.lamp - 1] = l.at
-		scene.lamp_maps_moves(w.g, &w.lamp_maps, &w.s, now[:] if w.shaded else nil) // (still dancing: made again the next frame)
+		scene.lamp_maps_moves(&w.lamp_maps, &w.s, now[:] if w.shaded else nil) // (still dancing: made again the next frame)
 	}
 	eng.writes_end()
 }

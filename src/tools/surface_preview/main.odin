@@ -19,9 +19,10 @@ package main
 
 import eng "../../engine"
 import surface "../../engine/surface"
-import "../../engine/world/gpu"
+import nw "../../engine/world"
 import "../../engine/world/scene"
 import shade "../../engine/world/shade"
+import "../../engine/world/shaders"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -119,13 +120,13 @@ base_material :: proc(m: scene.Material, params: surface.Setts_Params) -> [2][4]
 }
 
 main :: proc() {
-	scene_path := gpu.env("NME_SCENE")
+	scene_path := eng.env("NME_SCENE")
 	if scene_path == "" do scene_path = "assets/scenes/town_same.json"
-	params_path := gpu.env("NME_SURFACE")
+	params_path := eng.env("NME_SURFACE")
 	if params_path == "" do params_path = "assets/surfaces/setts.json"
 	s, sok := scene.load(scene_path)
 	if !sok do return
-	mat_name := gpu.env("NME_MATERIAL")
+	mat_name := eng.env("NME_MATERIAL")
 	if mat_name == "" do mat_name = s.file.ground.material
 	m, mok := s.file.materials[mat_name]
 	if !mok {
@@ -134,14 +135,13 @@ main :: proc() {
 	}
 
 	w, h: i32 = 1600, 900
-	if parts := strings.split(gpu.env("NME_SIZE"), "x", context.temp_allocator); len(parts) == 2 {
+	if parts := strings.split(eng.env("NME_SIZE"), "x", context.temp_allocator); len(parts) == 2 {
 		a, _ := strconv.parse_int(parts[0])
 		b, _ := strconv.parse_int(parts[1])
 		w, h = i32(a), i32(b)
 	}
-	g: gpu.Gpu
-	gpu.init(&g, {title = "NME surface preview", width = w, height = h, vsync = true})
-	defer gpu.shutdown(&g)
+	nw.init({title = "NME surface preview", width = w, height = h, vsync = true})
+	defer nw.shutdown()
 
 	sky := new(shade.Sky_Map)
 	defer free(sky)
@@ -179,13 +179,13 @@ main :: proc() {
 	eng.buffer_upload(&views_buf, ([^]byte)(&views)[:size_of(views)])
 
 	frame := eng.image_create(
-		g.extent.width,
-		g.extent.height,
+		nw.window_extent().width,
+		nw.window_extent().height,
 		.R8G8B8A8_UNORM,
 		{.STORAGE, .TRANSFER_SRC},
 	)
 	defer eng.image_destroy(&frame)
-	pass := gpu.compute_create(
+	pass := shaders.compute_create(
 		"surface_preview",
 		[]eng.Binding {
 			&frame,
@@ -206,10 +206,10 @@ main :: proc() {
 	)
 
 	mode: u32 = 0
-	if v, vok := strconv.parse_int(gpu.env("NME_PANEL")); vok && v >= 1 && v <= 4 do mode = u32(v)
+	if v, vok := strconv.parse_int(eng.env("NME_PANEL")); vok && v >= 1 && v <= 4 do mode = u32(v)
 	saved := 0
 	last_check := time.now()
-	for n := 0; gpu.frame_begin(&g, &frame); n += 1 {
+	for n := 0; nw.frame_begin(&frame); n += 1 {
 		t := eng.time()
 		for k in 0 ..= 4 do if eng.key_down(eng.Key(int(eng.Key.ZERO) + k)) do mode = u32(k)
 		if time.since(last_check) > 250 * time.Millisecond { 	// the file saved again: its new values
@@ -227,8 +227,8 @@ main :: proc() {
 		}
 		push := Push{{f32(frame.extent.width), f32(frame.extent.height), t, 0}, {mode, 0, 0, 0}}
 		eng.compute_run(&pass, frame.extent.width, frame.extent.height, &push)
-		gpu.frame_end(&g, &frame)
-		if path := gpu.shot_due(n); path != "" {
+		nw.frame_end(&frame)
+		if path := nw.shot_due(n); path != "" {
 			fmt.println("shot:", path, "ok" if eng.image_save(&frame, path) else "FAILED")
 			break
 		}

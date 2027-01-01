@@ -4,12 +4,12 @@
 // Their shadows: scene_lights*.slang.
 package world
 
+import eng ".."
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:slice"
 import "effect"
-import "gpu"
 import "scene"
 import shade "shade"
 
@@ -465,7 +465,7 @@ faint_logs: int
 RADIANCE_CD :: 31830.989 // cd/m² a W/m²/sr (lib/eye.slang's)
 @(private)
 light_faint :: proc(w: ^World, l: ^Light) -> bool {
-	mode := gpu.env("NME_LIGHT_SKIP")
+	mode := eng.env("NME_LIGHT_SKIP")
 	faint_logs += 1
 	if mode == "off" do return false
 	la := math.pow(10, w.eye_push.adapt.x)

@@ -6,10 +6,11 @@
 package main
 
 import eng "../../engine"
+import nw "../../engine/world"
 import gen "../../engine/world/gen"
-import "../../engine/world/gpu"
 import "../../engine/world/land"
 import shade "../../engine/world/shade"
+import "../../engine/world/shaders"
 import "core:encoding/json"
 import "core:fmt"
 import "core:math"
@@ -110,7 +111,6 @@ Air :: struct {
 }
 
 App :: struct {
-	g:                                                                gpu.Gpu,
 	size:                                                             [2]u32,
 	samples:                                                          int,
 	further:                                                          f32, // a check: grass as from so many metres further, the camera the same
@@ -169,9 +169,9 @@ app: App
 
 main :: proc() {
 	a := &app
-	rising := gpu.env("NME_W") == "rise"
-	test := gpu.env("NME_W") == "test" || rising
-	if name := gpu.env("NME_W_TREE"); name != "" {
+	rising := eng.env("NME_W") == "rise"
+	test := eng.env("NME_W") == "test" || rising
+	if name := eng.env("NME_W_TREE"); name != "" {
 		a.field = name == "meadow" || name == "whole" || name == "field" || name == "soft"
 		a.meadow = a.field
 		if name == "whole" do MOST_BLADES = 1 << 25
@@ -182,17 +182,15 @@ main :: proc() {
 		if name == "under" || a.field do RECIPES = UNDER
 		if name != "under" && !a.field do RECIPES = slice.clone([]string{fmt.aprintf("assets/objects/%s.json", name)})
 	}
-	if file := gpu.env("NME_W_GRASS"); file != "" do GRASS = file
-	a.under = gpu.env("NME_W_UNDER") != "off"
+	if file := eng.env("NME_W_GRASS"); file != "" do GRASS = file
+	a.under = eng.env("NME_W_UNDER") != "off"
 	a.size = FULL if test else {2560, 1440}
 	a.samples = 1 if test else 4
-	a.further, _ = strconv.parse_f32(gpu.env("NME_W_FURTHER"))
-	gpu.init(
-		&a.g,
+	a.further, _ = strconv.parse_f32(eng.env("NME_W_FURTHER"))
+	nw.init(
 		{title = "NME pine wood", width = 1280, height = 720, borderless = !test, vsync = !test},
 	)
-	defer gpu.shutdown(&a.g)
-	g := &a.g
+	defer nw.shutdown()
 	if data, err := os.read_entire_file(SCENE, context.allocator); err == nil do json.unmarshal(data, &a.air)
 	S := [2]u32{SHADOW, SHADOW}
 	a.what = eng.image_create(a.size.x, a.size.y, .R32_UINT, {.STORAGE, .COLOR_ATTACHMENT})
@@ -212,22 +210,22 @@ main :: proc() {
 		{.SAMPLED, .TRANSFER_DST},
 	)
 	eng.image_general(&a.what); eng.image_general(&a.sun_deep); eng.image_general(&a.picture)
-	store :: proc(g: ^gpu.Gpu, size: int) -> eng.Buffer {return eng.buffer_create(
+	store :: proc(size: int) -> eng.Buffer {return eng.buffer_create(
 			size,
 			{.STORAGE_BUFFER, .TRANSFER_DST},
 		)}
 	a.block = eng.buffer_create(size_of(Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	a.light = eng.buffer_create(size_of(Light_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	a.trees, a.twigs, a.limbs =
-		store(g, MOST_TREES * size_of(Tree)),
-		store(g, 16 * 4096 * size_of(Twig)),
-		store(g, 16 * 8192 * size_of(gen.Pine_Limb))
+		store(MOST_TREES * size_of(Tree)),
+		store(16 * 4096 * size_of(Twig)),
+		store(16 * 8192 * size_of(gen.Pine_Limb))
 	a.shoots, a.sky, a.mats =
-		store(g, KINDS * gen.PINE_TWIG_KINDS * gen.PINE_SHOOTS * 16),
-		store(g, size_of(a.sky_map.texels)),
-		store(g, 64)
-	a.list, a.sums = store(g, MOST_LIST * 4), store(g, int(a.size.x * a.size.y) * 16)
-	a.text = eng.add_text_grid(gpu.TEXT_LAYER, rows = 4)
+		store(KINDS * gen.PINE_TWIG_KINDS * gen.PINE_SHOOTS * 16),
+		store(size_of(a.sky_map.texels)),
+		store(64)
+	a.list, a.sums = store(MOST_LIST * 4), store(int(a.size.x * a.size.y) * 16)
+	a.text = eng.add_text_grid(nw.TEXT_LAYER, rows = 4)
 	a.sky_map = new(shade.Sky_Map)
 	pic := eng.Sampled{&a.picture, eng.sampler_create()}
 	common := []eng.Binding {
@@ -239,10 +237,28 @@ main :: proc() {
 		pic,
 		&a.list,
 	}
-	a.twig_pass = gpu.raster_create("wood_twigs", common, size_of(Push), .R32_UINT, .D32_SFLOAT)
-	a.limb_pass = gpu.raster_create("wood_limbs", common, size_of(Push), .R32_UINT, .D32_SFLOAT)
-	a.trunk_pass = gpu.raster_create("wood_trunks", common, size_of(Push), .R32_UINT, .D32_SFLOAT)
-	a.shade_pass = gpu.compute_create(
+	a.twig_pass = shaders.raster_create(
+		"wood_twigs",
+		common,
+		size_of(Push),
+		.R32_UINT,
+		.D32_SFLOAT,
+	)
+	a.limb_pass = shaders.raster_create(
+		"wood_limbs",
+		common,
+		size_of(Push),
+		.R32_UINT,
+		.D32_SFLOAT,
+	)
+	a.trunk_pass = shaders.raster_create(
+		"wood_trunks",
+		common,
+		size_of(Push),
+		.R32_UINT,
+		.D32_SFLOAT,
+	)
+	a.shade_pass = shaders.compute_create(
 		"wood_shade",
 		[]eng.Binding {
 			eng.Uniform{&a.block},
@@ -266,8 +282,8 @@ main :: proc() {
 		64,
 		{.STORAGE_BUFFER, .TRANSFER_DST, .TRANSFER_SRC, .INDIRECT_BUFFER},
 	)
-	a.blades = store(g, 3 * MOST_BLADES * 16)
-	a.grass_pick = gpu.compute_create(
+	a.blades = store(3 * MOST_BLADES * 16)
+	a.grass_pick = shaders.compute_create(
 		"wood_grass_pick",
 		[]eng.Binding {
 			eng.Uniform{&a.block},
@@ -282,11 +298,29 @@ main :: proc() {
 		size_of(Push),
 	)
 	common[6] = &a.blades
-	a.grass_three = gpu.raster_create("wood_grass3", common, size_of(Push), .R32_UINT, .D32_SFLOAT)
-	a.grass_two = gpu.raster_create("wood_grass2", common, size_of(Push), .R32_UINT, .D32_SFLOAT)
-	a.grass_one = gpu.raster_create("wood_grass1", common, size_of(Push), .R32_UINT, .D32_SFLOAT)
+	a.grass_three = shaders.raster_create(
+		"wood_grass3",
+		common,
+		size_of(Push),
+		.R32_UINT,
+		.D32_SFLOAT,
+	)
+	a.grass_two = shaders.raster_create(
+		"wood_grass2",
+		common,
+		size_of(Push),
+		.R32_UINT,
+		.D32_SFLOAT,
+	)
+	a.grass_one = shaders.raster_create(
+		"wood_grass1",
+		common,
+		size_of(Push),
+		.R32_UINT,
+		.D32_SFLOAT,
+	)
 	if a.meadow_new {
-		a.meadow_blades = store(g, (2 * MEADOW_CLOSE + MEADOW_ALL) * 16)
+		a.meadow_blades = store((2 * MEADOW_CLOSE + MEADOW_ALL) * 16)
 		for &i in a.meadow_sun {i = eng.image_create(MEADOW_SUN, MEADOW_SUN, .R32_UINT, {.STORAGE, .COLOR_ATTACHMENT}); eng.image_general(&i)}
 		a.meadow_sun_depth = eng.image_create(
 			MEADOW_SUN,
@@ -294,7 +328,7 @@ main :: proc() {
 			.D32_SFLOAT,
 			{.DEPTH_STENCIL_ATTACHMENT},
 		)
-		a.meadow_pick = gpu.compute_create(
+		a.meadow_pick = shaders.compute_create(
 			"wood_meadow_pick",
 			[]eng.Binding {
 				eng.Uniform{&a.block},
@@ -309,8 +343,8 @@ main :: proc() {
 			size_of(Push),
 		)
 		common[6] = &a.meadow_blades
-		for name, i in ([]string{"wood_meadow3", "wood_meadow2", "wood_meadow1"}) do a.meadow_draw[i] = gpu.raster_create(name, common, size_of(Push), .R32_UINT, .D32_SFLOAT)
-		a.meadow_shade = gpu.compute_create(
+		for name, i in ([]string{"wood_meadow3", "wood_meadow2", "wood_meadow1"}) do a.meadow_draw[i] = shaders.raster_create(name, common, size_of(Push), .R32_UINT, .D32_SFLOAT)
+		a.meadow_shade = shaders.compute_create(
 			"wood_meadow_shade",
 			[]eng.Binding {
 				eng.Uniform{&a.block},
@@ -334,7 +368,7 @@ main :: proc() {
 	}
 	if a.meadow_new {tile_create(a, pic, store); map_create(a, pic, store)}
 	a.side =
-		0 if gpu.env("NME_W_SIDE") == "30" else 3 if gpu.env("NME_W_TREE") == "whole" || a.meadow_new else 1
+		0 if eng.env("NME_W_SIDE") == "30" else 3 if eng.env("NME_W_TREE") == "whole" || a.meadow_new else 1
 	grass_read(a)
 	if !grow(a) do return
 	sun_set(a)
@@ -357,11 +391,10 @@ grass_read :: proc(a: ^App) {
 }
 
 // The piece of the meadow that goes round, and its pictures
-tile_create :: proc(a: ^App, pic: eng.Sampled, store: proc(g: ^gpu.Gpu, size: int) -> eng.Buffer) {
-	g := &a.g
-	a.tile_blades = store(g, TILE_CELLS * TILE_BLADES * 16)
-	a.tile_near_cells = store(g, 3 * CELLS_MOST * 16) // (map_cells: MAP_LIST_ALL)
-	a.tile_sums = store(g, TILE_SIDE * TILE_SIDE * 16)
+tile_create :: proc(a: ^App, pic: eng.Sampled, store: proc(size: int) -> eng.Buffer) {
+	a.tile_blades = store(TILE_CELLS * TILE_BLADES * 16)
+	a.tile_near_cells = store(3 * CELLS_MOST * 16) // (map_cells: MAP_LIST_ALL)
+	a.tile_sums = store(TILE_SIDE * TILE_SIDE * 16)
 	a.tile_pictures = eng.picture_stack_create(TILE_SIDE, TILE_ROWS * TILE_ROUND + 1)
 	a.tile_what = eng.image_create(TILE_SIDE, TILE_SIDE, .R32_UINT, {.STORAGE, .COLOR_ATTACHMENT})
 	a.tile_deep = eng.image_create(
@@ -384,21 +417,25 @@ tile_create :: proc(a: ^App, pic: eng.Sampled, store: proc(g: ^gpu.Gpu, size: in
 		append(&all, ..more)
 		return all[:]
 	}
-	a.tile_grow = gpu.compute_create("wood_tile_grow", with(a, pic, &a.tile_blades), size_of(Push))
-	a.tile_draw = gpu.raster_create(
+	a.tile_grow = shaders.compute_create(
+		"wood_tile_grow",
+		with(a, pic, &a.tile_blades),
+		size_of(Push),
+	)
+	a.tile_draw = shaders.raster_create(
 		"wood_tile_draw",
 		with(a, pic, &a.tile_blades),
 		size_of(Push),
 		.R32_UINT,
 		.D32_SFLOAT,
 	)
-	for name, i in ([]string{"wood_tile_near3", "wood_tile_near2"}) do a.tile_near[i] = gpu.raster_create(name, with(a, pic, &a.tile_blades, &a.tile_near_cells), size_of(Push), .R32_UINT, .D32_SFLOAT)
-	a.tile_cells = gpu.compute_create(
+	for name, i in ([]string{"wood_tile_near3", "wood_tile_near2"}) do a.tile_near[i] = shaders.raster_create(name, with(a, pic, &a.tile_blades, &a.tile_near_cells), size_of(Push), .R32_UINT, .D32_SFLOAT)
+	a.tile_cells = shaders.compute_create(
 		"wood_tile_cells",
 		with(a, pic, &a.args, &a.tile_near_cells),
 		size_of(Push),
 	)
-	a.tile_shade = gpu.compute_create(
+	a.tile_shade = shaders.compute_create(
 		"wood_tile_shade",
 		with(
 			a,
@@ -414,7 +451,7 @@ tile_create :: proc(a: ^App, pic: eng.Sampled, store: proc(g: ^gpu.Gpu, size: in
 		),
 		size_of(Push),
 	)
-	a.tile_field = gpu.compute_create(
+	a.tile_field = shaders.compute_create(
 		"wood_tile_field",
 		with(
 			a,
@@ -460,8 +497,7 @@ tile_see :: proc(a: ^App, p: ^Push, way: [2]f32, side: f32, plane: f32, to, dept
 }
 
 // The meadow from one map of its piece: no light in it, so only a new recipe draws it anew
-map_create :: proc(a: ^App, pic: eng.Sampled, store: proc(g: ^gpu.Gpu, size: int) -> eng.Buffer) {
-	g := &a.g
+map_create :: proc(a: ^App, pic: eng.Sampled, store: proc(size: int) -> eng.Buffer) {
 	a.map_pictures = eng.picture_stack_create(MAP_SIDE, 2)
 	a.map_what = eng.image_create(MAP_SIDE, MAP_SIDE, .R32_UINT, {.STORAGE, .COLOR_ATTACHMENT})
 	a.map_deep = eng.image_create(
@@ -472,8 +508,7 @@ map_create :: proc(a: ^App, pic: eng.Sampled, store: proc(g: ^gpu.Gpu, size: int
 	)
 	eng.image_general(&a.map_what)
 	a.map_sums, a.map_means =
-		store(g, MAP_SIDE * MAP_SIDE * 32),
-		store(g, 2 * MAP_LEVELS * (TILE_ROWS + 1) * TILE_ROUND * 16)
+		store(MAP_SIDE * MAP_SIDE * 32), store(2 * MAP_LEVELS * (TILE_ROWS + 1) * TILE_ROUND * 16)
 	seen := eng.Sampled{&a.map_pictures.seen, eng.sampler_slanted()}
 	common := []eng.Binding{eng.Uniform{&a.block}, &a.trees, &a.twigs, &a.limbs, &a.shoots, pic}
 	with :: proc(
@@ -483,7 +518,7 @@ map_create :: proc(a: ^App, pic: eng.Sampled, store: proc(g: ^gpu.Gpu, size: int
 			[][]eng.Binding{common, more},
 			context.temp_allocator,
 		)}
-	a.map_make = gpu.compute_create(
+	a.map_make = shaders.compute_create(
 		"wood_map_make",
 		with(
 			common,
@@ -494,12 +529,12 @@ map_create :: proc(a: ^App, pic: eng.Sampled, store: proc(g: ^gpu.Gpu, size: int
 		),
 		size_of(Push),
 	)
-	a.map_mean = gpu.compute_create(
+	a.map_mean = shaders.compute_create(
 		"wood_map_mean",
 		with(common, eng.Uniform{&a.light}, &a.sky, &a.mats, seen, &a.map_means),
 		size_of(Push),
 	)
-	a.map_field = gpu.compute_create(
+	a.map_field = shaders.compute_create(
 		"wood_map_field",
 		with(
 			common,
@@ -515,16 +550,15 @@ map_create :: proc(a: ^App, pic: eng.Sampled, store: proc(g: ^gpu.Gpu, size: int
 		),
 		size_of(Push),
 	)
-	a.map_cells = gpu.compute_create(
+	a.map_cells = shaders.compute_create(
 		"wood_map_cells",
 		with(common, &a.args, &a.tile_near_cells, seen),
 		size_of(Push),
 	)
-	for name, i in ([]string{"wood_map_near3", "wood_map_near2"}) do a.map_near[i] = gpu.raster_create(name, with(common, &a.tile_blades, &a.tile_near_cells), size_of(Push), .R32_UINT, .D32_SFLOAT)
+	for name, i in ([]string{"wood_map_near3", "wood_map_near2"}) do a.map_near[i] = shaders.raster_create(name, with(common, &a.tile_blades, &a.tile_near_cells), size_of(Push), .R32_UINT, .D32_SFLOAT)
 	a.map_due, a.mean_due = true, true
 }
 map_take :: proc(a: ^App) {
-	g := &a.g
 	if a.map_due {
 		p: Push
 		eng.compute_run(&a.tile_grow, 32, 32, &p)
@@ -555,7 +589,6 @@ map_take :: proc(a: ^App) {
 
 // Takes the pictures still due, so many of them now
 tile_take :: proc(a: ^App, most: int) {
-	g := &a.g
 	if a.tile_due == -1 {
 		p: Push
 		eng.compute_run(&a.tile_grow, 32, 32, &p)
@@ -612,7 +645,6 @@ bytes_of :: proc(x: []$T) -> []byte {return slice.to_bytes(x)}
 
 // The plants from their files, their twigs' pictures, and the wood
 grow :: proc(a: ^App) -> bool {
-	g := &a.g
 	params := make([]gen.Pine_Params, len(RECIPES))
 	count := 0
 	for path, k in RECIPES {
@@ -692,7 +724,7 @@ grow :: proc(a: ^App) -> bool {
 	eng.buffer_upload(&a.twigs, bytes_of(twigs[:]))
 	eng.buffer_upload(&a.limbs, bytes_of(limbs[:]))
 	eng.buffer_upload(&a.shoots, bytes_of(shoots[:]))
-	land.image_upload(g, &a.picture, slice.reinterpret([]f32, pictures[:]))
+	land.image_upload(&a.picture, slice.reinterpret([]f32, pictures[:]))
 	plant(a)
 	a.grown = time.duration_milliseconds(time.tick_since(from))
 	fmt.printfln(
@@ -802,7 +834,6 @@ plant :: proc(a: ^App) {
 }
 
 sun_set :: proc(a: ^App) {
-	g := &a.g
 	eng.wait_idle()
 	s := SUNS[a.sun]
 	to := linalg.normalize(a.air.sun.to_sun)
@@ -831,7 +862,6 @@ sun_set :: proc(a: ^App) {
 // ---------------------------------------------------------------- a frame
 
 draw :: proc(a: ^App, v: View) {
-	g := &a.g
 	right := linalg.normalize(linalg.cross(v.forward, [3]f32{0, 1, 0}))
 	up := linalg.cross(right, v.forward)
 	p: Push
@@ -910,7 +940,6 @@ draw :: proc(a: ^App, v: View) {
 	eng.gpu_pass("(list)")
 	way := i32(0 if a.by_formula else 1)
 	passes :: proc(a: ^App, to, depth: ^eng.Image, p: ^Push) {
-		g := &a.g
 		eng.raster_draw(
 			&a.trunk_pass,
 			to,
@@ -943,7 +972,7 @@ draw :: proc(a: ^App, v: View) {
 	}
 	// every blade in the picture, or in one from the sun (2, 6)
 	meadow :: proc(a: ^App, to, depth: ^eng.Image, p: Push, from: i32, lo, hi: [2]f32) {
-		g, step := &a.g, a.meadow_block.blade.z
+		step := a.meadow_block.blade.z
 		q := p
 		q.more = {
 			i32(math.floor(lo.x / step)),
@@ -1103,7 +1132,6 @@ views :: proc(a: ^App) -> [4]View {
 // ---------------------------------------------------------------- the walk, the test
 
 walk :: proc(a: ^App) {
-	g := &a.g
 	eye: [3]f32
 	yaw, pitch: f32
 	stand :: proc(v: View, eye: ^[3]f32, yaw, pitch: ^f32) {
@@ -1123,7 +1151,7 @@ walk :: proc(a: ^App) {
 	stamp := newest()
 	last, looked := time.tick_now(), time.tick_now()
 	was: [4][3]f32
-	auto, n := gpu.env("NME_W_AUTO") != "", 0
+	auto, n := eng.env("NME_W_AUTO") != "", 0
 	compared := a.soft == 1 // G: from the map, every blade of it, the grass of the hills
 	eng.capture_mouse(true)
 	for {
@@ -1132,7 +1160,7 @@ walk :: proc(a: ^App) {
 			if st := newest(); st != stamp {stamp = st; if a.meadow do grass_read(a)
 				else do grow(a)}
 		}
-		if !gpu.frame_begin(g, &a.frame) do break
+		if !nw.frame_begin(&a.frame) do break
 		n += 1
 		dt := min(f32(time.duration_seconds(time.tick_since(last))), 0.05)
 		last = time.tick_now()
@@ -1206,7 +1234,7 @@ walk :: proc(a: ^App) {
 			),
 		)
 		eng.show_text_grid(&a.text)
-		gpu.frame_end(g, &a.frame)
+		nw.frame_end(&a.frame)
 		if eng.key_pressed(.F12) {
 			os.make_directory_all("debug/wood")
 			eng.image_save(
@@ -1215,7 +1243,7 @@ walk :: proc(a: ^App) {
 			)
 			last = time.tick_now()
 		}
-		if path := gpu.shot_due(n - 1); path != "" {eng.image_save(&a.frame, path); break}
+		if path := nw.shot_due(n - 1); path != "" {eng.image_save(&a.frame, path); break}
 		if sun_due {sun_due = false; sun_set(a)}
 		if wood_due {wood_due = false; eng.wait_idle(); plant(a)}
 		if auto && n > 200 do break
@@ -1226,23 +1254,22 @@ sun_due, wood_due: bool
 
 // Up from the edge of the patch, all of it in the picture: pictures, blades drawn, what each costs
 rise :: proc(a: ^App) {
-	g := &a.g
-	into := strings.clone(gpu.env("NME_W_INTO") if gpu.env("NME_W_INTO") != "" else "debug/wood")
-	if film := gpu.env("NME_W_FILM"); film != "" { 	// x, up, ahead cm a frame, from so high: 24 frames of four samples
+	into := strings.clone(eng.env("NME_W_INTO") if eng.env("NME_W_INTO") != "" else "debug/wood")
+	if film := eng.env("NME_W_FILM"); film != "" { 	// x, up, ahead cm a frame, from so high: 24 frames of four samples
 		n: [4]f32
 		for part, i in strings.split(film, ",", context.temp_allocator) do if i < 4 do n[i], _ = strconv.parse_f32(part)
 		v := rise_view(a, n.w)
-		if gpu.env("NME_W_DOWN") != "" do v.eye.z, v.forward = 0, linalg.normalize([3]f32{0, -1, 0.01}) // a top-down game
-		if one := gpu.env("NME_W_SUN");
+		if eng.env("NME_W_DOWN") != "" do v.eye.z, v.forward = 0, linalg.normalize([3]f32{0, -1, 0.01}) // a top-down game
+		if one := eng.env("NME_W_SUN");
 		   one != "" {a.sun = clamp(int(one[0]) - 48, 0, len(SUNS) - 1); sun_set(a)}
 		a.grass_way, a.samples =
-			.Meadow if gpu.env("NME_W_WAY") == "Meadow" else .Map if gpu.env("NME_W_WAY") == "Map" else .Tile,
+			.Meadow if eng.env("NME_W_WAY") == "Meadow" else .Map if eng.env("NME_W_WAY") == "Map" else .Tile,
 			4
 		ahead := linalg.normalize([3]f32{v.forward.x, 0, v.forward.z})
 		for k in 0 ..< 45 {
-			if !gpu.frame_begin(g, &a.frame) do return
+			if !nw.frame_begin(&a.frame) do return
 			draw(a, v)
-			gpu.frame_end(g, &a.frame)
+			nw.frame_end(&a.frame)
 			if k < 21 do continue
 			eng.image_save(&a.frame, fmt.tprintf("%s/f%02d.png", into, k - 21))
 			v.eye += {n.x, n.y, 0} * 0.01 + ahead * n.z * 0.01
@@ -1250,22 +1277,22 @@ rise :: proc(a: ^App) {
 		return
 	}
 	for high in ([?]f32{0, 1.6, 4, 10, 25, 50, 100, 200}) do for way in Grass_Way { 	// 0: standing in the middle
-		if a.meadow_new != (way == .Map || way == .Tile || way == .Meadow) || gpu.env("NME_W_WAY") != "" && gpu.env("NME_W_WAY") != fmt.tprint(way) || a.meadow_new && high != 1.6 && high != 10 && high != 25 && high != 100 do continue
+		if a.meadow_new != (way == .Map || way == .Tile || way == .Meadow) || eng.env("NME_W_WAY") != "" && eng.env("NME_W_WAY") != fmt.tprint(way) || a.meadow_new && high != 1.6 && high != 10 && high != 25 && high != 100 do continue
 		if way == .Whole_Bent && high != 1.6 && high != 25 do continue
 		a.grass_way = way
 		v := rise_view(a, high)
 		if high == 0 do v = views(a)[0]
 		a.samples = 1
 		for way == .Tile && a.tile_due != 0 {
-			if !gpu.frame_begin(g, &a.frame) do return
+			if !nw.frame_begin(&a.frame) do return
 			draw(a, v)
-			gpu.frame_end(g, &a.frame)
+			nw.frame_end(&a.frame)
 			free_all(context.temp_allocator)
 		}
 		a.samples = 16
-		if !gpu.frame_begin(g, &a.frame) do return
+		if !nw.frame_begin(&a.frame) do return
 		draw(a, v)
-		gpu.frame_end(g, &a.frame)
+		nw.frame_end(&a.frame)
 		eng.image_save(&a.frame, fmt.tprintf("%s/%v_%v.png", into, high, way))
 		held: [16]u32
 		eng.buffer_read(&a.args, bytes_of(held[:]))
@@ -1273,10 +1300,10 @@ rise :: proc(a: ^App) {
 		sums: eng.PassSums
 		defer delete(sums.passes)
 		for n in 0 ..< 50 {
-			if !gpu.frame_begin(g, &a.frame) do return
+			if !nw.frame_begin(&a.frame) do return
 			if n >= 15 do eng.pass_sums_add(&sums)
 			draw(a, v)
-			gpu.frame_end(g, &a.frame)
+			nw.frame_end(&a.frame)
 			free_all(context.temp_allocator)
 		}
 		fmt.printf("%6.1f m %-10v blades %5.2f M (3 parts %d, 2 parts %d)", high, way, f64(held[12] + held[13] + held[14]) / 1e6, held[12], held[13])
@@ -1286,12 +1313,11 @@ rise :: proc(a: ^App) {
 }
 
 measure :: proc(a: ^App) {
-	g := &a.g
 	os.make_directory_all("debug/wood")
-	into := strings.clone(gpu.env("NME_W_INTO") if gpu.env("NME_W_INTO") != "" else "debug/wood") // (the frames below empty what gpu.env gives)
+	into := strings.clone(eng.env("NME_W_INTO") if eng.env("NME_W_INTO") != "" else "debug/wood") // (the frames below empty what eng.env gives)
 	defer delete(into)
 	meadow := a.meadow
-	if film := gpu.env("NME_W_FILM"); film != "" { 	// so many cm to the right, ahead a frame: 16 frames of the first view
+	if film := eng.env("NME_W_FILM"); film != "" { 	// so many cm to the right, ahead a frame: 16 frames of the first view
 		step: [2]f32
 		if k := strings.index(film, ",");
 		   k >
@@ -1301,9 +1327,9 @@ measure :: proc(a: ^App) {
 		ahead := linalg.cross([3]f32{0, 1, 0}, right)
 		a.by_formula, a.samples = false, 4
 		for n in 0 ..< 16 {
-			if !gpu.frame_begin(g, &a.frame) do return
+			if !nw.frame_begin(&a.frame) do return
 			draw(a, v)
-			gpu.frame_end(g, &a.frame)
+			nw.frame_end(&a.frame)
 			eng.image_save(&a.frame, fmt.tprintf("%s/f%02d.png", into, n))
 			v.eye += (right * step.x + ahead * step.y) * 0.01
 		}
@@ -1321,19 +1347,19 @@ measure :: proc(a: ^App) {
 			plant(a)
 		}
 		a.samples = 4
-		if !gpu.frame_begin(g, &a.frame) do return
+		if !nw.frame_begin(&a.frame) do return
 		draw(a, v)
-		gpu.frame_end(g, &a.frame)
+		nw.frame_end(&a.frame)
 		eng.image_save(&a.frame, fmt.tprintf("%s/%s_%s.png", into, v.name, ("wood" if formula else "meadow") if meadow else ("formula" if formula else "picture")))
-		if gpu.env("NME_W_SHORT") != "" do continue
+		if eng.env("NME_W_SHORT") != "" do continue
 		a.samples = 1
 		sums: eng.PassSums
 		defer delete(sums.passes)
 		for n in 0 ..< 200 {
-			if !gpu.frame_begin(g, &a.frame) do return
+			if !nw.frame_begin(&a.frame) do return
 			if n >= 60 do eng.pass_sums_add(&sums)
 			draw(a, v)
-			gpu.frame_end(g, &a.frame)
+			nw.frame_end(&a.frame)
 			free_all(context.temp_allocator)
 		}
 		fmt.printf("%-7s %-8s", v.name, ("wood" if formula else "meadow") if meadow else ("formula" if formula else "picture"))

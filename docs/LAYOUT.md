@@ -2,11 +2,13 @@
 
 Merging NME (`docs/3D_TRANSITION.md`, "Merging NME") moved its code into this repository mostly as it was. The 3D world renderer is now a second engine beside the first one: `src/world`, its own engine layer `src/world/gpu`, and the code and data it shared with its demos in `src/shared`. This document describes a layout in which the world is part of the engine again, lists what has to change to get there, and the decisions to make first.
 
-**Progress.** Phase 1 (moving the files) is done, with the recommended options of the decisions it depends on (1, 2, 4 and 5). Until phase 3, the world's engine layer stays a package, `src/engine/world/gpu`. "Now" below is the layout before phase 1.
+**Progress.** Phase 1 (moving the files) is done, with the recommended options of the decisions it depends on (1, 2, 4 and 5). "Now" below is the layout before phase 1.
 
 Phase 2 (the game parts out of the world) is done too: decision 7 as recommended, and of decision 6 debris and the breakable wall stay while the goblins and rotors went to town behind hooks (`src/engine/world/hooks.odin`). Three parts turned out to belong to the world: drawing the fireballs (`flying_fires.odin`; town throws and flies them), `park` and `resume` for several open worlds (`park.odin`), and the rotors' shader (`shaders/raster/rotor.slang`, as every shader is found there). Placing a scene file's goblins, rotors and portals stays in `world/scene`, which reads the file.
 
-Phase 3 (`world/gpu` into the engine) has begun: images, buffers, compute and raster programs, their timestamps and the GPU's limits are the engine's (`vk_resources.odin`, `vk_compute.odin`, `vk_raster.odin`, `vk_limits.odin`), without the `^Gpu` argument, and the world imports the engine as `eng`. So are its frames: the picture's copy (`show_picture`), the clock (`eng.time`, `set_fixed_step`, `skip_time`), the passes' times, saving images, and the report, which took over what `usage*.odin` read; `pace.odin` was dropped. Input and text are the engine's as well: controllers and scripted input (`input.odin`; `ZSE_KEYS`, with `NME_KEYS` another name for it), the captured mouse (`window.odin`), and lines of text (`text_grid.odin`). Sound and films came next: `sound.odin` and `film.odin` (not `record.odin`, as the engine's records are something else), and the sound generators stay a package of their own, `src/engine/sound`, since their names (`noise`, `pass`, `Frame`) would mean little among the engine's. What is left of `world/gpu` is imported as `gpu`: `card.odin` (what the world needs of a GPU), `frame.odin` (`frame_begin` and `frame_end`, thin over the engine's), `gpu.odin`, `store.odin`, `pack.odin`, `shaders.odin` and `usage.odin` (the report's `disk` row).
+Phase 3 (`world/gpu` into the engine) is done, in five commits, and the package is gone: images, buffers, compute and raster programs, their timestamps and the GPU's limits are the engine's (`vk_resources.odin`, `vk_compute.odin`, `vk_raster.odin`, `vk_limits.odin`), without the `^Gpu` argument, and the world imports the engine as `eng`. So are its frames: the picture's copy (`show_picture`), the clock (`eng.time`, `set_fixed_step`, `skip_time`), the passes' times, saving images, and the report, which took over what `usage*.odin` read; `pace.odin` was dropped. Input and text are the engine's as well: controllers and scripted input (`input.odin`; `ZSE_KEYS`, with `NME_KEYS` another name for it), the captured mouse (`window.odin`), and lines of text (`text_grid.odin`). Sound and films came next: `sound.odin` and `film.odin` (not `record.odin`, as the engine's records are something else), and the sound generators stay a package of their own, `src/engine/sound`, since their names (`noise`, `pass`, `Frame`) would mean little among the engine's. The rest went where its users are. The Slang cache is the engine's (`slang_cache.odin`, with the cache's folders in `cache.odin`), and the list of shaders and their rules lies with them (`src/engine/world/shaders/shaders.odin`, a package, as `world/scene` makes programs too). The disk store and packing are `src/engine/world/store`. Opening the engine, the thin frames, what the world needs of a GPU and the report's `disk` row are the world's (`init.odin`, `frame.odin`, `card.odin`, `usage.odin`). `Gpu` and its argument are gone, so terrain and wood import `world` for `init` and the frames.
+
+Phase 4 (the duplicate settings) is next: so far the world's demos take NME's names as other names for the engine's (`world.init`).
 
 ## What is wrong now
 
@@ -35,7 +37,9 @@ src/
       shade/             shading model (shade.glsl), sky, exposure
       effect/            fire, smoke, sparks, fog: their Odin and GLSL
       shape/             the shape type
-      shaders/           the Slang shaders (lib/, raster/, forest/, terrain/, wood/, shapes/)
+      store/             what takes long to make, kept on the disk
+      shaders/           the Slang shaders (lib/, raster/, forest/, terrain/, wood/, shapes/),
+                         and the list of them
   demos/                 as now; town also holds the walker, gyrocopter, fireballs, portals
                          and its sounds
   tools/                 as now
@@ -86,15 +90,15 @@ Imports stay relative paths (`"../../engine/world"`). Collections would need a `
 | `resources.odin` (images, buffers, compute programs, descriptor sets) | 997 | the engine's compute API, `vk_compute.odin`, public for the world |
 | `raster.odin` (raster programs for the shapes' boxes, reversed depth) | 298 | `vk_compute.odin` or `vk_raster.odin` |
 | `frame.odin` (`frame_begin`, `frame_end`, timestamps, the picture's blit) | 392 | the engine's `begin_frame` and `end_frame`; the world's timestamps become `gpu_pass` rows only |
-| `shaders.odin` (the Slang cache, `SHADER_RULES`, `check_shaders`) | 468 | the cache beside `vk_slang.odin`; the rules and the list of sources stay with the world's shaders |
+| `shaders.odin` (the Slang cache, `SHADER_RULES`, `check_shaders`) | 468 | the cache beside `vk_slang.odin` (`slang_cache.odin`); the rules and the list of sources stay with the world's shaders |
 | `gpu.odin` (`init`, `Settings`, `Gpu`) | 240 | `init_context` and `InitOptions`; `Gpu` goes away |
-| `card.odin` (limits, `NME_CARD`, `card_lacks`, `device_request`) | 226 | `vk_device.odin` and `DeviceHooks` |
+| `card.odin` (limits, `NME_CARD`, `card_lacks`, `device_request`) | 226 | `vk_limits.odin`; what the world asks through `DeviceHooks` stays with it |
 | `input.odin` (gamepad, cursor capture, `NME_KEYS`) | 180 | `window.odin` |
 | `text.odin` (lines of text as engine texts) | 112 | the engine's `add_text` |
 | `record*.odin` (films through ffmpeg) | 321 | `film.odin` in the engine |
 | `sound.odin` (miniaudio) | 112 | `sound.odin` in the engine |
-| `store.odin` (the disk store of houses and far pictures) | 121 | the world |
-| `pack.odin` (packing structs for the GPU) | 111 | the world, or the engine if looks can use it |
+| `store.odin` (the disk store of houses and far pictures) | 121 | the world (`world/store`) |
+| `pack.odin` (packing structs for the GPU) | 111 | the world (`world/store`) |
 | `usage*.odin` (memory and disk readings) | 96 | the profiler (`profiler_posix.odin`, `profiler_windows.odin`) |
 | `pace.odin` (late-start Vsync) | 30 | the engine's frame pacing (`vsync`), or dropped |
 

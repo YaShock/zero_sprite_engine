@@ -11,7 +11,6 @@
 package land
 
 import eng "../.."
-import "../gpu"
 import "core:math"
 import "core:math/linalg"
 import "core:mem"
@@ -354,7 +353,7 @@ j_all :: proc(l: ^Land) {
 }
 
 // All of it, at once: the start, or the eye put somewhere else (the recipe and the changes it begins with: l.recipe, l.edits)
-build :: proc(g: ^gpu.Gpu, l: ^Land, eye: [2]f32) {
+build :: proc(l: ^Land, eye: [2]f32) {
 	if l.h[0][0] == nil {
 		l.layers = 2 if l.recipe.slow else 1
 		for r in 0 ..< RINGS {
@@ -404,20 +403,20 @@ build :: proc(g: ^gpu.Gpu, l: ^Land, eye: [2]f32) {
 	defer delete(all)
 	for layer in 0 ..< l.layers do for r in 0 ..< RINGS do for j in 0 ..< N do copy(all[((r * N + j) * l.layers + layer) * N:], l.h[layer][r][j * N:][:N])
 	eng.wait_idle()
-	image_upload(g, &l.image, all)
+	image_upload(&l.image, all)
 	if l.shades && l.sun.on {
 		for layer in 0 ..< l.layers do for r in 0 ..< RINGS do for j in 0 ..< N do shade_pack(l, r, layer, j * N, all[((r * N + j) * l.layers + layer) * N:][:N])
-		image_upload(g, &l.shade_image, all)
+		image_upload(&l.shade_image, all)
 	}
 	if l.skies {
 		for r in SKY_FIRST ..< RINGS do sky_pack(l, r, all[(r - SKY_FIRST) * SKY_N * SKY_ROWS * 2:])
-		image_upload(g, &l.sky_image, all[:(RINGS - SKY_FIRST) * SKY_N * SKY_ROWS * 2])
+		image_upload(&l.sky_image, all[:(RINGS - SKY_FIRST) * SKY_N * SKY_ROWS * 2])
 	}
 	l.job.state = .None
 	if grows do l.growing, l.grown = true, 0
 }
 
-destroy :: proc(g: ^gpu.Gpu, l: ^Land) {
+destroy :: proc(l: ^Land) {
 	wait(l)
 	for hs in l.h do for h in hs do delete(h)
 	for b in l.boxes do delete(b)
@@ -435,7 +434,7 @@ destroy :: proc(g: ^gpu.Gpu, l: ^Land) {
 	l^ = {}
 }
 
-image_upload :: proc(g: ^gpu.Gpu, img: ^eng.Image, data: []f32) {
+image_upload :: proc(img: ^eng.Image, data: []f32) {
 	host := eng.buffer_create(len(data) * 4, {.TRANSFER_SRC}, host = true)
 	defer eng.buffer_destroy(&host)
 	mem.copy(host.mapped, raw_data(data), len(data) * 4)
@@ -480,8 +479,7 @@ take_over :: proc(l: ^Land) { 	// what the job made is what is drawn from now on
 
 // A part of a row into the image, inside a frame (between writes_begin and writes_end)
 @(private = "file")
-row_send :: proc(g: ^gpu.Gpu, img: ^eng.Image, x, y: int, data: []f32) {part_send(
-		g,
+row_send :: proc(img: ^eng.Image, x, y: int, data: []f32) {part_send(
 		img,
 		x,
 		y,
@@ -490,13 +488,13 @@ row_send :: proc(g: ^gpu.Gpu, img: ^eng.Image, x, y: int, data: []f32) {part_sen
 		data,
 	)}
 @(private = "file")
-part_send :: proc(g: ^gpu.Gpu, img: ^eng.Image, x, y, w, h: int, data: []f32) {
+part_send :: proc(img: ^eng.Image, x, y, w, h: int, data: []f32) {
 	sent := eng.image_write(img, x, y, w, h, slice.to_bytes(data))
 	assert(sent)
 }
 
 // Once a frame, inside it: sends what is made, begins what is needed next. dt: seconds
-update :: proc(g: ^gpu.Gpu, l: ^Land, eye: [2]f32, dt: f32) {
+update :: proc(l: ^Land, eye: [2]f32, dt: f32) {
 	if l.quake.amp > 0 {
 		l.quake.t += dt
 		if l.quake.t > QUAKE_LASTS do l.quake.amp = 0
@@ -511,7 +509,7 @@ update :: proc(g: ^gpu.Gpu, l: ^Land, eye: [2]f32, dt: f32) {
 		   abs(eye.y - spacing(0) * f32(l.centre[0].y)),
 	   ) >
 		   f32(N / 4) * FINEST { 	// put somewhere else
-		build(g, l, eye)
+		build(l, eye)
 		return
 	}
 	j := &l.job
@@ -533,17 +531,17 @@ update :: proc(g: ^gpu.Gpu, l: ^Land, eye: [2]f32, dt: f32) {
 				x, y := layer * N, b.ring * N + (r.j & (N - 1))
 				first := min(w, N - a)
 				if !b.shade_only {
-					row_send(g, &l.image, x + a, y, line[a:a + first])
-					if first < w do row_send(g, &l.image, x, y, line[:w - first])
+					row_send(&l.image, x + a, y, line[a:a + first])
+					if first < w do row_send(&l.image, x, y, line[:w - first])
 					room -= w * 4 + 32
 				}
 				if l.shades && j.sun.on {
 					packed: [N]f32
 					shade_pack(l, b.ring, layer, (r.j & (N - 1)) * N + a, packed[:first])
-					row_send(g, &l.shade_image, x + a, y, packed[:first])
+					row_send(&l.shade_image, x + a, y, packed[:first])
 					if first < w {
 						shade_pack(l, b.ring, layer, (r.j & (N - 1)) * N, packed[:w - first])
-						row_send(g, &l.shade_image, x, y, packed[:w - first])
+						row_send(&l.shade_image, x, y, packed[:w - first])
 					}
 					room -= w * 4 + 32
 				}
@@ -553,7 +551,7 @@ update :: proc(g: ^gpu.Gpu, l: ^Land, eye: [2]f32, dt: f32) {
 		for r in SKY_FIRST ..< RINGS do if j.sent == len(j.rows) && r in j.sky_rings && room >= SKY_N * SKY_ROWS * 8 {
 			packed := make([]f32, SKY_N * SKY_ROWS * 2, context.temp_allocator)
 			sky_pack(l, r, packed)
-			part_send(g, &l.sky_image, 0, (r - SKY_FIRST) * SKY_ROWS, SKY_N, SKY_ROWS, packed)
+			part_send(&l.sky_image, 0, (r - SKY_FIRST) * SKY_ROWS, SKY_N, SKY_ROWS, packed)
 			room -= len(packed) * 4
 			j.sky_rings -= {r}
 		}

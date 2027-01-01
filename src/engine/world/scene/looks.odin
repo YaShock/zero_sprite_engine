@@ -20,7 +20,7 @@
 // box (collisions, picking, the far pictures, its bounds); on the GPU kind 5, its look's number
 // and slots (sh.Shape's look, look_slots), which lib/scene.slang's shape_dist and lib/hit.slang's
 // shape_hit sphere trace through the scene's shapes' include (shapes_source), which every shader
-// that meets shapes gets (gpu.set_shapes_folder).
+// that meets shapes gets (shaders.set_shapes_folder).
 package scene
 
 import surface "../../surface"
@@ -222,7 +222,7 @@ looks_source :: proc(s: ^Scene, allocator := context.temp_allocator) -> string {
 }
 
 // The scene's shapes that are looks as every shader meeting shapes includes them
-// (vfx.world_source, through gpu.set_shapes_folder; "" if it has none): their slots in `planes`
+// (vfx.world_source, through shaders.set_shapes_folder; "" if it has none): their slots in `planes`
 shapes_source :: proc(s: ^Scene, allocator := context.temp_allocator) -> string {
 	return world_looks(s.shape_looks[:], "vfx_shapes", "planes", allocator)
 }

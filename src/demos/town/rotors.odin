@@ -17,7 +17,7 @@ package main
 
 import eng "../../engine"
 import nw "../../engine/world"
-import "../../engine/world/gpu"
+import "../../engine/world/shaders"
 import "core:math"
 import "core:math/linalg"
 import "core:strconv"
@@ -91,16 +91,16 @@ rotors_open :: proc(w: ^nw.World) {
 	r.held, r.last = -1, -1
 	if len(w.s.rotors) == 0 do return
 	r.at = make([]Rotor, len(w.s.rotors))
-	if v := gpu.env("NME_STEER"); v != "" {
+	if v := eng.env("NME_STEER"); v != "" {
 		steer(w, strconv.parse_f32(v) or_else 0)
 		r.steered = r.steer
 	}
-	if v := gpu.env("NME_ROTORS"); v == "run" do r.throttle = 1
+	if v := eng.env("NME_ROTORS"); v == "run" do r.throttle = 1
 	else if v != "" do r.held = clamp(strconv.parse_f32(v) or_else 0, 0, 1)
 	for k in w.s.rotors do nw.solid(w, nw.Id(k.part), false)
-	if !w.g.fragment_writes || w.hdr.image == 0 do return // (then the real ones turn at any speed)
+	if !nw.fragment_writes() || w.hdr.image == 0 do return // (then the real ones turn at any speed)
 	r.ubo = eng.buffer_create(size_of(r.block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-	r.pass = gpu.raster_create(
+	r.pass = shaders.raster_create(
 		"rotor",
 		[]eng.Binding {
 			&w.vis,

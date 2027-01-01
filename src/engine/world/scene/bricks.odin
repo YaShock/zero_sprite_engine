@@ -8,7 +8,7 @@
 package scene
 
 import eng "../.."
-import "../gpu"
+import "../shaders"
 import "core:fmt"
 import "core:math"
 import "core:time"
@@ -68,7 +68,6 @@ Distances :: enum {
 // room: bytes the distances may take; more, and all is built again with voxels a quarter larger (coarser: so many times), up to 4
 // times: the darkening in corners a little softer, the shapes and their shadows as exact as ever.
 bricks_build :: proc(
-	g: ^gpu.Gpu,
 	s: ^Scene,
 	gs: ^Gpu_Scene,
 	voxel: f32,
@@ -160,7 +159,7 @@ bricks_build :: proc(
 
 	// 1: which cells get a brick
 	if b.n_cells > 0 {
-		mark := gpu.compute_create(
+		mark := shaders.compute_create(
 			"brick_mark",
 			[]eng.Binding{&gs.shapes, &gs.planes, &table, &marked, &brick_cell, &tally},
 			16,
@@ -186,7 +185,7 @@ bricks_build :: proc(
 			voxel * 125,
 			voxel * 100,
 		)
-		return bricks_build(g, s, gs, voxel * 1.25, distances, pad, room, coarser * 1.25)
+		return bricks_build(s, gs, voxel * 1.25, distances, pad, room, coarser * 1.25)
 	}
 	ax, ay, az :=
 		u32(1 if small else ATLAS_X * SAMPLES),
@@ -200,7 +199,6 @@ bricks_build :: proc(
 		more:   [4]u32, // the sampled bricks, the cells, 1: count the lists' entries alone
 	}
 	run :: proc(
-		g: ^gpu.Gpu,
 		b: ^Bricks,
 		gs: ^Gpu_Scene,
 		table, brick_cell, cells, tally: ^eng.Buffer,
@@ -208,7 +206,7 @@ bricks_build :: proc(
 		count: bool,
 	) {
 		if b.n_bricks == 0 do return
-		fill := gpu.compute_create(
+		fill := shaders.compute_create(
 			"brick_fill",
 			[]eng.Binding {
 				&gs.shapes,
@@ -231,7 +229,7 @@ bricks_build :: proc(
 		}
 		eng.compute_once(&fill, {row, (n + row - 1) / row, 1}, &push)
 	}
-	run(g, &b, gs, &table, &brick_cell, &marked, &tally, len(grids), true)
+	run(&b, gs, &table, &brick_cell, &marked, &tally, len(grids), true)
 	b.listed = int(counter[2])
 	first := 2 * b.n_cells // (counted in uints from the cells' start)
 	if first + b.listed >= 1 << 24 do fmt.panicf("bricks: %d cells and %d list entries: more than a cell's 24 bits can point at", b.n_cells, b.listed)
@@ -242,7 +240,7 @@ bricks_build :: proc(
 	if b.n_cells > 0 do eng.buffer_copy_once(&marked, &b.cells, b.n_cells * 8)
 	for i in 1 ..< 5 do counter[i] = 0
 	counter[2], counter[3] = u32(first), u32(first + b.listed)
-	run(g, &b, gs, &table, &brick_cell, &b.cells, &tally, len(grids), false)
+	run(&b, gs, &table, &brick_cell, &b.cells, &tally, len(grids), false)
 	b.overflowed = int(counter[1])
 	b.cut = int(counter[4])
 	b.ms = time.duration_milliseconds(time.tick_since(start))
@@ -271,7 +269,7 @@ bricks_report :: proc(b: ^Bricks) {
 	)
 }
 
-bricks_destroy :: proc(g: ^gpu.Gpu, b: ^Bricks) {
+bricks_destroy :: proc(b: ^Bricks) {
 	eng.buffer_destroy(&b.cells)
 	eng.image_destroy(&b.atlas)
 	eng.buffer_destroy(&b.top)

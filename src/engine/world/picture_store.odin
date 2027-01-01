@@ -5,8 +5,9 @@ package world
 import "core:mem"
 import "core:os"
 import "core:slice"
-import "gpu"
 import "scene"
+import "shaders"
+import "store"
 
 // The code they are made by: a change to it makes them again by itself
 @(private = "file")
@@ -49,7 +50,7 @@ picture_key :: proc(w: ^World, proto: ^scene.Prototype, number: u32) -> u128 {
 	}
 	for c in CODE do put(&b, c)
 	for file in ([]string{"scene_faces.spv", "scene_faces_stone.spv"}) {
-		program := gpu.shader_spirv(file)
+		program := shaders.spirv(file)
 		put(&b, len(program))
 		append(&b, ..program)
 	}
@@ -98,12 +99,12 @@ picture_key :: proc(w: ^World, proto: ^scene.Prototype, number: u32) -> u128 {
 		append(&b, ..slice.to_bytes(s.bones))
 	}
 	if stones do put(&b, number) // (each copy's stones are split in their own way: scene_faces_stone's seed)
-	return gpu.store_key(b[:])
+	return store.key_of(b[:])
 }
 
 @(private)
 pack_read :: proc(name: string, key: u128, n: int, p: ^Picture_Pack) -> bool {
-	data, whole, ok := gpu.store_read(name, key)
+	data, whole, ok := store.read(name, key)
 	if !ok do return false
 	defer delete(whole)
 	counts: [4]int
@@ -136,5 +137,5 @@ pack_write :: proc(name: string, key: u128, p: ^Picture_Pack) {
 		},
 	)
 	defer delete(data)
-	gpu.store_write(name, key, data)
+	store.write(name, key, data)
 }

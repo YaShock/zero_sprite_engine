@@ -2,9 +2,9 @@
 // here is used by a program or a table; a GPU without it is not taken, and if none is left the
 // reason is said in plain words. Nothing is asked of one maker's GPUs alone. The engine checks the
 // rest as images and programs are made (vk_limits.odin, with NME_CARD for a smaller GPU).
-package gpu
+package world
 
-import eng "../.."
+import eng ".."
 import "core:fmt"
 import vk "vendor:vulkan"
 
@@ -57,6 +57,42 @@ card_lacks :: proc(d: vk.PhysicalDevice) -> []string {
 	return out[:]
 }
 
+// What the world needs of the device beside what the engine turns on (eng.DeviceHooks)
+@(private)
+device_request :: proc(physical: vk.PhysicalDevice, r: ^eng.DeviceRequest) {
+	r.vulkan13.maintenance4 = true
+	r.vulkan11.shaderDrawParameters = true // Slang's SV_InstanceID / SV_VertexID read the base instance and vertex
+	r.features.shaderStorageImageExtendedFormats = true
+	has: vk.PhysicalDeviceFeatures // (the terrain test's far circle alone; what the world can't do without: card.odin)
+	vk.GetPhysicalDeviceFeatures(physical, &has)
+	r.features.shaderStorageImageReadWithoutFormat = has.shaderStorageImageReadWithoutFormat
+	r.features.shaderStorageImageWriteWithoutFormat = has.shaderStorageImageWriteWithoutFormat
+	r.features.fragmentStoresAndAtomics = has.fragmentStoresAndAtomics // (a fire's smoke marks its pixels for the upscaler; without it none is drawn)
+	r.features.samplerAnisotropy = has.samplerAnisotropy // (without it slanted grass is softer)
+	if eng.device_has(physical, vk.EXT_MEMORY_BUDGET_EXTENSION_NAME) do append(&r.extensions, vk.EXT_MEMORY_BUDGET_EXTENSION_NAME)
+	// NME_SHADER_STATS=on: the driver's statistics of each compute program (registers etc.)
+	r.statistics = eng.env("NME_SHADER_STATS") == "on"
+	// NME_STATS=clock: shaders may read the warp's clock (VK_KHR_shader_clock)
+	@(static) fclk: vk.PhysicalDeviceShaderClockFeaturesKHR
+	if shader_clock() {
+		fclk = {
+			sType               = .PHYSICAL_DEVICE_SHADER_CLOCK_FEATURES_KHR,
+			pNext               = r.next,
+			shaderSubgroupClock = true,
+		}
+		r.next = &fclk
+		append(&r.extensions, vk.KHR_SHADER_CLOCK_EXTENSION_NAME)
+	}
+}
+
+// NME_STATS=clock: what each pixel's march took on the GPU (scene_march_clock)
+shader_clock :: proc() -> bool {return eng.env("NME_STATS") == "clock"}
+
+// Whether programs that draw may write images too
+fragment_writes :: proc() -> bool {
+	return bool(eng.vulkan_context().features.fragmentStoresAndAtomics)
+}
+
 @(private)
 card_print :: proc() {
 	fmt.printfln(
@@ -64,6 +100,6 @@ card_print :: proc() {
 		eng.vulkan_context().name,
 		f64(eng.gpu_memory_size()) / 1e6,
 		f64(eng.gpu_memory_left()) / 1e6,
-		" (NME_CARD: a smaller one)" if env("NME_CARD") != "" else "",
+		" (NME_CARD: a smaller one)" if eng.env("NME_CARD") != "" else "",
 	)
 }

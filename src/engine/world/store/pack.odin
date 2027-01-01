@@ -1,6 +1,6 @@
 // Any value of plain data, strings, slices and structs of these as bytes, and back (for the store: store.odin). Read back it lies in
 // the bytes themselves where it can: keep them as long as it. A pointer or a map is not kept: it must be empty.
-package gpu
+package store
 
 import "base:runtime"
 import "core:fmt"

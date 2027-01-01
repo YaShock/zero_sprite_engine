@@ -59,7 +59,6 @@ reload :: proc(w: ^World) -> (problem: string) {
 	s, ok := scene.load(path)
 	if !ok do return fmt.tprintf("%s: cannot be loaded (the console says why)", path)
 	if over := scene.over_limits(&s); over != "" do return fmt.tprintf("%s: %s", path, over)
-	g := w.g
 	pictures := w.pictures.on || len(w.pictures.kinds) == 0
 	mode, sharpness, scale, moon_off := w.up.mode, w.up.sharpness, w.scale, w.moon_off
 	linked, day, hooks := w.linked, w.day, w.hooks
@@ -73,7 +72,7 @@ reload :: proc(w: ^World) -> (problem: string) {
 		screen = screen,
 		hooks  = hooks,
 	}
-	open_scene(w, g, path, s, moon_off)
+	open_scene(w, path, s, moon_off)
 	w.up.mode, w.up.sharpness, w.scale = mode, sharpness, scale
 	if gi_switched do gi_set(w, gi_on)
 	if !pictures do pictures_set(w, false)

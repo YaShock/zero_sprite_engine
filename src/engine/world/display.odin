@@ -1,11 +1,11 @@
 package world
 
+import eng ".."
 import "core:fmt"
 import "core:math"
 import "core:os"
 import "core:strconv"
 import "core:strings"
-import "gpu"
 
 // The eye's picture after exposure (2026-12-15, nme/LIGHT_CURVE.md, the design case): AgX Base
 // forms the picture (the scene's range onto a display, the highlight shoulder, bright colours to
@@ -42,9 +42,9 @@ Display_Curve :: struct {
 
 display_white :: proc() -> (white, black: f32) {
 	white = DISPLAY_NITS_DEFAULT
-	if v, ok := strconv.parse_f32(gpu.env("NME_DISPLAY_NITS")); ok && v > 0 do white = v
+	if v, ok := strconv.parse_f32(eng.env("NME_DISPLAY_NITS")); ok && v > 0 do white = v
 	black = white / DISPLAY_CONTRAST
-	if v, ok := strconv.parse_f32(gpu.env("NME_DISPLAY_BLACK")); ok && v > 0 do black = v
+	if v, ok := strconv.parse_f32(eng.env("NME_DISPLAY_BLACK")); ok && v > 0 do black = v
 	return
 }
 
@@ -64,8 +64,8 @@ agx_lut: []f32 // r, g, b a node, red fastest (the .cube's order)
 
 agx_lut_load :: proc() -> []f32 {
 	if agx_lut != nil do return agx_lut
-	look := gpu.env("NME_AGX_LOOK")
-	if look == "" do look = "base" if gpu.env("NME_EYE") == "agx" else AGX_LOOK_DEFAULT
+	look := eng.env("NME_AGX_LOOK")
+	if look == "" do look = "base" if eng.env("NME_EYE") == "agx" else AGX_LOOK_DEFAULT
 	contrast, white, ok := agx_look_parse(look)
 	if !ok {
 		fmt.eprintfln(
@@ -75,7 +75,7 @@ agx_lut_load :: proc() -> []f32 {
 		os.exit(1)
 	}
 	fmt.printfln("eye: AgX contrast %g, white point %g", contrast, white)
-	agx_lut = gpu.agx_table(contrast, white)
+	agx_lut = eng.agx_table_data({contrast, white})
 	return agx_lut
 }
 
@@ -240,7 +240,7 @@ display_curve :: proc(la, white, black: f32) -> (c: Display_Curve) {
 		r = max(r, prev - la_) // kept rising
 		c.t[i] = r
 		prev = la_ + r
-		if gpu.env("NME_CURVE_DEBUG") == "on" do fmt.printfln("wm %2d  scene %7.3f  night %7.3f  day %7.3f  AgX %7.3f  step %7.3f", i, l0 + f32(i) * d, tn[i], td[i], la_ + math.log10(white), r)
+		if eng.env("NME_CURVE_DEBUG") == "on" do fmt.printfln("wm %2d  scene %7.3f  night %7.3f  day %7.3f  AgX %7.3f  step %7.3f", i, l0 + f32(i) * d, tn[i], td[i], la_ + math.log10(white), r)
 	}
 	return
 }

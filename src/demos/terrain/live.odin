@@ -4,8 +4,9 @@
 package main
 
 import eng "../../engine"
-import "../../engine/world/gpu"
+import nw "../../engine/world"
 import "../../engine/world/land"
+import "../../engine/world/shaders"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -34,7 +35,6 @@ SHORE_LOOK :: f32(3.927)
 ORIGIN :: 1024 // m: a step of the origin
 
 Live :: struct {
-	g:                                          gpu.Gpu,
 	size:                                       [2]u32,
 	land:                                       Land,
 	houses:                                     [HOUSES]House,
@@ -65,8 +65,7 @@ live_main :: proc(mode: string) {
 	walking := mode == "walk" || mode == "sea"
 	a.size = {544, 306} if mode == "change" else {2560, 1440} if walking else FULL
 	a.samples = 4 if walking else 1
-	gpu.init(
-		&a.g,
+	nw.init(
 		{
 			title = "NME terrain walk",
 			width = 1280,
@@ -75,46 +74,45 @@ live_main :: proc(mode: string) {
 			vsync = walking,
 		},
 	)
-	defer gpu.shutdown(&a.g)
-	g := &a.g
-	image :: proc(g: ^gpu.Gpu, w, h: u32) -> (i: eng.Image) {
+	defer nw.shutdown()
+	image :: proc(w, h: u32) -> (i: eng.Image) {
 		i = eng.image_create(w, h, .R32_SFLOAT, {.STORAGE, .COLOR_ATTACHMENT})
 		eng.image_general(&i)
 		return
 	}
-	a.found, a.exact = image(g, a.size.x, a.size.y), image(g, a.size.x, a.size.y)
+	a.found, a.exact = image(a.size.x, a.size.y), image(a.size.x, a.size.y)
 	a.depth = eng.image_create(a.size.x, a.size.y, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT})
 	a.frame = eng.image_create(a.size.x, a.size.y, .R8G8B8A8_UNORM, {.STORAGE, .TRANSFER_SRC})
 	a.tiles = eng.buffer_create(1 << 21, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
 	a.house_buffer = eng.buffer_create(HOUSES * 32, {.STORAGE_BUFFER, .TRANSFER_DST})
 	a.sums = eng.buffer_create(int(a.size.x * a.size.y) * 16, {.STORAGE_BUFFER})
 	a.counts = eng.buffer_create(64, {.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST})
-	a.text = eng.add_text_grid(gpu.TEXT_LAYER, rows = 4)
+	a.text = eng.add_text_grid(nw.TEXT_LAYER, rows = 4)
 	stand := views()[3].eye // the foot of the mountain
 	look := views()[3].forward
 	if mode == "sea" || mode == "reach" {
 		sea_world = true
 		stand, look = {SHORE.x, 1.6, SHORE.y}, {math.cos(SHORE_LOOK), 0, math.sin(SHORE_LOOK)}
 	}
-	a.with_things = mode != "change" && mode != "moving" && gpu.env("NME_T_THINGS") != "off"
+	a.with_things = mode != "change" && mode != "moving" && eng.env("NME_T_THINGS") != "off"
 	a.far.on = mode == "walk"
-	a.haze = 0.3 if gpu.env("NME_T_HAZE") == "0.3" else 3 if gpu.env("NME_T_HAZE") == "3" else 1
-	a.hides = image(g, (a.size.x + 7) / 8, (a.size.y + 7) / 8)
+	a.haze = 0.3 if eng.env("NME_T_HAZE") == "0.3" else 3 if eng.env("NME_T_HAZE") == "3" else 1
+	a.hides = image((a.size.x + 7) / 8, (a.size.y + 7) / 8)
 	a.list = eng.buffer_create(2 * 4 << 21, {.STORAGE_BUFFER})
 	a.args = eng.buffer_create(32, {.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST})
 	far_make(a)
-	things_make(g, &a.things, {stand.x, stand.z})
-	land_make(g, &a.land, {stand.x, stand.z})
+	things_make(&a.things, {stand.x, stand.z})
+	land_make(&a.land, {stand.x, stand.z})
 	S :: size_of(Live_Push)
 	h := eng.Sampled{&a.land.image, eng.sampler_create()}
-	a.grid = gpu.raster_create(
+	a.grid = shaders.raster_create(
 		"terrain_live_grid",
 		[]eng.Binding{h, eng.Texels{&a.tiles, .R32G32B32A32_SINT}},
 		S,
 		.R32_SFLOAT,
 		.D32_SFLOAT,
 	)
-	a.house_pass = gpu.raster_create(
+	a.house_pass = shaders.raster_create(
 		"terrain_live_house",
 		[]eng.Binding{h, &a.house_buffer},
 		S,
@@ -122,20 +120,20 @@ live_main :: proc(mode: string) {
 		.D32_SFLOAT,
 	)
 	seen_ := eng.Texels{&a.things.seen, .R32_UINT}
-	a.hide = gpu.compute_create("terrain_live_hide", []eng.Binding{h, &a.found, &a.hides}, S)
-	a.seen_pass = gpu.compute_create(
+	a.hide = shaders.compute_create("terrain_live_hide", []eng.Binding{h, &a.found, &a.hides}, S)
+	a.seen_pass = shaders.compute_create(
 		"terrain_live_seen",
 		[]eng.Binding{h, &a.things.buffer, seen_, &a.hides, &a.args, &a.list},
 		S,
 	)
-	a.listed = gpu.raster_create(
+	a.listed = shaders.raster_create(
 		"terrain_live_listed",
 		[]eng.Binding{h, &a.things.buffer, seen_, &a.list},
 		S,
 		.R32_SFLOAT,
 		.D32_SFLOAT,
 	)
-	a.things_pass = gpu.raster_create(
+	a.things_pass = shaders.raster_create(
 		"terrain_live_things",
 		[]eng.Binding{h, &a.things.buffer, eng.Texels{&a.things.seen, .R32_UINT}},
 		S,
@@ -143,7 +141,7 @@ live_main :: proc(mode: string) {
 		.D32_SFLOAT,
 	)
 	far_ := &a.far
-	a.shade = gpu.compute_create(
+	a.shade = shaders.compute_create(
 		"terrain_live_shade",
 		[]eng.Binding {
 			h,
@@ -157,12 +155,12 @@ live_main :: proc(mode: string) {
 		},
 		S,
 	)
-	far_.take = gpu.compute_create(
+	far_.take = shaders.compute_create(
 		"terrain_live_far",
 		[]eng.Binding{h, &a.house_buffer, &far_.found, &far_.raw, &far_.depth},
 		S,
 	)
-	far_.sharp = gpu.compute_create(
+	far_.sharp = shaders.compute_create(
 		"terrain_live_far_sharp",
 		[]eng.Binding{h, &a.house_buffer, &far_.depth, &far_.color, &far_.deep, &far_.raw},
 		S,
@@ -170,8 +168,8 @@ live_main :: proc(mode: string) {
 	far_.grid = a.grid
 	far_.grid.name = "terrain_far_draw"
 	if mode == "change" {
-		a.exact_pass = gpu.compute_create("terrain_live_exact", []eng.Binding{h, &a.exact}, S)
-		a.check = gpu.compute_create(
+		a.exact_pass = shaders.compute_create("terrain_live_exact", []eng.Binding{h, &a.exact}, S)
+		a.check = shaders.compute_create(
 			"terrain_live_check",
 			[]eng.Binding{&a.exact, &a.found, &a.counts},
 			S,
@@ -219,9 +217,9 @@ village :: proc(a: ^Live, middle: [2]f32) {
 // Everything asked for made and in place
 land_settle :: proc(a: ^Live, eye: [3]f32) {
 	for _ in 0 ..< 4000 {
-		if !gpu.frame_begin(&a.g, &a.frame) do return
-		land_frame(&a.g, &a.land, {eye.x, eye.z}, 0)
-		gpu.frame_end(&a.g, &a.frame)
+		if !nw.frame_begin(&a.frame) do return
+		land_frame(&a.land, {eye.x, eye.z}, 0)
+		nw.frame_end(&a.frame)
 		if a.land.job.state == .None && len(a.land.asked) == 0 || a.land.job.state == .None && a.land.growing do return
 		time.sleep(time.Millisecond)
 	}
@@ -280,7 +278,7 @@ live_houses :: proc(a: ^Live, p: Live_Push) {
 }
 
 live_draw :: proc(a: ^Live, v: View, houses, shade: bool) -> (p: Live_Push) {
-	g, f := &a.g, &a.far
+	f := &a.far
 	p = live_push(a, v)
 	tiles := make([dynamic][4]i32, 0, 8192, context.temp_allocator)
 	bundles := make([dynamic]u32, 0, 8192, context.temp_allocator)
@@ -373,7 +371,6 @@ volcano_at :: proc(l: ^Land, at: [2]f32) {
 // ---------------------------------------------------------------- the walk
 
 walk :: proc(a: ^Live, stand, look: [3]f32) {
-	g := &a.g
 	l := &a.land
 	eye := stand
 	yaw, pitch := math.to_degrees(math.atan2(look.x, -look.z)), f32(4)
@@ -382,9 +379,9 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 	shot := 0
 	worst, shown: f64
 	since := time.tick_now()
-	auto, n := gpu.env("NME_T_AUTO") != "", 0 // the keys pressed by itself, two pictures, the end
+	auto, n := eng.env("NME_T_AUTO") != "", 0 // the keys pressed by itself, two pictures, the end
 	eng.capture_mouse(true)
-	for gpu.frame_begin(g, &a.frame) {
+	for nw.frame_begin(&a.frame) {
 		dt := f32(time.duration_seconds(time.tick_since(last)))
 		last = time.tick_now()
 		worst = max(worst, f64(dt) * 1000)
@@ -416,7 +413,7 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 			r := clamp(linalg.length(p - eye) * 0.12, 4, 60)
 			crater_at(l, {p.x, p.z}, r)
 			eng.writes_begin()
-			things_hit(g, &a.things, {p.x, p.z}, 1.3 * r)
+			things_hit(&a.things, {p.x, p.z}, 1.3 * r)
 			eng.writes_end()
 		}
 		if (eng.key_pressed(.V) || auto && n % 400 == 120) && !l.growing do if p, met := land_hit(l, eye, f); met do volcano_at(l, {p.x, p.z})
@@ -435,14 +432,14 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 			land.wait(l)
 			clear(&l.edits); clear(&l.asked)
 			l.growing, l.quake.amp = false, 0
-			land_make(g, l, {eye.x, eye.z}) // (between frames: nothing of this one is recorded yet)
+			land_make(l, {eye.x, eye.z}) // (between frames: nothing of this one is recorded yet)
 			village(a, {eye.x, eye.z})
-			things_make(g, &a.things, {eye.x, eye.z})
+			things_make(&a.things, {eye.x, eye.z})
 			far_forget(&a.far)
 			a.far.edits = 0
 			last = time.tick_now()
 		}
-		land_frame(g, l, {eye.x, eye.z}, dt)
+		land_frame(l, {eye.x, eye.z}, dt)
 		ground := land_height(l, {eye.x, eye.z}) + 1.6
 		eye.y = max(eye.y, ground) if fly else ground
 		live_draw(a, {"", eye, f}, true, true)
@@ -484,8 +481,8 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 			),
 		)
 		eng.show_text_grid(&a.text)
-		gpu.frame_end(g, &a.frame)
-		if path := gpu.shot_due(n - 1); path != "" {eng.image_save(&a.frame, path); break}
+		nw.frame_end(&a.frame)
+		if path := nw.shot_due(n - 1); path != "" {eng.image_save(&a.frame, path); break}
 		if eng.key_pressed(.F12) || auto && (n == 360 || n == 740) {
 			os.make_directory_all("debug/terrain")
 			shot += 1
@@ -596,17 +593,17 @@ change :: proc(a: ^Live, stand, look: [3]f32) {
 				math.sin(turn) * math.cos(down),
 			}
 			for row := u32(0); row < a.size.y; row += 32 {
-				gpu.frame_begin(&a.g, &a.frame)
+				nw.frame_begin(&a.frame)
 				p := live_push(a, v)
 				p.more.x = i32(row)
 				eng.compute_run(&a.exact_pass, a.size.x, 32, &p)
-				gpu.frame_end(&a.g, &a.frame)
+				nw.frame_end(&a.frame)
 			}
-			gpu.frame_begin(&a.g, &a.frame)
+			nw.frame_begin(&a.frame)
 			p := live_draw(a, v, false, false)
 			eng.buffer_fill(&a.counts, 0, 64, 0)
 			eng.compute_run(&a.check, a.size.x, a.size.y, &p)
-			gpu.frame_end(&a.g, &a.frame)
+			nw.frame_end(&a.frame)
 			c: [16]u32
 			eng.buffer_read(&a.counts, slice.to_bytes(c[:]))
 			wrong += u64(c[2]); holes += u64(c[3]); extra += u64(c[4]); ground += u64(c[1])
@@ -655,7 +652,7 @@ change :: proc(a: ^Live, stand, look: [3]f32) {
 	crater_at(l, at + {-300, 80}, 60)
 	land_settle(a, stand)
 	report(a, "two craters", stand + {30, 0, 15})
-	if gpu.env("NME_T_SHORT") != "" do return
+	if eng.env("NME_T_SHORT") != "" do return
 	for k in 1 ..= 60 {
 		x := f32(k if k <= 30 else 60 - k) * 60
 		land_settle(a, stand + {x, 0, -0.7 * x})
@@ -714,11 +711,10 @@ change :: proc(a: ^Live, stand, look: [3]f32) {
 // A flight and a run with everything going on, at 60 pictures a second: what a frame costs at the worst; then pictures
 moving :: proc(a: ^Live, stand, look: [3]f32) {
 	l := &a.land
-	g := &a.g
 	sums: eng.PassSums
 	defer delete(sums.passes)
 	along := linalg.normalize([3]f32{look.x, 0, look.z})
-	if gpu.env("NME_T_SHORT") == "" do for part in ([]struct {
+	if eng.env("NME_T_SHORT") == "" do for part in ([]struct {
 			name:      string,
 			speed, up: f32,
 			events:    bool,
@@ -731,7 +727,7 @@ moving :: proc(a: ^Live, stand, look: [3]f32) {
 		eye := stand
 		for f in 0 ..< FRAMES {
 			t0 := time.tick_now()
-			if !gpu.frame_begin(g, &a.frame) do return
+			if !nw.frame_begin(&a.frame) do return
 			eng.pass_sums_add(&sums)
 			eye += along * part.speed / 60
 			if part.events {
@@ -740,13 +736,13 @@ moving :: proc(a: ^Live, stand, look: [3]f32) {
 				if f % 40 == 20 do crater_at(l, {eye.x, eye.z} + {along.x, along.z} * 60 + {f32(f % 7) * 6 - 18, 0}, 15)
 			}
 			t := time.tick_now()
-			land_frame(g, l, {eye.x, eye.z}, 1.0 / 60)
+			land_frame(l, {eye.x, eye.z}, 1.0 / 60)
 			eye.y = land_height(l, {eye.x, eye.z}) + part.up
 			live_draw(a, {"", eye, look}, true, true)
 			ms := time.duration_milliseconds(time.tick_since(t))
 			sum += ms
 			worst = max(worst, ms)
-			gpu.frame_end(g, &a.frame)
+			nw.frame_end(&a.frame)
 			free_all(context.temp_allocator)
 			if left := time.Duration(16_600_000) - time.tick_since(t0); left > 0 do time.sleep(left)
 		}
@@ -762,10 +758,10 @@ moving :: proc(a: ^Live, stand, look: [3]f32) {
 		sums: eng.PassSums
 		defer delete(sums.passes)
 		for k in 0 ..< 300 {
-			if !gpu.frame_begin(&a.g, &a.frame) do return
+			if !nw.frame_begin(&a.frame) do return
 			if k >= 60 do eng.pass_sums_add(&sums)
 			live_draw(a, v, houses, true)
-			gpu.frame_end(&a.g, &a.frame)
+			nw.frame_end(&a.frame)
 			free_all(context.temp_allocator)
 		}
 		fmt.printfln(
@@ -785,17 +781,17 @@ moving :: proc(a: ^Live, stand, look: [3]f32) {
 	l.quake.t = 4
 	paced(a, "... and an earthquake", w)
 	l.growing, l.quake.amp = false, 0
-	if gpu.env("NME_T_SHORT") != "" do return
+	if eng.env("NME_T_SHORT") != "" do return
 	// pictures: anew
 	clear(&l.edits)
-	land_make(g, l, {stand.x, stand.z})
+	land_make(l, {stand.x, stand.z})
 	village(a, {stand.x, stand.z})
 	land_settle(a, stand)
 	a.samples = 4
 	shot :: proc(a: ^Live, name: string, v: View) {
-		gpu.frame_begin(&a.g, &a.frame)
+		nw.frame_begin(&a.frame)
 		live_draw(a, v, true, true)
-		gpu.frame_end(&a.g, &a.frame)
+		nw.frame_end(&a.frame)
 		eng.image_save(&a.frame, fmt.tprintf("debug/terrain/%s.png", name))
 	}
 	v := View{"", stand + {0, 22, 0} - along * 60, linalg.normalize(along + {0, -0.16, 0})}

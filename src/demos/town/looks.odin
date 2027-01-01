@@ -3,13 +3,12 @@ package main
 // NME_LOOKS=on (TOWN=<...> looks): the engine's looks in the world. The editor's shapes_3d look
 // (a twisted, perforated column with a ring melted onto it), sphere traced per pixel along the
 // rays of the world's camera, stands where three rays from the first view meet the world, its
-// center on the surface: the engine draws it over the world's picture (gpu.LOOKS_LAYER), behind
+// center on the surface: the engine draws it over the world's picture (nw.LOOKS_LAYER), behind
 // the world's depth (nw.share_depth), so the half of it inside what it stands on is hidden.
 
 import eng "../../engine"
 import fx "../../engine/vfx"
 import nw "../../engine/world"
-import "../../engine/world/gpu"
 import "core:math/linalg"
 
 LOOK_SCALE :: 1.2 // m a unit of the shape (it spans about two)
@@ -21,14 +20,14 @@ LOOK_VEIN :: eng.Color{58, 106, 208, 255}
 // first frame is drawn)
 looks_place :: proc(wd: ^nw.World, eye, forward: [3]f32) {
 	nw.share_depth(wd, true)
-	eng.set_layer_sorted(gpu.LOOKS_LAYER, true)
+	eng.set_layer_sorted(nw.LOOKS_LAYER, true)
 	right := linalg.normalize(linalg.cross(forward, [3]f32{0, 1, 0}))
 	for a in ([3]f32{-0.3, 0, 0.3}) {
 		dir := linalg.normalize(forward + right * a + {0, -0.12, 0})
 		hit := nw.ray(wd, eye, dir, 300)
 		if !hit.ok do continue
 		at := eye + dir * hit.t
-		id := eng.add_entity(shape_look(at), {}, {1, 1}, {z_index = gpu.LOOKS_LAYER})
+		id := eng.add_entity(shape_look(at), {}, {1, 1}, {z_index = nw.LOOKS_LAYER})
 		corners := eng.sphere_corners(at, LOOK_REACH)
 		eng.set_bounds(id, corners[:], at)
 	}

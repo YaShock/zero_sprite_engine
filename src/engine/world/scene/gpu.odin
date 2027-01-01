@@ -3,7 +3,6 @@ package scene
 
 import eng "../.."
 import surface "../../surface"
-import "../gpu"
 import shade "../shade"
 import sh "../shape"
 import "core:fmt"
@@ -69,7 +68,7 @@ MATERIAL_ROOM :: 512 // blocks more than the scene comes with, for those named w
 GLASS_CORE :: 0xffffffff // E6 step 4: a pane (a box; its core is unused): the sun's and the bounce's rays pass it, tinted (lib/march.slang)
 WORLD_PLANES :: 32 // E2: planes a convex shape added while running may have (a Voronoi cell has 10-20)
 
-upload :: proc(g: ^gpu.Gpu, s: ^Scene) -> (out: Gpu_Scene) {
+upload :: proc(s: ^Scene) -> (out: Gpu_Scene) {
 	shapes: [dynamic]Gpu_Shape
 	planes: [dynamic][4]f32
 	first := make([]u32, len(s.protos))
@@ -102,8 +101,8 @@ upload :: proc(g: ^gpu.Gpu, s: ^Scene) -> (out: Gpu_Scene) {
 	out.world_planes = len(planes)
 	if len(s.protos) > 0 && s.protos[0].exact do resize(&planes, len(planes) + WORLD_ROOM * WORLD_PLANES)
 	out.n_shapes, out.n_planes, out.n_instances = len(shapes), len(planes), len(out.instances_cpu)
-	out.shapes = device_buffer(g, slice_bytes(shapes[:]))
-	out.planes = device_buffer(g, slice_bytes(planes[:]))
+	out.shapes = device_buffer(slice_bytes(shapes[:]))
+	out.planes = device_buffer(slice_bytes(planes[:]))
 	out.instances = eng.buffer_create(
 		OBJECTS_SIZE,
 		{.STORAGE_BUFFER, .UNIFORM_TEXEL_BUFFER, .TRANSFER_DST},
@@ -238,7 +237,7 @@ seen_pack :: proc(instance, material, shape: u32) -> [2]u32 {return {
 	}}
 #assert(MAX_INSTANCES <= 1 << 16)
 
-destroy :: proc(g: ^gpu.Gpu, gs: ^Gpu_Scene) {
+destroy :: proc(gs: ^Gpu_Scene) {
 	eng.buffer_destroy(&gs.shapes)
 	eng.buffer_destroy(&gs.planes)
 	eng.buffer_destroy(&gs.instances)
@@ -261,7 +260,7 @@ instance_flags :: proc(s: ^Scene, inst: Instance) -> (f: u32) {
 }
 
 @(private)
-device_buffer :: proc(g: ^gpu.Gpu, data: []byte) -> eng.Buffer {
+device_buffer :: proc(data: []byte) -> eng.Buffer {
 	b := eng.buffer_create(len(data), {.STORAGE_BUFFER, .UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
 	eng.buffer_upload(&b, data)
 	return b

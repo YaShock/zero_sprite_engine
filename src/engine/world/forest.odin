@@ -20,8 +20,9 @@ import "core:strconv"
 import "core:strings"
 import "core:time"
 import "gen"
-import "gpu"
 import "land"
+import "shaders"
+import "store"
 import vk "vendor:vulkan"
 
 FOREST_STEP :: f32(4) // m, forest_rule.slang's
@@ -130,7 +131,7 @@ World_Forest :: struct {
 
 @(private)
 forest_open :: proc(w: ^World) {
-	f, g, path := &w.forest, w.g, w.s.file.ground.forest
+	f, path := &w.forest, w.s.file.ground.forest
 	if path == "" || !w.land.on do return
 	from := time.tick_now()
 	taken, _ := eng.gpu_memory_taken()
@@ -149,8 +150,8 @@ forest_open :: proc(w: ^World) {
 	}
 	f.px = {FOREST_NEAR_PX, FOREST_FAR_PX}
 	f.below = FOREST_BELOW
-	if v, fine := strconv.parse_f32(gpu.env("NME_FOREST_BELOW")); fine do f.below = v
-	for s, i in strings.split(gpu.env("NME_FOREST"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 2 do f.px[i] = v
+	if v, fine := strconv.parse_f32(eng.env("NME_FOREST_BELOW")); fine do f.below = v
+	for s, i in strings.split(eng.env("NME_FOREST"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 2 do f.px[i] = v
 	twigs := make([dynamic]Twig, context.temp_allocator)
 	limbs := make([dynamic]gen.Pine_Limb, context.temp_allocator)
 	b := &f.b
@@ -253,7 +254,7 @@ forest_open :: proc(w: ^World) {
 	}
 	under := w.s.file.ground.forest_under
 	sheets := make([dynamic]gen.Pine_Params, context.temp_allocator)
-	if len(under) == len(UNDER) && gpu.env("NME_UNDER") != "off" {
+	if len(under) == len(UNDER) && eng.env("NME_UNDER") != "off" {
 		next := 8
 		green: [3]f32
 		for count, k in UNDER {
@@ -385,34 +386,32 @@ forest_open :: proc(w: ^World) {
 	}
 	sheet_high := u32(1024 * kinds + (1536 if f.under else 0))
 	b.low = {FOREST_LOW_PX, FOREST_TALL_PX, 0, f32(sheet_high)}
-	for s, i in strings.split(gpu.env("NME_UNDER"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 2 do b.low[i] = v
+	for s, i in strings.split(eng.env("NME_UNDER"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 2 do b.low[i] = v
 	assert(f.most_twigs < 2048 && f.most_limbs + f.most_trunk < 2048, "a tree of too many pieces")
 	four :: proc(v: [3]f32, w: f32) -> [4]f32 {return {v.x, v.y, v.z, w}}
 	f.gale = 0 // (off: branches in the middle and fallen trunks moved too, and it added little; to be tuned later, the user, 2026-12-29)
-	if v, fine := strconv.parse_f32(gpu.env("NME_WIND")); fine do f.gale = max(v, 0)
+	if v, fine := strconv.parse_f32(eng.env("NME_WIND")); fine do f.gale = max(v, 0)
 	b.wind.xy = linalg.normalize([2]f32{1, 0.35})
-	f.closed = 0 if gpu.env("NME_FOREST_SEA") == "off" else 1
+	f.closed = 0 if eng.env("NME_FOREST_SEA") == "off" else 1
 	f.wall = FOREST_WALL
-	for s, i in strings.split(gpu.env("NME_WALL"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 3 do f.wall[i] = v
+	for s, i in strings.split(eng.env("NME_WALL"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 3 do f.wall[i] = v
 	b.frame = {0, f32(kinds - 1), 0, f32(f.most_twigs)}
 	if len(w.land.edits) > FOREST_CLEAR do fmt.printfln("forest: %d places to keep clear, only %d can be", len(w.land.edits), FOREST_CLEAR)
 
 	store :: proc(
-		g: ^gpu.Gpu,
 		size: int,
 		more: vk.BufferUsageFlags = {},
 	) -> eng.Buffer {return eng.buffer_create(size, {.STORAGE_BUFFER, .TRANSFER_DST} + more)}
 	f.block = eng.buffer_create(size_of(Forest_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	f.twigs, f.limbs =
-		store(g, len(twigs) * size_of(Twig)), store(g, len(limbs) * size_of(gen.Pine_Limb))
+		store(len(twigs) * size_of(Twig)), store(len(limbs) * size_of(gen.Pine_Limb))
 	eng.buffer_upload(&f.twigs, slice.to_bytes(twigs[:]))
 	eng.buffer_upload(&f.limbs, slice.to_bytes(limbs[:]))
 	f.near, f.middle =
-		store(g, (FOREST_NEAR + FOREST_TALL + FOREST_LOW + FOREST_THIN) * 16),
-		store(g, FOREST_MIDDLE * 16)
-	f.args = store(g, 160, {.INDIRECT_BUFFER, .TRANSFER_SRC})
+		store((FOREST_NEAR + FOREST_TALL + FOREST_LOW + FOREST_THIN) * 16),
+		store(FOREST_MIDDLE * 16)
+	f.args = store(160, {.INDIRECT_BUFFER, .TRANSFER_SRC})
 	image :: proc(
-		g: ^gpu.Gpu,
 		i: ^eng.Image,
 		x, y: u32,
 		format: vk.Format,
@@ -422,7 +421,7 @@ forest_open :: proc(w: ^World) {
 		i^ = eng.image_create(x, y, format, usage, z)
 		eng.image_general(i)
 	}
-	image(g, &f.needles, 2048, sheet_high, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST})
+	image(&f.needles, 2048, sheet_high, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST})
 	twig_pictures := make([dynamic]u32, context.temp_allocator) // one kind's under the other's
 	for p in recipes[:kinds] do append(&twig_pictures, ..gen.pine_twig_picture(p))
 	if f.under { 	// and what grows under them two side by side, half as fine
@@ -445,25 +444,16 @@ forest_open :: proc(w: ^World) {
 			h = {f32(lo.x) / s, f32(hi.x) / s, f32(lo.y) / s, f32(hi.y) / s}
 		}
 	}
-	land.image_upload(g, &f.needles, slice.reinterpret([]f32, twig_pictures[:]))
+	land.image_upload(&f.needles, slice.reinterpret([]f32, twig_pictures[:]))
 	image(
-		g,
 		&f.pictures,
 		48 * FOREST_CELL.x,
 		10 * FOREST_CELL.y,
 		.R8G8B8A8_UNORM,
 		{.SAMPLED, .STORAGE},
 	)
+	image(&f.ways, 48 * FOREST_CELL.x, 10 * FOREST_CELL.y, .R8G8B8A8_UNORM, {.SAMPLED, .STORAGE})
 	image(
-		g,
-		&f.ways,
-		48 * FOREST_CELL.x,
-		10 * FOREST_CELL.y,
-		.R8G8B8A8_UNORM,
-		{.SAMPLED, .STORAGE},
-	)
-	image(
-		g,
 		&f.shade,
 		FOREST_SHADE,
 		SHADE_LEVELS * FOREST_SHADE,
@@ -471,25 +461,16 @@ forest_open :: proc(w: ^World) {
 		{.SAMPLED, .STORAGE},
 	)
 	image(
-		g,
 		&f.shade_drawn,
 		FOREST_SHADE,
 		FOREST_SHADE,
 		.R16G16B16A16_UNORM,
 		{.SAMPLED, .COLOR_ATTACHMENT},
 	)
-	image(g, &f.mean, 32, 16, .R16G16B16A16_SFLOAT, {.SAMPLED, .STORAGE}, u32(16 * kinds))
+	image(&f.mean, 32, 16, .R16G16B16A16_SFLOAT, {.SAMPLED, .STORAGE}, u32(16 * kinds))
+	image(&f.canopy, land.N, (land.RINGS - FOREST_FIRST) * land.N, .R32_UINT, {.SAMPLED, .STORAGE})
+	image(&f.places, FOREST_PLACES, FOREST_PLACES, .R32_UINT, {.SAMPLED, .STORAGE})
 	image(
-		g,
-		&f.canopy,
-		land.N,
-		(land.RINGS - FOREST_FIRST) * land.N,
-		.R32_UINT,
-		{.SAMPLED, .STORAGE},
-	)
-	image(g, &f.places, FOREST_PLACES, FOREST_PLACES, .R32_UINT, {.SAMPLED, .STORAGE})
-	image(
-		g,
 		&f.what,
 		FOREST_CELL.x * FOREST_FINE,
 		FOREST_CELL.y * FOREST_FINE,
@@ -503,29 +484,33 @@ forest_open :: proc(w: ^World) {
 		{.DEPTH_STENCIL_ATTACHMENT},
 	)
 
-	if f.under do image(g, &f.low, FOREST_PLACES, FOREST_PLACES, .R32_UINT, {.SAMPLED, .STORAGE})
+	if f.under do image(&f.low, FOREST_PLACES, FOREST_PLACES, .R32_UINT, {.SAMPLED, .STORAGE})
 
 	S :: size_of(Push)
 	s := w.bricks.sampler
 	block, heights, ground :=
 		eng.Uniform{&f.block}, eng.Sampled{&w.land.image, s}, eng.Uniform{&w.land.block}
-	f.place = gpu.compute_create(
+	f.place = shaders.compute_create(
 		"forest_place",
 		[]eng.Binding{block, heights, ground, &f.places},
 		S,
 	)
-	f.make_ = gpu.compute_create(
+	f.make_ = shaders.compute_create(
 		"forest_make",
 		[]eng.Binding{block, heights, ground, &f.canopy},
 		S,
 	)
-	f.picture = gpu.compute_create(
+	f.picture = shaders.compute_create(
 		"forest_picture",
 		[]eng.Binding{block, &f.twigs, &f.what, &f.pictures, eng.Sampled{&f.needles, s}, &f.ways},
 		S,
 	)
-	f.levels = gpu.compute_create("forest_levels", []eng.Binding{block, &f.pictures, &f.ways}, S)
-	f.sums = store(g, 256 * 16 * kinds * 32, {.TRANSFER_SRC})
+	f.levels = shaders.compute_create(
+		"forest_levels",
+		[]eng.Binding{block, &f.pictures, &f.ways},
+		S,
+	)
+	f.sums = store(256 * 16 * kinds * 32, {.TRANSFER_SRC})
 	f.sums_back = eng.buffer_create(f.sums.size, {.TRANSFER_DST}, host = true, cached = true)
 	f.made_of = mean_made_of(
 		f,
@@ -533,12 +518,12 @@ forest_open :: proc(w: ^World) {
 		slice.to_bytes(limbs[:]),
 		slice.to_bytes(twig_pictures[:]),
 	)
-	f.mean_pass = gpu.compute_create(
+	f.mean_pass = shaders.compute_create(
 		"forest_mean",
 		[]eng.Binding{block, eng.Sampled{&f.pictures, s}, &f.mean, &f.sums},
 		S,
 	)
-	f.shade_seen = gpu.compute_create(
+	f.shade_seen = shaders.compute_create(
 		"shade_seen",
 		[]eng.Binding {
 			block,
@@ -551,7 +536,7 @@ forest_open :: proc(w: ^World) {
 		},
 		S,
 	)
-	f.shade_crowns = gpu.raster_create(
+	f.shade_crowns = shaders.raster_create(
 		"shade_crowns",
 		[]eng.Binding{block, eng.Sampled{&f.pictures, s}, &f.middle, &f.limbs},
 		S,
@@ -559,7 +544,7 @@ forest_open :: proc(w: ^World) {
 		.UNDEFINED,
 		.Over_Highest,
 	)
-	f.shade_trunks = gpu.raster_create(
+	f.shade_trunks = shaders.raster_create(
 		"shade_trunks",
 		[]eng.Binding{block, eng.Sampled{&f.pictures, s}, &f.middle, &f.limbs},
 		S,
@@ -567,23 +552,23 @@ forest_open :: proc(w: ^World) {
 		.UNDEFINED,
 		.Highest,
 	)
-	f.shade_keep = gpu.compute_create(
+	f.shade_keep = shaders.compute_create(
 		"shade_keep",
 		[]eng.Binding{eng.Sampled{&f.shade_drawn, s}, &f.shade},
 		S,
 	)
 	if f.under {
-		f.place_low = gpu.compute_create(
+		f.place_low = shaders.compute_create(
 			"forest_low",
 			[]eng.Binding{block, heights, ground, &f.low},
 			S,
 		)
-		f.shade_low = gpu.compute_create(
+		f.shade_low = shaders.compute_create(
 			"shade_low",
 			[]eng.Binding{block, heights, ground, eng.Sampled{&f.low, s}, &f.args, &f.middle},
 			S,
 		)
-		f.shade_twigs = gpu.raster_create(
+		f.shade_twigs = shaders.raster_create(
 			"shade_twigs",
 			[]eng.Binding{block, eng.Sampled{&f.needles, s}, &f.middle, &f.twigs},
 			S,
@@ -596,7 +581,7 @@ forest_open :: proc(w: ^World) {
 		w: ^World,
 		name: string,
 		binds: []eng.Binding,
-	) -> eng.GpuProgram {return gpu.raster_create(name, binds, S, .R32G32_UINT, .D32_SFLOAT)}
+	) -> eng.GpuProgram {return shaders.raster_create(name, binds, S, .R32G32_UINT, .D32_SFLOAT)}
 	f.draw_twigs = draw(w, "forest_twigs", {block, eng.Sampled{&f.needles, s}, &f.near, &f.twigs})
 	f.draw_limbs = draw(w, "forest_limbs", {block, eng.Sampled{&f.needles, s}, &f.near, &f.limbs})
 	f.draw_trunks = draw(
@@ -631,7 +616,7 @@ forest_open :: proc(w: ^World) {
 
 @(private)
 forest_close :: proc(w: ^World) {
-	f, g := &w.forest, w.g
+	f := &w.forest
 	if !f.on do return
 	grass_close(w)
 	delete(f.stand)
@@ -645,11 +630,11 @@ forest_close :: proc(w: ^World) {
 // It asks the tiles of what hides (unseen.odin's), made anew with the room for shapes
 @(private)
 forest_seen_make :: proc(w: ^World) {
-	f, g := &w.forest, w.g
+	f := &w.forest
 	if !f.on do return
 	if f.seen.pipeline != 0 do eng.program_destroy(&f.seen)
 	s := w.bricks.sampler
-	f.seen = gpu.compute_create(
+	f.seen = shaders.compute_create(
 		"forest_seen",
 		[]eng.Binding {
 			eng.Uniform{&f.block},
@@ -667,7 +652,7 @@ forest_seen_make :: proc(w: ^World) {
 	grass_seen_make(w)
 	if !f.under do return
 	if f.seen_low.pipeline != 0 do eng.program_destroy(&f.seen_low)
-	f.seen_low = gpu.compute_create(
+	f.seen_low = shaders.compute_create(
 		"forest_seen_low",
 		[]eng.Binding {
 			eng.Uniform{&f.block},
@@ -730,7 +715,7 @@ FOREST_LAST :: 1980 // m: no tree stands out of the layer beyond (forest.slang's
 // Before the shapes: its numbers, and what of the maps the eye has moved on to. The first frame takes the pictures too
 @(private)
 forest_frame :: proc(w: ^World, push: ^Push) {
-	f, g := &w.forest, w.g
+	f := &w.forest
 	if !f.on do return
 	l := &w.land
 	metre := push.forward.w * push.size_time.y / 2 // pixels a metre has at a metre
@@ -856,24 +841,24 @@ mean_made_of :: proc(f: ^World_Forest, twigs, limbs, sheet: []byte) -> u128 {
 	append(
 		&parts,
 		u128(#load_hash("forest.odin", "fnv64a")),
-		gpu.store_key(slice.bytes_from_ptr(&f.b, size_of(f.b))),
+		store.key_of(slice.bytes_from_ptr(&f.b, size_of(f.b))),
 		u128(transmute(u32)f.gale),
 	)
-	append(&parts, gpu.store_key(twigs), gpu.store_key(limbs), gpu.store_key(sheet))
+	append(&parts, store.key_of(twigs), store.key_of(limbs), store.key_of(sheet))
 	for name in ([]string{"forest_mean", "forest_picture", "forest_levels", "forest_twigs.vert", "forest_twigs.frag", "forest_limbs.vert", "forest_limbs.frag", "forest_trunks.vert", "forest_trunks.frag"}) {
-		program := gpu.shader_spirv(fmt.tprintf("%s.spv", name))
-		append(&parts, gpu.store_key(program))
+		program := shaders.spirv(fmt.tprintf("%s.spv", name))
+		append(&parts, store.key_of(program))
 	}
-	return gpu.store_key(slice.to_bytes(parts[:]))
+	return store.key_of(slice.to_bytes(parts[:]))
 }
 
 // The mean light for the sun's height: from the store, or a ray more of it a frame, and into the store once it is whole
 @(private = "file")
 mean_frame :: proc(w: ^World, push: ^Push) {
-	f, g := &w.forest, w.g
+	f := &w.forest
 	if f.back_in > 0 {
 		f.back_in -= 1
-		if f.back_in == 0 do gpu.store_write("forest", f.key, ([^]byte)(f.sums_back.mapped)[:f.sums_back.size])
+		if f.back_in == 0 do store.write("forest", f.key, ([^]byte)(f.sums_back.mapped)[:f.sums_back.size])
 	}
 	q := push^
 	q.sun.y = max(push.sun.y, 0.02)
@@ -881,8 +866,8 @@ mean_frame :: proc(w: ^World, push: ^Push) {
 	if !f.taken || abs(q.sun.y - f.sun) > 1e-3 {
 		f.sun, f.rays, f.back_in = q.sun.y, 0, 0
 		made := [2]u128{f.made_of, u128(transmute(u32)f.sun)}
-		f.key = gpu.store_key(slice.to_bytes(made[:]))
-		if data, whole, ok := gpu.store_read("forest", f.key); ok {
+		f.key = store.key_of(slice.to_bytes(made[:]))
+		if data, whole, ok := store.read("forest", f.key); ok {
 			if len(data) == f.sums.size {
 				eng.writes_begin()
 				if eng.buffer_write(&f.sums, 0, data) do f.rays = FOREST_RAYS
@@ -892,7 +877,7 @@ mean_frame :: proc(w: ^World, push: ^Push) {
 		}
 		if f.rays == 0 do add = 1 if f.taken else FOREST_RAYS_FIRST // (another sun: the old light stays for the first few frames)
 	} else if f.rays < FOREST_RAYS {
-		add = 1 if gpu.env("NME_SHOT") == "" else FOREST_RAYS_FIRST // (a picture for a check: soon finished)
+		add = 1 if eng.env("NME_SHOT") == "" else FOREST_RAYS_FIRST // (a picture for a check: soon finished)
 	} else do return
 	add = min(add, FOREST_RAYS - f.rays)
 	q.counts = {u32(f.rays), u32(add), 1 if f.rays + add >= FOREST_RAYS_FIRST else 0, 0}
@@ -923,7 +908,7 @@ shade_moved :: proc(w: ^World, push: ^Push, all: bool) -> (again: [SHADE_LEVELS]
 		L.x / max(L.y, 0.01),
 		L.z / max(L.y, 0.01),
 		L.y,
-		1 if L.y > 0.12 && gpu.env("NME_FOREST_SHADE") != "off" else 0,
+		1 if L.y > 0.12 && eng.env("NME_FOREST_SHADE") != "off" else 0,
 	} // (lower: too long to follow)
 	if f.b.shaded.w == 0 do return
 	if all || linalg.length(L - f.shade_sun) > 1e-4 do f.shade_made = {}
@@ -951,7 +936,7 @@ shade_moved :: proc(w: ^World, push: ^Push, all: bool) -> (again: [SHADE_LEVELS]
 
 @(private = "file")
 shade_draw :: proc(w: ^World, push: ^Push, l: int) {
-	f, g := &w.forest, w.g
+	f := &w.forest
 	args := [16]u32{6, 0, 0, 0, 6 * f.most_trunk, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 	eng.buffer_update(&f.args, slice.to_bytes(args[:]))
 	q := push^
@@ -1110,7 +1095,7 @@ places_in :: proc(a, b: [2]f32, middle: [2]int, step: f32) -> (lo, hi: [2]int) {
 // Each pine from each side, once
 @(private = "file")
 forest_pictures :: proc(w: ^World) {
-	f, g := &w.forest, w.g
+	f := &w.forest
 	fine := [2]u32{FOREST_CELL.x * FOREST_FINE, FOREST_CELL.y * FOREST_FINE}
 	p: Push
 	for pine in 0 ..< 8 do for side in 0 ..< FOREST_SIDES do for up, i in UPS {
@@ -1145,7 +1130,7 @@ forest_pictures :: proc(w: ^World) {
 // The trees in the picture, onto the shapes and the ground (whose depth raster_draw kept)
 @(private)
 forest_draw :: proc(w: ^World, push: ^Push, view: [2]u32) {
-	f, g, u := &w.forest, w.g, &w.unseen
+	f, u := &w.forest, &w.unseen
 	if !f.on do return
 	U := f.most_under
 	args := [40]u32 {

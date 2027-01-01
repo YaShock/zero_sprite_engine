@@ -7,8 +7,8 @@ package main
 // and clears the pieces. Without `live` (or NME_DESTRUCTION=static) all hits land at the start and
 // nothing flies (rung 6a). NME_DEBRIS=off: the holes without pieces. NME_DESTRUCTION=off: none.
 
+import eng "../../engine"
 import nw "../../engine/world"
-import "../../engine/world/gpu"
 import sh "../../engine/world/shape"
 import "core:fmt"
 import "core:math"
@@ -30,7 +30,7 @@ Destruction :: struct {
 
 destruction_start :: proc(d: ^Destruction, w: ^nw.World) {
 	f := w.s.file.destruction
-	if f.wall == "" || gpu.env("NME_DESTRUCTION") == "off" do return
+	if f.wall == "" || eng.env("NME_DESTRUCTION") == "off" do return
 	id := nw.find(w, f.wall)
 	if id == nw.NO_ID {
 		fmt.eprintfln("destruction: no box %q", f.wall)
@@ -39,8 +39,8 @@ destruction_start :: proc(d: ^Destruction, w: ^nw.World) {
 	d.b = nw.breakable(w, id, f.cell, f.layers, f.jitter, f.seed, f.core)
 	if d.b < 0 do return
 	d.on = true
-	d.live = f.live && gpu.env("NME_DESTRUCTION") != "static"
-	d.debris = d.live && gpu.env("NME_DEBRIS") != "off"
+	d.live = f.live && eng.env("NME_DESTRUCTION") != "static"
+	d.debris = d.live && eng.env("NME_DEBRIS") != "off"
 	d.core = w.breakables[d.b].core
 	if !d.live {
 		removed := make([dynamic]int, context.temp_allocator)

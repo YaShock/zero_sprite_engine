@@ -1,20 +1,21 @@
 // What the program takes of the disk, for the profiler's report: a row "disk" beside the memory and the files read that the engine
 // reports (2026-12-27, the user: "you never know"). Asked only when a report is made: it costs a frame nothing.
-package gpu
+package world
 
-import eng "../.."
+import eng ".."
 import "core:os"
+import "store"
 
 @(private)
 disk_row :: proc() {
-	program := disk_size(cache_path("shaders"))
+	program := disk_size(eng.cache_path("world/shaders"))
 	if len(os.args) > 0 do if info, err := os.stat(os.args[0], context.temp_allocator); err == nil do program += int(info.size)
 	mb :: proc(bytes: int) -> f64 {return f64(bytes) / (1024 * 1024)}
 	eng.profile_report_row(
 		"disk",
 		{"program_mb", mb(program)}, // with its shaders
 		{"assets_mb", mb(disk_size("assets"))}, // what comes with it
-		{"made_mb", mb(disk_size(cache_path("sky")) + disk_size(store_dir()))}, // what it made itself and can make again (the sky's tables, the store)
+		{"made_mb", mb(disk_size(eng.cache_path("world/sky")) + disk_size(store.dir()))}, // what it made itself and can make again (the sky's tables, the store)
 	)
 }
 

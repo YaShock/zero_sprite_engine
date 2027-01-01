@@ -9,8 +9,8 @@ import "core:math"
 import "core:math/linalg"
 import "core:slice"
 import "core:strconv"
-import "gpu"
 import "scene"
+import "shaders"
 
 Upscaler :: enum {
 	Off, // the scene drawn at the frame's own size (w.scale unused)
@@ -65,7 +65,7 @@ upscale_notes_open :: proc(w: ^World) {
 
 @(private)
 upscale_open :: proc(w: ^World) {
-	g, up := w.g, &w.up
+	up := &w.up
 	fw, fh := w.frame.extent.width, w.frame.extent.height
 	up.ubo = eng.buffer_create(size_of(Upscale_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	up.motions = eng.buffer_create(
@@ -92,7 +92,7 @@ upscale_open :: proc(w: ^World) {
 		)
 	}
 	for i in 0 ..< 2 {
-		up.prepare[i] = gpu.compute_create(
+		up.prepare[i] = shaders.compute_create(
 			"upscale_prepare",
 			[]eng.Binding {
 				&w.vis,
@@ -109,7 +109,7 @@ upscale_open :: proc(w: ^World) {
 				&w.faces,
 			},
 		)
-		up.blend[i] = gpu.compute_create(
+		up.blend[i] = shaders.compute_create(
 			"upscale_blend",
 			[]eng.Binding {
 				eng.Sampled{&w.low, w.bricks.sampler},
@@ -120,15 +120,15 @@ upscale_open :: proc(w: ^World) {
 				eng.Sampled{&w.fires.image, w.bricks.sampler},
 			},
 		)
-		up.sharpen[i] = gpu.compute_create(
+		up.sharpen[i] = shaders.compute_create(
 			"upscale_sharpen",
 			[]eng.Binding{eng.Sampled{&up.built[i], w.bricks.sampler}, &w.frame},
 			16,
 		)
 	}
 	up.sharpness = 0.5
-	if v, ok := strconv.parse_f32(gpu.env("NME_SHARPNESS")); ok do up.sharpness = clamp(v, 0, 1)
-	switch gpu.env("NME_UPSCALE") {
+	if v, ok := strconv.parse_f32(eng.env("NME_SHARPNESS")); ok do up.sharpness = clamp(v, 0, 1)
+	switch eng.env("NME_UPSCALE") {
 	case "fsr":
 		up.mode = .Temporal
 	case "stretch":
@@ -140,7 +140,7 @@ upscale_open :: proc(w: ^World) {
 
 @(private)
 upscale_close :: proc(w: ^World) {
-	g, up := w.g, &w.up
+	up := &w.up
 	if up.ubo.buffer == 0 do return
 	for i in 0 ..< 2 {
 		for c in ([]^eng.GpuProgram{&up.prepare[i], &up.blend[i], &up.sharpen[i]}) do eng.program_destroy(c)
@@ -204,7 +204,7 @@ upscale_motions :: proc(w: ^World) {
 		}
 		if len(up.lively) > 0 do up.block.flags.x = 1
 		eng.writes_begin()
-		runs_write(w.g, &up.motions, 0, rows, which[:])
+		runs_write(&up.motions, 0, rows, which[:])
 		eng.writes_end()
 		return
 	}
@@ -349,7 +349,7 @@ left_where :: proc(w: ^World) -> bool {
 // After the eye's picture (w.low): builds the frame.
 @(private)
 upscale_end :: proc(w: ^World, view: [2]u32, lb: ^Lights_Block) {
-	g, up := w.g, &w.up
+	up := &w.up
 	up.block.flags.y = 0
 	up.block.flying = {}
 	flying := 0

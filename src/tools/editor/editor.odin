@@ -17,7 +17,7 @@ package main
 
 import eng "../../engine"
 import fx "../../engine/vfx"
-import "../../engine/world/gpu"
+import "../../engine/world/shaders"
 import "core:fmt"
 import "core:math"
 import "core:os"
@@ -263,11 +263,11 @@ check_world_looks :: proc() -> bool {
 	}
 	if len(looks) > 0 {
 		start := time.now()
-		folder := gpu.generated_folder(
+		folder := shaders.generated_folder(
 			"looks.slang",
 			fx.world_source(looks[:], "vfx_materials", "materials", context.temp_allocator),
 		)
-		if log := gpu.check_shader("scene_faces_look.spv", folder); log != "" {
+		if log := shaders.check("scene_faces_look.spv", folder); log != "" {
 			fmt.eprintf("FAIL world looks (%s)\n%s", WORLD_LOOKS, log)
 			ok = false
 		} else {
@@ -280,21 +280,21 @@ check_world_looks :: proc() -> bool {
 	}
 	if len(shapes) > 0 {
 		start := time.now()
-		folder := gpu.generated_folder(
+		folder := shaders.generated_folder(
 			"shapes.slang",
 			fx.world_source(shapes[:], "vfx_shapes", "planes", context.temp_allocator),
 		)
-		shaders := WORLD_SHAPE_SHADERS
+		users := WORLD_SHAPE_SHADERS
 		failed := false
-		for f in shaders {
-			if log := gpu.check_shader(f, "", folder); log != "" {
+		for f in users {
+			if log := shaders.check(f, "", folder); log != "" {
 				fmt.eprintf("FAIL world shapes (%s)\n%s", WORLD_LOOKS, log)
 				failed = true
 			}
 		}
 		if failed do ok = false
 		else {
-			fmt.printfln("ok   world shapes     %s in %s (%.1f s)", strings.join(shape_names[:], ", ", context.temp_allocator), strings.join(shaders[:], ", ", context.temp_allocator), time.duration_seconds(time.since(start)))
+			fmt.printfln("ok   world shapes     %s in %s (%.1f s)", strings.join(shape_names[:], ", ", context.temp_allocator), strings.join(users[:], ", ", context.temp_allocator), time.duration_seconds(time.since(start)))
 		}
 	}
 	return ok
@@ -304,7 +304,7 @@ check_world_looks :: proc() -> bool {
 // without keeping them
 check_world_shaders :: proc() -> bool {
 	start := time.now()
-	count, failures := gpu.check_shaders()
+	count, failures := shaders.check_all()
 	if failures != "" {
 		fmt.eprintf("FAIL world shaders (src/engine/world/shaders)\n%s", failures)
 		return false

@@ -10,7 +10,58 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Move the world's sound and films into the engine
+## Dissolve the world's own engine layer
+
+The fifth and last part of phase 3 of `docs/LAYOUT.md`: the package `src/engine/world/gpu` is gone.
+
+- **The Slang cache is the engine's** (`slang_cache.odin`, with the cache's folders in `cache.odin`): which shaders there are and how each is compiled stays beside them (`src/engine/world/shaders/shaders.odin`, the package `shaders`). `ZSE_SHADER_LOG=on` times the compiling (`NME_SHADER_LOG` is another name for it).
+- **The rest went where it is used.** `world.init`, `shutdown`, `frame_begin` and `frame_end`, and what the world needs of a GPU, are the package `world`'s (`init.odin`, `frame.odin`, `card.odin`); the store on the disk is the package `store`. `eng.fill_monitor` can wait for the window's new size. The `Gpu` struct and the argument some 55 procedures passed along are gone, and only the engine imports GLFW.
+- **Fixed:** 21 shader variants that only define something and include another source were missing from the list of shaders, so a first start compiled those it needed one by one, and `editor --check` left them out. The first start of `hills forest` went from 30.2 s to 26.4 s, and the check compiles 199 world shaders instead of 178.
+- Stored houses are made once more at the next start (1.7 s in town), as the code they are keyed by moved. Compiled shaders stay valid.
+- Touched `.odin` files are formatted.
+- Checked against the old build: compiled from empty caches, all shaders are identical byte for byte. Of 17 frames of the demos and presets, 10 are identical; the other seven (AlgoGame, Light Room and town's street, bricks, column, sun and looks presets) vary between runs of either build. Eight scripted plays have identical positions, and seven of them identical last pictures (the eighth, `gyro`, varies between runs). The validation layers report as many messages as before, and a broken shader and a GPU below the limits are reported as before. Every demo and tool type-checks for Linux and Windows; running on Windows is untested.
+- Performance: no change shown. The GPU's clock moves between runs of either build, which makes up most of the differences below. Galcon's and Tower defense's GPU times, higher in the tables, were checked again: Tower defense took 0.52 ms old and 0.53 new over four more runs of each build, and Galcon, with the clock logged beside it, 1.54 and 1.52 ms over six (0.71 million GPU cycles a frame in both). Town's startup is longer in the tables because its first run made the stored houses again; after that it takes 5.7–6.0 s, as before. Town's p99 was higher in the runs made first (32.0 ms old, 34.5 new, 15 runs each, all of it waiting in `present`); in a fresh set of 12 runs each it was 30.9 and 32.0 ms, which is within chance (p = 0.32), with the same FPS and median.
+
+Measured alternately with 53e5fbe in one session (old, new, new, old; town five runs each).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 73.8 | 13.11 / 21.40 / 32.23 | 8 | 1.23 | 95% | 43 | 0 (36 from manifest in 7–23 ms) |
+| Tower defense | 55.8 | 17.08 / 24.97 / 31.79 | 0 | 0.59 | 91% | 52 | 0 (42 from manifest in 9–16 ms) |
+| Galcon | 55.7 | 17.14 / 25.79 / 34.60 | 1 | 1.51 | 92% | 34 | 0 (29 from manifest in 5–8 ms) |
+| AlgoGame | 48.7 | 20.33 / 32.06 / 43.05 | 1 | 2.73 | 96% | 62 | 0 (24 from manifest in 5–9 ms) |
+| Light Room | 35.3 | 27.87 / 36.86 / 47.23 | 0 | 5.04 | 98% | 218 | 0 (37 from manifest in 18–33 ms) |
+| Town | 51.1 | 18.94 / 31.31 / 47.49 | 11 | 3.76 | 147% | 6635 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.64 ms, `brick_look` 0.47 ms; Tower defense: `terrain_look` 0.17 ms, `enemy_look` 0.12 ms; Galcon: `space_look` 1.07 ms, `planet_look` 0.36 ms; AlgoGame: `unless_hidden` 0.56 ms, `light_splats_look` 0.50 ms, `jelly_look` 0.49 ms; Light Room: `surface_buffer_look` 1.04 ms, `room_look` 0.65 ms, `object_gbuffer_look` 0.57 ms; Town: `land` 0.91 ms, `scene_shade_land` 0.54 ms, `upscale_blend` 0.39 ms.
+
+Stress test, the average of two runs (layer-old-1, layer-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.4 | 22.3 (22.7) | 29.4 (31.1) |
+| 2. animated | 800 | 11.9 | 27.2 (28.1) | 38.4 (32.5) |
+| 3. movers and lights | 1,160 | 7.0 | 29.2 (29.2) | 39.6 (35.7) |
+| 4. spawn churn | 1,160 | 0 | 29.4 (29.8) | 40.8 (38.3) |
+| 5. double load | 1,860 | 18.8 | 31.7 (30.4) | 42.2 (37.2) |
+
+Over the whole run: draw calls per frame 604 → 600 on Vulkan; GPU 2.88 → 3.09 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 70.8 → 73.8 (+4%) | 1.15 → 1.23 (+7%) | 0.123 → 0.123 | 0.231 → 0.243 (+5%) | 13.47 → 12.89 (-4%) | 41 → 43 (+6%) |
+| Tower defense | 56.3 → 55.8 (-1%) | 0.47 → 0.59 (+26%) | 0.053 → 0.051 (-5%) | 0.300 → 0.308 (+3%) | 16.41 → 16.42 | 56 → 52 (-7%) |
+| Galcon | 56.4 → 55.7 (-1%) | 1.16 → 1.51 (+30%) | 0.136 → 0.135 (-1%) | 0.366 → 0.385 (+5%) | 16.48 → 16.56 | 37 → 34 (-8%) |
+| Stress test | 35.6 → 35.9 (+1%) | 2.88 → 3.09 (+7%) | 0.336 → 0.327 (-3%) | 1.835 → 1.833 | 25.50 → 25.37 | 82 → 73 (-11%) |
+| AlgoGame | 46.7 → 48.7 (+4%) | 3.12 → 2.73 (-13%) | 1.933 → 1.896 (-2%) | 0.980 → 0.903 (-8%) | 18.18 → 17.38 (-4%) | 66 → 62 (-5%) |
+| Light Room | 35.0 → 35.3 (+1%) | 5.50 → 5.04 (-8%) | 0.667 → 0.665 | 0.656 → 0.642 (-2%) | 26.95 → 26.74 (-1%) | 219 → 218 |
+| Town | 50.0 → 51.1 (+2%) | 4.27 → 3.76 (-12%) | 0.857 → 0.855 | 0.152 → 0.154 (+1%) | 18.65 → 18.22 (-2%) | 5805 → 6635 (+14%) |
+
+## 53e5fbe — Move the world's sound and films into the engine
 
 The fourth part of phase 3 of `docs/LAYOUT.md`.
 

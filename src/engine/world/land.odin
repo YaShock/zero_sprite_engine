@@ -16,9 +16,9 @@ import "core:math/linalg"
 import "core:os"
 import "core:slice"
 import "core:time"
-import "gpu"
 import "land"
 import "scene"
+import "shaders"
 import vk "vendor:vulkan"
 
 LAND_FLAG :: 32768 // p.counts.z: a land scene (scene_glass)
@@ -63,17 +63,17 @@ World_Land :: struct {
 
 @(private)
 land_open :: proc(w: ^World) {
-	a, g := &w.land, w.g
+	a := &w.land
 	from := time.tick_now()
 	a.recipe = w.s.file.ground.land
 	append(&a.edits, ..w.s.land_edits)
-	a.shades = gpu.env("NME_SHADOW") != "off" && gpu.env("NME_LAND_SHADOW") != "off"
+	a.shades = eng.env("NME_SHADOW") != "off" && eng.env("NME_LAND_SHADOW") != "off"
 	a.skies = true
 	land_sun(w)
 	land_valleys(w)
 	eye: [3]f32
 	if v := w.s.file.views; len(v) > 0 do eye = v[0].eye
-	land.build(g, &a.l, eye.xz)
+	land.build(&a.l, eye.xz)
 	if !a.shades { 	// (its programs name it all the same)
 		a.shade_image = eng.image_create(1, 1, .R16G16_SFLOAT, {.SAMPLED})
 		eng.image_general(&a.shade_image)
@@ -82,7 +82,7 @@ land_open :: proc(w: ^World) {
 	a.tiles = eng.buffer_create(LAND_TILES * 16, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
 	a.look = eng.buffer_create(size_of(surface.Land_Surface), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	if l, ok := land_look_read(a); ok do eng.buffer_upload(&a.look, slice.bytes_from_ptr(&l, size_of(l)))
-	a.draw = gpu.raster_create(
+	a.draw = shaders.raster_create(
 		"land",
 		[]eng.Binding {
 			eng.Sampled{&a.image, w.bricks.sampler},
@@ -97,7 +97,7 @@ land_open :: proc(w: ^World) {
 		i^ = eng.image_create(DUSK.x, DUSK.y, .R16G16_SFLOAT, {.SAMPLED, .STORAGE})
 		eng.image_general(i)
 	}
-	a.air = gpu.compute_create(
+	a.air = shaders.compute_create(
 		"scene_land_air",
 		[]eng.Binding {
 			&a.dusk,
@@ -108,7 +108,7 @@ land_open :: proc(w: ^World) {
 		},
 		size_of(Push),
 	)
-	a.air_even = gpu.compute_create(
+	a.air_even = shaders.compute_create(
 		"scene_land_air_even",
 		[]eng.Binding{&a.dusk_even, eng.Sampled{&a.dusk, w.bricks.sampler}},
 		size_of(Push),
@@ -116,7 +116,7 @@ land_open :: proc(w: ^World) {
 	a.mist = eng.image_create(MIST.x, MIST.y, .R16G16B16A16_SFLOAT, {.SAMPLED, .STORAGE}, MIST.z)
 	eng.image_general(&a.mist)
 	a.round = eng.sampler_create(true)
-	a.mist_pass = gpu.compute_create(
+	a.mist_pass = shaders.compute_create(
 		"scene_land_mist",
 		[]eng.Binding {
 			&a.mist,
@@ -152,7 +152,7 @@ land_close :: proc(w: ^World) {
 	eng.buffer_destroy(&w.land.block)
 	eng.buffer_destroy(&w.land.look)
 	eng.buffer_destroy(&w.land.tiles)
-	land.destroy(w.g, &w.land.l)
+	land.destroy(&w.land.l)
 }
 
 LAND_LOOK :: "assets/surfaces/land.json"
@@ -227,11 +227,11 @@ land_valleys :: proc(w: ^World) {
 // A frame's: its points after the eye, its squares in view
 @(private)
 land_frame :: proc(w: ^World, eye, forward: [3]f32, push: ^Push, t: f32) {
-	a, g := &w.land, w.g
+	a := &w.land
 	land_sun(w)
 	fog := w.s.file.fog
 	land_valleys(w)
-	land.update(g, &a.l, eye.xz, clamp(t - a.was, 0, 0.1))
+	land.update(&a.l, eye.xz, clamp(t - a.was, 0, 0.1))
 	a.was = t
 	haze := w.s.file.atmosphere.haze if w.s.file.atmosphere.haze > 0 else 1
 	a.reach = land.reach(eye.y, a.most, haze)

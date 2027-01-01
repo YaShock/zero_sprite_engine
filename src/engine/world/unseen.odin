@@ -3,8 +3,8 @@ package world
 
 import eng ".."
 import "core:slice"
-import "gpu"
 import "scene"
+import "shaders"
 
 SEEN_FLAG :: 16384 // scene_resolve's p.counts.z: it notes the shapes it meets (counts.w: the frame's number)
 
@@ -37,8 +37,8 @@ Unseen :: struct {
 
 @(private)
 unseen_open :: proc(w: ^World) {
-	u, g := &w.unseen, w.g
-	if !u.opened do switch gpu.env("NME_UNSEEN") {
+	u := &w.unseen
+	if !u.opened do switch eng.env("NME_UNSEEN") {
 	case "off":
 		u.mode = .Off
 	case "always":
@@ -82,7 +82,7 @@ unseen_open :: proc(w: ^World) {
 		eng.Table{&w.bricks.top, &w.gs.instances},
 		eng.Texels{&w.gs.shapes, .R32G32B32A32_UINT},
 		eng.Texels{&w.gs.planes, .R32G32B32A32_SFLOAT}
-	u.pick = gpu.compute_create(
+	u.pick = shaders.compute_create(
 		"unseen",
 		[]eng.Binding {
 			top,
@@ -102,17 +102,17 @@ unseen_open :: proc(w: ^World) {
 		},
 		size_of(Push),
 	)
-	u.order = gpu.compute_create(
+	u.order = shaders.compute_create(
 		"unseen_order",
 		[]eng.Binding{&u.counts, &u.found, &u.lists[0], &u.args},
 		8,
 	)
-	u.measure = gpu.compute_create(
+	u.measure = shaders.compute_create(
 		"unseen_tiles",
 		[]eng.Binding{eng.Sampled{&w.depth, w.bricks.sampler}, &u.tiles, &u.tiles4},
 		16,
 	)
-	for &d, i in u.draw do d = gpu.raster_create("outline", []eng.Binding{top, shapes, planes, eng.Texels{&u.lists[i], .R32G32_UINT}}, size_of(Push), .R32G32_UINT, .D32_SFLOAT)
+	for &d, i in u.draw do d = shaders.raster_create("outline", []eng.Binding{top, shapes, planes, eng.Texels{&u.lists[i], .R32G32_UINT}}, size_of(Push), .R32G32_UINT, .D32_SFLOAT)
 	u.draw[1].name = "outline_rest"
 	forest_seen_make(w)
 	u.frame = 16
@@ -120,7 +120,7 @@ unseen_open :: proc(w: ^World) {
 
 @(private)
 unseen_close :: proc(w: ^World) {
-	u, g := &w.unseen, w.g
+	u := &w.unseen
 	for c in ([]^eng.GpuProgram{&u.pick, &u.measure, &u.order, &u.draw[0], &u.draw[1]}) do eng.program_destroy(c)
 	for b in ([]^eng.Buffer{&u.lists[0], &u.lists[1], &u.rest, &u.found, &u.counts, &u.args, &u.seen, &u.bases}) do eng.buffer_destroy(b)
 	eng.image_destroy(&u.tiles)
@@ -166,7 +166,7 @@ unseen_bases :: proc(w: ^World) {
 // The placed shapes, the bodies and the far pictures drawn into w.ids
 @(private)
 shapes_draw :: proc(w: ^World, push: ^Push, view: [2]u32) {
-	u, g := &w.unseen, w.g
+	u := &w.unseen
 	clear := [4]u32{0xffffffff, 0xffffffff, 0, 0}
 	more := []eng.RasterMore {
 		{program = &w.figure_pass, instances = w.n_figures},

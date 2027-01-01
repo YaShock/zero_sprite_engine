@@ -2,7 +2,7 @@ package engine
 
 // GLSL to SPIR-V for the Vulkan backend, with shaderc (the Vulkan SDK's glslang behind a C
 // API), at runtime: looks are generated while the game runs. Compiled modules are kept on
-// disk (under the user's cache directory, see cache_base_dir), keyed by their source, so
+// disk (under the user's cache directory, see cache_path), keyed by their source, so
 // a look compiled once costs only the driver's pipeline compile next time.
 
 import "core:c"
@@ -81,8 +81,8 @@ init_shaderc :: proc() {
 	if os.get_env("ZSE_SHADER_CACHE", context.temp_allocator) == "off" {
 		return
 	}
-	dir := fmt.aprintf("%s/zero_sprite_engine/spirv", cache_base_dir())
-	if os.make_directory_all(dir) != nil && !os.exists(dir) {
+	dir := cache_path("spirv", context.allocator)
+	if !os.exists(dir) {
 		delete(dir)
 		return
 	}

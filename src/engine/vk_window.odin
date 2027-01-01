@@ -6,6 +6,7 @@ package engine
 
 import "base:runtime"
 import "core:strings"
+import "core:time"
 import "vendor:glfw"
 
 @(private)
@@ -295,6 +296,18 @@ vk_toggle_borderless :: proc() {
 		}
 	}
 	vk_fill_monitor(monitor)
+}
+
+// Waits until the window has `size` pixels, for half a second at most
+@(private)
+vk_wait_for_size :: proc(size: [2]i32) {
+	for _ in 0 ..< 100 {
+		glfw.PollEvents()
+		if w, h := glfw.GetFramebufferSize(vk_window.handle); w == size.x && h == size.y {
+			return
+		}
+		time.sleep(5 * time.Millisecond)
+	}
 }
 
 @(private)

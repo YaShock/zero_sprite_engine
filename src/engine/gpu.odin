@@ -14,19 +14,6 @@ gpu_renderer :: proc() -> string {
 	return vk_renderer()
 }
 
-// The user's cache directory (temporary memory)
-@(private)
-cache_base_dir :: proc() -> string {
-	base := os.get_env("LOCALAPPDATA", context.temp_allocator)
-	if base == "" {
-		base = os.get_env("XDG_CACHE_HOME", context.temp_allocator)
-	}
-	if base == "" {
-		base = fmt.tprintf("%s/.cache", os.get_env("HOME", context.temp_allocator))
-	}
-	return base
-}
-
 // Compiles the GLSL library every look shader starts with (vfx/glsl/*.glsl) on its own, so a
 // mistake in it is reported once instead of breaking every look.
 check_glsl_library :: proc() -> (ok: bool, log: string) {

@@ -5,7 +5,6 @@
 //   lid   a coarse surface nowhere below the ground: a vertex every LID cells
 package main
 
-import "../../engine/world/gpu"
 import "../../engine/world/land"
 import "core:math"
 import "core:thread"
@@ -48,9 +47,9 @@ height :: proc "contextless" (p: [2]f32, space: f32) -> f32 {
 	r := recipe()
 	return land.recipe_height(&r, p, space)
 }
-land_make :: proc(g: ^gpu.Gpu, l: ^Land, eye: [2]f32) {
+land_make :: proc(l: ^Land, eye: [2]f32) {
 	l.recipe = recipe()
-	land.build(g, l, eye)
+	land.build(l, eye)
 }
 
 // ... as it lies for an eye: curved away with the earth

@@ -25,7 +25,6 @@
 package scene
 
 import eng "../.."
-import "../gpu"
 import sh "../shape"
 import "core:fmt"
 import "core:math"
@@ -775,7 +774,7 @@ tile_place :: proc(m: ^Shape_Map, made: ^Made_Tile) -> bool {
 }
 
 @(private = "file")
-table_write :: proc(g: ^gpu.Gpu, m: ^Shape_Map, levels: bit_set[0 ..< MAP_LEVELS]) {
+table_write :: proc(m: ^Shape_Map, levels: bit_set[0 ..< MAP_LEVELS]) {
 	N :: MAP_AROUND * MAP_AROUND
 	for level in levels do eng.buffer_write(&m.pool, level * N * 8, slice.to_bytes(m.table[level * N:][:N]))
 }
@@ -841,7 +840,7 @@ tiles_place :: proc(
 // All the tiles for a viewer there, now; the pool made larger when it must be (grown: bind it again). The GPU idle, outside
 // any command that uses it
 @(private = "file")
-tiles_all :: proc(g: ^gpu.Gpu, m: ^Shape_Map, eye: [3]f32) -> (grown: bool) {
+tiles_all :: proc(m: ^Shape_Map, eye: [3]f32) -> (grown: bool) {
 	start := time.tick_now()
 	if m.job != nil {
 		job_delete(m.job)
@@ -859,7 +858,7 @@ tiles_all :: proc(g: ^gpu.Gpu, m: ^Shape_Map, eye: [3]f32) -> (grown: bool) {
 	}
 	if need + need / 8 > m.room {
 		spare := (eng.gpu_memory_left() + m.pool.taken) / MAP_UNIT - need // (what the card has beyond it: at most half of that)
-		pool_make(g, m, need + clamp(spare / 2, need / 32, need / 3))
+		pool_make(m, need + clamp(spare / 2, need / 32, need / 3))
 		grown = true
 	}
 	clear(&m.free)
@@ -897,15 +896,7 @@ tiles_all :: proc(g: ^gpu.Gpu, m: ^Shape_Map, eye: [3]f32) -> (grown: bool) {
 
 // What stands and an empty pool; the tiles with the first viewer (shape_map_lost). from: how far a texel of 10 cm is no less
 // than a pixel (m), the exact level's reach
-shape_map_build :: proc(
-	g: ^gpu.Gpu,
-	s: ^Scene,
-	to_light: [3]f32,
-	from: f32,
-	on: bool,
-) -> (
-	m: Shape_Map,
-) {
+shape_map_build :: proc(s: ^Scene, to_light: [3]f32, from: f32, on: bool) -> (m: Shape_Map) {
 	m.on, m.made = on, on
 	m.ubo = eng.buffer_create(size_of(Shape_Map_Head), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	if !on {
@@ -944,12 +935,12 @@ shape_map_build :: proc(
 		st.lo, st.hi = mid.xy - wide, mid.xy + wide
 	}
 	m.eye = MAP_FAR // (nowhere yet)
-	pool_make(g, &m, MAP_POOL_LEAST / MAP_UNIT)
+	pool_make(&m, MAP_POOL_LEAST / MAP_UNIT)
 	return
 }
 
 @(private = "file")
-pool_make :: proc(g: ^gpu.Gpu, m: ^Shape_Map, room: int) {
+pool_make :: proc(m: ^Shape_Map, room: int) {
 	eng.buffer_destroy(&m.pool)
 	m.pool = eng.buffer_create(room * MAP_UNIT, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
 	m.room = room
@@ -961,12 +952,12 @@ shape_map_lost :: proc(m: ^Shape_Map, eye: [3]f32) -> bool {
 }
 
 // The tiles for a viewer there. Outside the frame's commands that use it; grown: bind it again
-shape_map_again :: proc(g: ^gpu.Gpu, m: ^Shape_Map, eye: [3]f32) -> (grown: bool) {
-	return tiles_all(g, m, eye)
+shape_map_again :: proc(m: ^Shape_Map, eye: [3]f32) -> (grown: bool) {
+	return tiles_all(m, eye)
 }
 
 // Each frame, within its commands: the tiles made in the background sent, those that left the viewer's reach dropped, the next begun
-shape_map_follow :: proc(g: ^gpu.Gpu, m: ^Shape_Map, eye: [3]f32) {
+shape_map_follow :: proc(m: ^Shape_Map, eye: [3]f32) {
 	if !m.made do return
 	changed := tiles_place(m, eye, false)
 	m.eye = eye
@@ -979,7 +970,7 @@ shape_map_follow :: proc(g: ^gpu.Gpu, m: ^Shape_Map, eye: [3]f32) {
 			for j.sent < len(j.tiles) && sent < MAP_SEND {
 				t := &j.tiles[j.sent]
 				if tile_place(m, t) {
-					if !tile_write(g, m, t) do break // (the frame's room for writes: the rest later)
+					if !tile_write(m, t) do break // (the frame's room for writes: the rest later)
 					sent += made_units(t) * MAP_UNIT
 				}
 				changed += {t.entry / (MAP_AROUND * MAP_AROUND)}
@@ -990,7 +981,7 @@ shape_map_follow :: proc(g: ^gpu.Gpu, m: ^Shape_Map, eye: [3]f32) {
 				m.job = nil
 			}
 		}
-		table_write(g, m, changed)
+		table_write(m, changed)
 		eng.writes_end()
 	}
 	if m.job == nil {
@@ -999,7 +990,7 @@ shape_map_follow :: proc(g: ^gpu.Gpu, m: ^Shape_Map, eye: [3]f32) {
 }
 
 @(private = "file")
-tile_write :: proc(g: ^gpu.Gpu, m: ^Shape_Map, t: ^Made_Tile) -> bool {
+tile_write :: proc(m: ^Shape_Map, t: ^Made_Tile) -> bool {
 	at := m.tiles[t.entry].first * MAP_UNIT
 	for part in ([][]byte{slice.to_bytes(t.texels), slice.to_bytes(t.rows[:]), slice.to_bytes(t.ids[:])}) {
 		if !eng.buffer_write(&m.pool, at, part) { 	// no room this frame: its place given back, it waits
@@ -1020,7 +1011,7 @@ tile_drop_to_wait :: proc(m: ^Shape_Map, e: int) {
 }
 
 // Between eng.writes_begin and writes_end, when something moved, came or went: the moving things' list anew
-shape_map_moves :: proc(g: ^gpu.Gpu, m: ^Shape_Map, s: ^Scene) {
+shape_map_moves :: proc(m: ^Shape_Map, s: ^Scene) {
 	if !m.made do return
 	context.allocator = context.temp_allocator
 	casts: [dynamic]Cast
@@ -1144,7 +1135,7 @@ shape_map_moves :: proc(g: ^gpu.Gpu, m: ^Shape_Map, s: ^Scene) {
 	eng.buffer_write(&m.ubo, 0, ([^]byte)(&m.head)[:size_of(Shape_Map_Head)])
 }
 
-shape_map_destroy :: proc(g: ^gpu.Gpu, m: ^Shape_Map) {
+shape_map_destroy :: proc(m: ^Shape_Map) {
 	if m.job != nil do job_delete(m.job)
 	m.job = nil
 	for t in m.tiles do delete(t.owners)

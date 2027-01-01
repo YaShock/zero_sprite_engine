@@ -196,6 +196,12 @@ window_size :: proc() -> Vector2 {
 	return gfx_screen_size()
 }
 
+// The window's size in pixels, which differs from window_size where the desktop scales windows
+window_pixels :: proc() -> [2]i32 {
+	w, h := vk_render_size()
+	return {w, h}
+}
+
 monitor_count :: proc() -> int {
 	return vk_monitor_count()
 }

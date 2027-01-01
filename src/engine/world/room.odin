@@ -8,7 +8,7 @@ import eng ".."
 import "core:fmt"
 import "core:math/linalg"
 import "core:slice"
-import "gpu"
+import "shaders"
 
 ROOM_MORE :: 65536 // for what a program adds
 
@@ -69,7 +69,7 @@ placed_fit :: proc(w: ^World, lens: f32) {
 placed_open :: proc(w: ^World, room: int) {
 	w.placed_eye, w.placed_room, w.n_placed = 1e9, room, 0
 	w.placed_list = eng.buffer_create(room * 8, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
-	w.outline_pass = gpu.raster_create(
+	w.outline_pass = shaders.raster_create(
 		"outline",
 		[]eng.Binding {
 			eng.Table{&w.bricks.top, &w.gs.instances},

@@ -69,7 +69,6 @@ package main
 
 import eng "../../engine"
 import nw "../../engine/world"
-import "../../engine/world/gpu"
 import "../../engine/world/scene"
 import "base:runtime"
 import "core:fmt"
@@ -83,60 +82,58 @@ import "core:time"
 
 main :: proc() {
 	town_presets() // TOWN=<words> (presets.odin): NME's run_town.bat
-	path := gpu.env("NME_SCENE")
+	path := eng.env("NME_SCENE")
 	if path == "" do path = "assets/scenes/town.json"
 	w, h: i32 = 1280, 720
-	if parts := strings.split(gpu.env("NME_SIZE"), "x", context.temp_allocator); len(parts) == 2 {
+	if parts := strings.split(eng.env("NME_SIZE"), "x", context.temp_allocator); len(parts) == 2 {
 		a, _ := strconv.parse_int(parts[0])
 		b, _ := strconv.parse_int(parts[1])
 		w, h = i32(a), i32(b)
 	}
-	g: gpu.Gpu
-	gpu.init(
-		&g,
+	nw.init(
 		{
 			title = "NME town",
 			width = w,
 			height = h,
-			fullscreen = gpu.env("NME_FULLSCREEN") == "on",
-			borderless = gpu.env("NME_FULLSCREEN") == "window",
-			vsync = gpu.env("NME_VSYNC") == "on",
+			fullscreen = eng.env("NME_FULLSCREEN") == "on",
+			borderless = eng.env("NME_FULLSCREEN") == "window",
+			vsync = eng.env("NME_VSYNC") == "on",
 		},
 	)
-	defer gpu.shutdown(&g)
+	defer nw.shutdown()
 
 	wd := new(nw.World) // the world drawn
 	hour: Maybe(bool) // NME_DAY=on|off: by day or by night, whatever the file's hour (N)
-	switch gpu.env("NME_DAY") {
+	switch eng.env("NME_DAY") {
 	case "on":
 		hour = true
 	case "off":
 		hour = false
 	}
 	wd.day, wd.hooks = hour, own_hooks()
-	if !nw.open(wd, &g, path) do return
+	if !nw.open(wd, path) do return
 	worlds := make([dynamic]^nw.World) // and those its portals lead to (below)
 	append(&worlds, wd)
 	defer for o in worlds do nw.close(o)
 	// 2026-12-23 (the user): anti-aliased over the frames, drawn at 85% (E5)
-	if gpu.env("NME_UPSCALE") == "" {
+	if eng.env("NME_UPSCALE") == "" {
 		wd.up.mode = .Temporal
-		if gpu.env("NME_SCALE") == "" do wd.scale = 0.85
+		if eng.env("NME_SCALE") == "" do wd.scale = 0.85
 	}
 	s := &wd.s
 	frame := &wd.frame
 
-	shots_dir := gpu.env("NME_SHOTS")
-	view_name := gpu.env("NME_VIEW")
+	shots_dir := eng.env("NME_SHOTS")
+	view_name := eng.env("NME_VIEW")
 	// shots: frames drawn at each view before saving it (GI's probes settle over ~100 frames)
 	per_shot := 150 if wd.gi_on else 40 if wd.up.mode == .Temporal else 4 // (the upscaler builds its picture over ~20)
-	if v, vok := strconv.parse_int(gpu.env("NME_SHOT_FRAMES")); vok && v > 0 do per_shot = v
-	shot_one := gpu.env("NME_SHOT")
-	shot_count := strconv.parse_int(gpu.env("NME_SHOT_COUNT")) or_else 0
-	shot_every := max(strconv.parse_int(gpu.env("NME_SHOT_EVERY")) or_else 1, 1)
+	if v, vok := strconv.parse_int(eng.env("NME_SHOT_FRAMES")); vok && v > 0 do per_shot = v
+	shot_one := eng.env("NME_SHOT")
+	shot_count := strconv.parse_int(eng.env("NME_SHOT_COUNT")) or_else 0
+	shot_every := max(strconv.parse_int(eng.env("NME_SHOT_EVERY")) or_else 1, 1)
 	interactive :=
 		shots_dir == "" &&
-		(shot_one == "" && gpu.env("NME_PROFILE_SECONDS") == "" || gpu.env("NME_KEYS") != "")
+		(shot_one == "" && eng.env("NME_PROFILE_SECONDS") == "" || eng.env("NME_KEYS") != "")
 	if interactive { 	// every world a portal leads to, open from the start: stepping through takes no loading
 		nw.park(wd)
 		for k := 0; k < len(worlds); k += 1 do next: for _, i in worlds[k].s.file.portals {
@@ -144,7 +141,7 @@ main :: proc() {
 			for o in worlds do if filepath.base(o.s.path) == filepath.base(to) do continue next
 			o := new(nw.World)
 			o.linked, o.day, o.screen, o.hooks = true, hour, wd.screen, own_hooks()
-			if !nw.open(o, &g, strings.clone(to)) {
+			if !nw.open(o, strings.clone(to)) {
 				free(o)
 				continue
 			}
@@ -153,39 +150,39 @@ main :: proc() {
 		}
 		nw.resume(wd)
 	}
-	cam, has_cam := parse_floats(gpu.env("NME_CAMERA"), 6)
+	cam, has_cam := parse_floats(eng.env("NME_CAMERA"), 6)
 	flight: Flight
-	flying := gpu.env("NME_FLY") != ""
-	if flying && !flight_load(&flight, gpu.env("NME_FLY")) {
-		fmt.eprintln("cannot read the flight", gpu.env("NME_FLY"))
+	flying := eng.env("NME_FLY") != ""
+	if flying && !flight_load(&flight, eng.env("NME_FLY")) {
+		fmt.eprintln("cannot read the flight", eng.env("NME_FLY"))
 		return
 	}
-	defer flight_end(&flight, gpu.env("NME_FLY_LOG"))
-	throw, has_throw := parse_floats(gpu.env("NME_THROW"), 6) // NME_THROW=<eye>,<forward>: a fireball thrown at NME_THROW_AT s, and each NME_THROW_EVERY s after (scripts)
-	throw_every, _ := strconv.parse_f32(gpu.env("NME_THROW_EVERY"))
-	throw_at, _ := strconv.parse_f32(gpu.env("NME_THROW_AT"))
-	held_t, has_t := strconv.parse_f32(gpu.env("NME_TIME"))
+	defer flight_end(&flight, eng.env("NME_FLY_LOG"))
+	throw, has_throw := parse_floats(eng.env("NME_THROW"), 6) // NME_THROW=<eye>,<forward>: a fireball thrown at NME_THROW_AT s, and each NME_THROW_EVERY s after (scripts)
+	throw_every, _ := strconv.parse_f32(eng.env("NME_THROW_EVERY"))
+	throw_at, _ := strconv.parse_f32(eng.env("NME_THROW_AT"))
+	held_t, has_t := strconv.parse_f32(eng.env("NME_TIME"))
 	f12_at := -1 // NME_F12_AT=<frame>: F12 pressed at that frame (scripts testing the debug shot)
-	if v, vok := strconv.parse_int(gpu.env("NME_F12_AT")); vok do f12_at = v
+	if v, vok := strconv.parse_int(eng.env("NME_F12_AT")); vok do f12_at = v
 	n_at := -1 // NME_N_AT=<frame>: N (day or night) pressed at that frame (scripts)
-	if v, vok := strconv.parse_int(gpu.env("NME_N_AT")); vok do n_at = v
+	if v, vok := strconv.parse_int(eng.env("NME_N_AT")); vok do n_at = v
 	f4_at := -1 // NME_F4_AT=<frame>: F4 (the moon off/on) pressed at that frame (scripts)
-	if v, vok := strconv.parse_int(gpu.env("NME_F4_AT")); vok do f4_at = v
+	if v, vok := strconv.parse_int(eng.env("NME_F4_AT")); vok do f4_at = v
 	crater: [4]f32 // NME_CRATER_AT=<frame>,<x>,<z>,<rim's radius>: on a land, at that frame (scripts)
-	for v, i in strings.split(gpu.env("NME_CRATER_AT"), ",", context.temp_allocator) do if x, vok := strconv.parse_f32(v); vok && i < 4 do crater[i] = x
+	for v, i in strings.split(eng.env("NME_CRATER_AT"), ",", context.temp_allocator) do if x, vok := strconv.parse_f32(v); vok && i < 4 do crater[i] = x
 	message: string // after F12: where the shot went, for a few seconds
 	message_until: f64
-	text_on := interactive && gpu.env("NME_TEXT") != "off" || gpu.env("NME_TEXT") == "on"
-	text := eng.add_text_grid(gpu.TEXT_LAYER)
+	text_on := interactive && eng.env("NME_TEXT") != "off" || eng.env("NME_TEXT") == "on"
+	text := eng.add_text_grid(nw.TEXT_LAYER)
 	defer eng.remove_text_grid(&text)
-	said := eng.add_text_grid(gpu.TEXT_LAYER, SAID_COLS, 1, SAID_SCALE) // the gyrocopter's line (ride.odin)
+	said := eng.add_text_grid(nw.TEXT_LAYER, SAID_COLS, 1, SAID_SCALE) // the gyrocopter's line (ride.odin)
 	defer eng.remove_text_grid(&said)
 	menu: Menu
 	menu_create(&menu, wd)
 	defer menu_destroy(&menu)
 	view_label := view_name
 	demo: Demo
-	if gpu.env("NME_DEMO") == "boxes" do demo_start(&demo, wd)
+	if eng.env("NME_DEMO") == "boxes" do demo_start(&demo, wd)
 	defer delete(demo.boxes)
 	ruin: Destruction
 	destruction_start(&ruin, wd)
@@ -194,20 +191,20 @@ main :: proc() {
 	foot: On_Foot // E8: walking (F, or NME_WALK=on)
 	ride: Ride // aboard the gyrocopter (ride.odin: E, near it)
 	way: strings.Builder // NME_WAY_LOG
-	way_log := gpu.env("NME_WAY_LOG")
+	way_log := eng.env("NME_WAY_LOG")
 	defer if way_log != "" do _ = os.write_entire_file(way_log, way.buf[:])
 	sounds := new(Sounds) // (its thread reads it: it stays in its place)
 	if interactive && !eng.autoplay() do sounds_open(sounds) // (benchmarks play silent)
 	defer eng.close_sound()
-	if gpu.env("NME_WALK") != "" do foot.wanted = true
-	auto_wanted := gpu.env("NME_AUTO") != ""
+	if eng.env("NME_WALK") != "" do foot.wanted = true
+	auto_wanted := eng.env("NME_AUTO") != ""
 	view_at := -1 // F5: the file's view the free camera was last put at
 	live: nw.Watch // E8: the scene's files, taken over when they are saved (E3k: at first its look alone)
 	if interactive do nw.watch_start(wd, &live)
 	reload_problem: string // on screen until the file is right again
 	defer delete(reload_problem)
 	reload_at := -1 // NME_RELOAD_AT=<frames>: reloaded each so many frames (scripts)
-	if v, vok := strconv.parse_int(gpu.env("NME_RELOAD_AT")); vok && v > 0 do reload_at = v
+	if v, vok := strconv.parse_int(eng.env("NME_RELOAD_AT")); vok && v > 0 do reload_at = v
 	defer if eng.filming() do fmt.println(eng.stop_film()) // (R; before the worlds' pictures go)
 	last_t: f32
 	cpu_ms: f32
@@ -245,11 +242,11 @@ main :: proc() {
 			}
 		}
 		if n > 0 && n == int(crater[0]) do nw.land_change(wd, {kind = .Crater, at = crater.yz, r = crater.w})
-		if !gpu.frame_begin(&g, frame) do break
+		if !nw.frame_begin(frame) do break
 		t := eng.time()
 		dt := t - last_t
 		last_t = t
-		if flying && gpu.env("NME_FLY_LOG") != "" do fmt.sbprintfln(&flight.log, "%.4f,%.4f", t, dt * 1000)
+		if flying && eng.env("NME_FLY_LOG") != "" do fmt.sbprintfln(&flight.log, "%.4f,%.4f", t, dt * 1000)
 		if has_t do t = held_t // NME_TIME: the clock held (the free camera still moves)
 		eye, forward: [3]f32
 		shot_view := ""
@@ -389,7 +386,7 @@ main :: proc() {
 					wd = o
 					nw.resume(wd)
 					s, frame = &wd.s, &wd.frame
-					gpu.frame_target(frame)
+					nw.frame_target(frame)
 					menu_sync(&menu, wd)
 					ruin = {}
 					destruction_start(&ruin, wd)
@@ -410,7 +407,7 @@ main :: proc() {
 			has_throw = throw_every > 0
 			fireball_throw(wd, {throw[0], throw[1], throw[2]}, {throw[3], throw[4], throw[5]})
 		}
-		if n == 0 && gpu.env("NME_LOOKS") == "on" do looks_place(wd, eye, forward)
+		if n == 0 && eng.env("NME_LOOKS") == "on" do looks_place(wd, eye, forward)
 		fireballs_frame(wd, t)
 		nw.draw(wd, eye, forward, t)
 		if y := &ride.y; way_log != "" do fmt.sbprintfln(&way, "%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.5f", n + 1, eye.x, eye.y, eye.z, math.to_degrees(math.atan2(forward.x, -forward.z)), math.to_degrees(math.asin(clamp(forward.y, -1, 1))), y.at.x, y.at.y, y.at.z, y.yaw, y.speed, y.high, int(y.state) if y.on else -1, eng.get_time())
@@ -485,17 +482,17 @@ main :: proc() {
 		if !snap && eng.filming() do eng.text_grid_line(&text, 7, fmt.tprintf("REC %.1f s   R: stop", eng.film_seconds()))
 		if !snap && reload_problem != "" do eng.text_grid_line(&text, 6, fmt.tprintf("NOT RELOADED: %s", reload_problem))
 		if !snap && message != "" && eng.get_time() < message_until do eng.text_grid_line(&text, 5, message)
-		if !interactive && gpu.env("NME_MENU") == "open" { 	// the menu drawn in a scripted shot (its look checked)
+		if !interactive && eng.env("NME_MENU") == "open" { 	// the menu drawn in a scripted shot (its look checked)
 			menu.open = true
 			if n == 0 { 	// NME_MENU_STEP=<lever number>,<step>: one lever set (checks its relight)
-				if gpu.env("NME_MENU_GI") == "on" do nw.gi_set(wd, true) // (the menu's GI switch, for a check)
-				if ms, mok := parse_floats(gpu.env("NME_MENU_STEP"), 2); mok && int(ms[0]) >= 0 && int(ms[0]) < len(Lever_Id) do lever_set(&menu, wd, Lever_Id(int(ms[0])), int(ms[1]))
+				if eng.env("NME_MENU_GI") == "on" do nw.gi_set(wd, true) // (the menu's GI switch, for a check)
+				if ms, mok := parse_floats(eng.env("NME_MENU_STEP"), 2); mok && int(ms[0]) >= 0 && int(ms[0]) < len(Lever_Id) do lever_set(&menu, wd, Lever_Id(int(ms[0])), int(ms[1]))
 			}
 			menu_frame(&menu, wd, frame, text_on, len(demo.boxes) > 0, view_label)
 		}
 		eng.show_text_grid(&text)
 		if menu.open && !snap do eng.show_text_grid(&menu.text, MENU_ORIGIN)
-		gpu.frame_end(&g, frame)
+		nw.frame_end(frame)
 		cpu_ms = math.lerp(cpu_ms, dt * 1000, f32(0.05)) if n > 0 else 0
 		if snap {
 			delete(message)
@@ -532,7 +529,7 @@ main :: proc() {
 		if shot_view != "" {
 			out := fmt.tprintf("%s/%s.png", shots_dir, shot_view)
 			fmt.println("shot:", out, "ok" if eng.image_save(frame, out) else "FAILED")
-			if g.shader_clock { 	// image_save waited for the GPU
+			if nw.shader_clock() { 	// image_save waited for the GPU
 				c := ([^]u32)(wd.clk.mapped)
 				warps := f64(max(c[7], 1))
 				fmt.printfln(
@@ -620,7 +617,7 @@ debug_shot :: proc(
 		[2]string{"NME_CAMERA", camera},
 	)
 	append(&vars, [2]string{"NME_TIME", fmt.tprintf("%.3f", t)})
-	if fov := gpu.env("NME_FOV"); fov != "" do append(&vars, [2]string{"NME_FOV", fov})
+	if fov := eng.env("NME_FOV"); fov != "" do append(&vars, [2]string{"NME_FOV", fov})
 	if boxes do append(&vars, [2]string{"NME_DEMO", "boxes"})
 	append(&vars, [2]string{"NME_DAY", "on" if nw.is_day(w) else "off"})
 	if w.s.file.moon.to_moon != {} do append(&vars, [2]string{"NME_MOON", "off" if w.moon_off else "on"})
@@ -771,7 +768,7 @@ auto_frame :: proc(c: ^Free_Camera, w: ^nw.World, dt: f32) -> ([3]f32, [3]f32) {
 	y, p := math.to_radians(c.yaw), math.to_radians(c.pitch)
 	way, side := [2]f32{math.sin(y), -math.cos(y)}, [2]f32{math.cos(y), math.sin(y)}
 	climb, aside: f32
-	test := gpu.env("NME_AUTO")
+	test := eng.env("NME_AUTO")
 	if eng.key_down(.W) || test == "up" do climb += AUTO_CLIMB
 	if eng.key_down(.S) || test == "down" do climb -= AUTO_CLIMB
 	if eng.key_down(.D) do aside += 1
@@ -796,7 +793,7 @@ auto_frame :: proc(c: ^Free_Camera, w: ^nw.World, dt: f32) -> ([3]f32, [3]f32) {
 	a.base += a.base_v * dt
 
 	c.eye.y = max(a.base + a.high, nw.ground_height(w, c.eye.xz) + 1.5)
-	if gpu.env("NME_AUTO_LOG") != "" do fmt.eprintfln("AF %.4f %.2f %.2f %.2f", dt, c.eye.y, c.eye.y - nw.ground_height(w, c.eye.xz), linalg.length(a.flow))
+	if eng.env("NME_AUTO_LOG") != "" do fmt.eprintfln("AF %.4f %.2f %.2f %.2f", dt, c.eye.y, c.eye.y - nw.ground_height(w, c.eye.xz), linalg.length(a.flow))
 	return c.eye, {math.sin(y) * math.cos(p), math.sin(p), -math.cos(y) * math.cos(p)}
 }
 
@@ -839,7 +836,7 @@ foot_switch :: proc(
 foot_frame :: proc(f: ^On_Foot, w: ^nw.World, dt: f32, playing: bool) -> (eye, forward: [3]f32) {
 	ahead, right: f32
 	run := false
-	if gpu.env("NME_WALK") == "ahead" do ahead = 1 // (scripts: straight on)
+	if eng.env("NME_WALK") == "ahead" do ahead = 1 // (scripts: straight on)
 	if playing {
 		eng.capture_mouse(true)
 		m, p := look_moved(dt), eng.gamepad()

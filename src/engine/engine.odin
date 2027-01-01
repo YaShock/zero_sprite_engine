@@ -174,13 +174,18 @@ autoplay :: proc() -> bool {
 // Makes the window cover a whole monitor without decorations (borderless windowed): the
 // monitor at `monitor` in the list (monitor_name etc.), or with -1 the one the window is on.
 // On Wayland, applications can't see or set where their window is, so "the one it's on" is
-// taken to be monitor 0: games should let the player choose (find_monitor).
-fill_monitor :: proc(monitor := -1) {
+// taken to be monitor 0: games should let the player choose (find_monitor). The window takes its
+// new size a moment later; `wait` waits for it (up to half a second), for programs that then make
+// images of the window's size.
+fill_monitor :: proc(monitor := -1, wait := false) {
 	if monitor < 0 || monitor >= monitor_count() {
 		toggle_borderless()
-		return
+	} else {
+		vk_fill_monitor(monitor)
 	}
-	vk_fill_monitor(monitor)
+	if wait {
+		vk_wait_for_size(monitor_size(max(monitor, 0)))
+	}
 }
 
 // The index of a monitor for fill_monitor, from its number in the list or its name

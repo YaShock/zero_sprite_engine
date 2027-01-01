@@ -9,8 +9,8 @@ import "core:math/linalg"
 import "core:os"
 import "core:slice"
 import "gen"
-import "gpu"
 import "scene"
+import "shaders"
 import vk "vendor:vulkan"
 
 GRASS_PLACES :: 1 << 14 // of 1.6 m (grass_pick.slang's MOST_PLACES)
@@ -39,10 +39,10 @@ Make :: struct {
 
 @(private)
 grass_open :: proc(w: ^World) {
-	f, g := &w.forest, w.g
+	f := &w.forest
 	m := &f.meadow
 	name := w.s.file.ground.grass
-	if name != "" && gpu.env("NME_GRASS") != "off" {
+	if name != "" && eng.env("NME_GRASS") != "off" {
 		data, err := os.read_entire_file(name, context.temp_allocator)
 		if b, ok := gen.meadow_parse(data); err == nil && ok {
 			f.b.grass = b
@@ -50,11 +50,10 @@ grass_open :: proc(w: ^World) {
 		} else do fmt.eprintln("forest: can't read", name)
 	}
 	store :: proc(
-		g: ^gpu.Gpu,
 		size: int,
 		more: vk.BufferUsageFlags = {},
 	) -> eng.Buffer {return eng.buffer_create(size, {.STORAGE_BUFFER, .TRANSFER_DST} + more)}
-	m.means = store(g, 2 * GRASS_LEVELS * (GRASS_ROWS + 1) * GRASS_ROUND * 16)
+	m.means = store(2 * GRASS_LEVELS * (GRASS_ROWS + 1) * GRASS_ROUND * 16)
 	if !m.on do return // (without grass the shading names its mean still)
 	m.map_ = eng.picture_stack_create(GRASS_MAP, 2)
 	m.round = eng.sampler_slanted()
@@ -63,12 +62,12 @@ grass_open :: proc(w: ^World) {
 		{.UNIFORM_BUFFER, .STORAGE_BUFFER, .TRANSFER_DST},
 	)
 	eng.buffer_upload(&m.block, slice.bytes_from_ptr(&f.b.grass, size_of(gen.Meadow_Block)))
-	m.blades = store(g, GRASS_CELLS * GRASS_BLADES * 16)
+	m.blades = store(GRASS_CELLS * GRASS_BLADES * 16)
 	m.args, m.places, m.bunches =
-		store(g, 80, {.INDIRECT_BUFFER, .TRANSFER_SRC}),
-		store(g, GRASS_PLACES * 32),
-		store(g, GRASS_BUNCHES * 16)
-	m.sums = store(g, GRASS_MAP * GRASS_MAP * 32)
+		store(80, {.INDIRECT_BUFFER, .TRANSFER_SRC}),
+		store(GRASS_PLACES * 32),
+		store(GRASS_BUNCHES * 16)
+	m.sums = store(GRASS_MAP * GRASS_MAP * 32)
 	m.what = eng.image_create(GRASS_MAP, GRASS_MAP, .R32_UINT, {.STORAGE, .COLOR_ATTACHMENT})
 	m.deep = eng.image_create(
 		GRASS_MAP,
@@ -87,31 +86,31 @@ grass_open :: proc(w: ^World) {
 		)
 	}
 	seen := eng.Sampled{&m.map_.seen, m.round}
-	m.grow = gpu.compute_create("grass_grow", own(m, &m.blades), size_of(Make))
-	m.see = gpu.raster_create(
+	m.grow = shaders.compute_create("grass_grow", own(m, &m.blades), size_of(Make))
+	m.see = shaders.raster_create(
 		"grass_see",
 		own(m, &m.blades),
 		size_of(Make),
 		.R32_UINT,
 		.D32_SFLOAT,
 	)
-	m.make_ = gpu.compute_create(
+	m.make_ = shaders.compute_create(
 		"grass_make",
 		own(m, &m.what, eng.Sampled{&m.deep, w.bricks.sampler}, &m.sums, &m.map_.made),
 		size_of(Make),
 	)
-	m.mean = gpu.compute_create(
+	m.mean = shaders.compute_create(
 		"grass_mean",
 		own(m, eng.Uniform{&w.light}, &w.sky_buf, &w.gs.materials, seen, &m.means),
 		size_of(Make),
 	)
-	for &d, i in m.draw do d = gpu.raster_create(fmt.tprintf("forest_grass%d", 3 - i), []eng.Binding{eng.Uniform{&f.block}, &m.blades, &m.bunches}, size_of(Push), .R32G32_UINT, .D32_SFLOAT)
+	for &d, i in m.draw do d = shaders.raster_create(fmt.tprintf("forest_grass%d", 3 - i), []eng.Binding{eng.Uniform{&f.block}, &m.blades, &m.bunches}, size_of(Push), .R32G32_UINT, .D32_SFLOAT)
 	grass_bare(w)
 }
 
 @(private)
 grass_close :: proc(w: ^World) {
-	g, m := w.g, &w.forest.meadow
+	m := &w.forest.meadow
 	eng.buffer_destroy(&m.means)
 	if m.on {
 		eng.picture_stack_destroy(&m.map_)
@@ -125,7 +124,7 @@ grass_close :: proc(w: ^World) {
 
 @(private = "file")
 making_free :: proc(w: ^World) { 	// what only its making needs: 40 MB
-	g, m := w.g, &w.forest.meadow
+	m := &w.forest.meadow
 	if m.sums.buffer == 0 do return
 	eng.buffer_destroy(&m.sums)
 	eng.image_destroy(&m.what); eng.image_destroy(&m.deep)
@@ -135,11 +134,11 @@ making_free :: proc(w: ^World) { 	// what only its making needs: 40 MB
 
 @(private)
 grass_seen_make :: proc(w: ^World) { 	// (with forest_seen's)
-	f, g, m := &w.forest, w.g, &w.forest.meadow
+	f, m := &w.forest, &w.forest.meadow
 	if !m.on do return
 	for c, i in ([]^eng.GpuProgram{&m.place, &m.pick}) {
 		if c.pipeline != 0 do eng.program_destroy(c)
-		c^ = gpu.compute_create(
+		c^ = shaders.compute_create(
 			"grass_place" if i == 0 else "grass_pick",
 			[]eng.Binding {
 				eng.Uniform{&f.block},
@@ -161,7 +160,7 @@ grass_seen_make :: proc(w: ^World) { 	// (with forest_seen's)
 // The first frame: its map. And its mean light, again when the sun or the sky changed
 @(private)
 grass_frame :: proc(w: ^World) {
-	g, m := w.g, &w.forest.meadow
+	m := &w.forest.meadow
 	if !m.on do return
 	if m.made > 0 {
 		m.made += 1
@@ -272,16 +271,16 @@ grass_near :: proc(w: ^World, push: ^Push) { 	// of what stands there the neares
 // What light its pixels give back, after scene_resolve
 @(private)
 grass_light :: proc(w: ^World, push: ^Push, view: [2]u32) {
-	g, m := w.g, &w.forest.meadow
+	m := &w.forest.meadow
 	if !m.on do return
-	if m.field.pipeline == 0 do m.field = gpu.compute_create("grass_field", []eng.Binding{eng.Uniform{&w.forest.block}, &w.vis, &w.faces, eng.Uniform{&w.light}, &w.sky_buf, &w.gs.materials, eng.Sampled{&m.map_.seen, m.round}, &m.means}, size_of(Push))
+	if m.field.pipeline == 0 do m.field = shaders.compute_create("grass_field", []eng.Binding{eng.Uniform{&w.forest.block}, &w.vis, &w.faces, eng.Uniform{&w.light}, &w.sky_buf, &w.gs.materials, eng.Sampled{&m.map_.seen, m.round}, &m.means}, size_of(Push))
 	eng.compute_run(&m.field, view.x, view.y, push)
 }
 
 // Its blades near the eye, onto the ground, the shapes and the trees
 @(private)
 grass_draw :: proc(w: ^World, push: ^Push, view: [2]u32) {
-	f, g, m := &w.forest, w.g, &w.forest.meadow
+	f, m := &w.forest, &w.forest.meadow
 	if !m.on do return
 	reach := f.b.grass.ends.y
 	high := 0.7 * max(push.eye.y - ground_height(w, push.eye.xz), 0) // (0.7: the ground may rise beside)

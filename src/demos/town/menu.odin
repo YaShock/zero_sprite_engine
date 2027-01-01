@@ -8,7 +8,6 @@ package main
 
 import eng "../../engine"
 import nw "../../engine/world"
-import "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -196,7 +195,7 @@ Menu :: struct {
 }
 
 menu_create :: proc(m: ^Menu, w: ^nw.World) {
-	m.text = eng.add_text_grid(gpu.TEXT_LAYER, MENU_COLS, MENU_ROWS, MENU_SCALE)
+	m.text = eng.add_text_grid(nw.TEXT_LAYER, MENU_COLS, MENU_ROWS, MENU_SCALE)
 	m.drag = -1
 	menu_sync(m, w)
 	m.start = m.at

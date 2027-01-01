@@ -5,8 +5,9 @@
 package main
 
 import eng "../../engine"
-import "../../engine/world/gpu"
+import nw "../../engine/world"
 import "../../engine/world/land"
+import "../../engine/world/shaders"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -56,26 +57,19 @@ Row_Far :: struct {
 }
 
 far_make :: proc(a: ^Live) {
-	g, f := &a.g, &a.far
+	f := &a.far
 	h := 0
 	for x in SLICE_H do h += x
-	image :: proc(
-		g: ^gpu.Gpu,
-		w, h: int,
-		format: vk.Format,
-		usage: vk.ImageUsageFlags,
-	) -> (
-		i: eng.Image,
-	) {
+	image :: proc(w, h: int, format: vk.Format, usage: vk.ImageUsageFlags) -> (i: eng.Image) {
 		i = eng.image_create(u32(w), u32(h), format, usage)
 		eng.image_general(&i)
 		return
 	}
-	f.color = image(g, SLICES * SLICE_W, h, .B10G11R11_UFLOAT_PACK32, {.STORAGE, .SAMPLED})
-	f.deep = image(g, SLICES * SLICE_W, h, .R16_UINT, {.STORAGE, .SAMPLED})
-	f.depth = image(g, SLICE_W, SLICE_H[0], .R32_SFLOAT, {.STORAGE})
-	f.raw = image(g, SLICE_W, SLICE_H[0], .R16G16B16A16_SFLOAT, {.STORAGE})
-	f.found = image(g, 2 * SLICE_W, 2 * SLICE_H[0], .R32_SFLOAT, {.STORAGE, .COLOR_ATTACHMENT})
+	f.color = image(SLICES * SLICE_W, h, .B10G11R11_UFLOAT_PACK32, {.STORAGE, .SAMPLED})
+	f.deep = image(SLICES * SLICE_W, h, .R16_UINT, {.STORAGE, .SAMPLED})
+	f.depth = image(SLICE_W, SLICE_H[0], .R32_SFLOAT, {.STORAGE})
+	f.raw = image(SLICE_W, SLICE_H[0], .R16G16B16A16_SFLOAT, {.STORAGE})
+	f.found = image(2 * SLICE_W, 2 * SLICE_H[0], .R32_SFLOAT, {.STORAGE, .COLOR_ATTACHMENT})
 	f.z = eng.image_create(
 		2 * SLICE_W,
 		u32(2 * SLICE_H[0]),
@@ -233,7 +227,7 @@ far_choose :: proc(
 }
 
 far_draw :: proc(a: ^Live, draws: []Draw) {
-	g, f := &a.g, &a.far
+	f := &a.far
 	for d in draws {
 		p := d.p
 		p.more.x, p.more.y = i32(d.tile), i32(d.bundle)
@@ -298,19 +292,19 @@ far_sums :: proc(measured: ^eng.PassSums) -> (sums: Pass_Sum) {
 }
 
 far_test :: proc(a: ^Live, stand, look: [3]f32) {
-	g, l := &a.g, &a.land
+	l := &a.land
 	along := linalg.normalize([3]f32{look.x, 0, look.z})
 	side := [3]f32{-along.z, 0, along.x}
 	draw :: proc(a: ^Live, v: View, on: bool) -> bool {
 		a.far.on = on
-		if !gpu.frame_begin(&a.g, &a.frame) do return false
+		if !nw.frame_begin(&a.frame) do return false
 		live_draw(a, v, true, true)
-		gpu.frame_end(&a.g, &a.frame)
+		nw.frame_end(&a.frame)
 		free_all(context.temp_allocator)
 		return true
 	}
 	fill :: proc(a: ^Live, v: View) {far_forget(&a.far); draw(a, v, true)}
-	short := gpu.env("NME_T_SHORT") != ""
+	short := eng.env("NME_T_SHORT") != ""
 	// 1. pictures, both ways
 	views := []View {
 		{"far_1_walk", stand + side * 6, linalg.normalize(along + {0, 0.03, 0})},
@@ -338,7 +332,7 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 	}
 	a.samples = 1
 	if short do return
-	if gpu.env("NME_T_PART") == "calm" {
+	if eng.env("NME_T_PART") == "calm" {
 		far_calm(a, stand, along, side)
 		return
 	}
@@ -347,7 +341,7 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 		name:            string,
 		speed, up, turn: f32,
 	}
-	only := strings.clone(gpu.env("NME_T_ONLY"))
+	only := strings.clone(eng.env("NME_T_ONLY"))
 	measured: eng.PassSums
 	defer delete(measured.passes)
 	names := [3]string{"all, crude", "all, hidden left out", "circle"}
@@ -365,17 +359,17 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 		FRAMES :: 300
 		for n in 0 ..< FRAMES {
 			if n == 60 do a.far.stats, cpu = {}, 0
-			if !gpu.frame_begin(g, &a.frame) do return
+			if !nw.frame_begin(&a.frame) do return
 			if n >= 60 do eng.pass_sums_add(&measured)
 			eye += -along * m.speed / 60
 			turn := math.to_radians(m.turn) * f32(n) / 60
 			d := along * math.cos(turn) + side * math.sin(turn)
 			t := time.tick_now()
-			land_frame(g, l, {eye.x, eye.z}, 1.0 / 60)
+			land_frame(l, {eye.x, eye.z}, 1.0 / 60)
 			eye.y = max(land_height(l, {eye.x, eye.z}) + m.up, eye.y if m.up > 100 else -1e30)
 			live_draw(a, {"", eye, linalg.normalize(d + {0, -0.03, 0})}, true, true)
 			cpu += time.duration_milliseconds(time.tick_since(t))
-			gpu.frame_end(g, &a.frame)
+			nw.frame_end(&a.frame)
 			free_all(context.temp_allocator)
 		}
 		sums := far_sums(&measured)
@@ -387,7 +381,7 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 
 // How far the far pixels are off a clean picture of the same moment (16 samples), and how much that changes from frame to frame
 far_calm :: proc(a: ^Live, stand, along, side: [3]f32) {
-	g, l := &a.g, &a.land
+	l := &a.land
 	S :: size_of(Live_Push)
 	n := int(a.size.x * a.size.y)
 	clean := eng.buffer_create(n * 16, {.STORAGE_BUFFER})
@@ -398,9 +392,9 @@ far_calm :: proc(a: ^Live, stand, along, side: [3]f32) {
 		add, mask, check: eng.GpuProgram,
 	}
 	t := Tests {
-		gpu.compute_create("terrain_far_add", b, S),
-		gpu.compute_create("terrain_far_mask", b, S),
-		gpu.compute_create("terrain_far_check", b, S),
+		shaders.compute_create("terrain_far_add", b, S),
+		shaders.compute_create("terrain_far_mask", b, S),
+		shaders.compute_create("terrain_far_check", b, S),
 	}
 	high := [3]f32{0, 260, 0}
 	for m in ([]struct {
@@ -415,22 +409,22 @@ far_calm :: proc(a: ^Live, stand, along, side: [3]f32) {
 			a.far.on = false
 			for k in 0 ..< 16 {
 				a.shift = {(f32(k % 4) + 0.5) / 4 - 0.5, (f32(k / 4) + 0.5) / 4 - 0.5}
-				if !gpu.frame_begin(g, &a.frame) do return
+				if !nw.frame_begin(&a.frame) do return
 				p := live_draw(a, v, true, true)
 				p.more.x = i32(k)
 				eng.compute_run(&t.add, a.size.x, a.size.y, &p)
-				gpu.frame_end(g, &a.frame)
+				nw.frame_end(&a.frame)
 			}
 			a.shift = {}
 			for way in 0 ..= 1 {
 				a.far.on = way == 1
-				if !gpu.frame_begin(g, &a.frame) do return
+				if !nw.frame_begin(&a.frame) do return
 				if way == 0 do eng.buffer_fill(&a.counts, 0, 64, 0)
 				p := live_draw(a, v, true, true)
 				p.more.x, p.wave_t = i32(way), FAR_FROM * 1.02
 				if way == 0 do eng.compute_run(&t.mask, a.size.x, a.size.y, &p)
 				eng.compute_run(&t.check, a.size.x, a.size.y, &p)
-				gpu.frame_end(g, &a.frame)
+				nw.frame_end(&a.frame)
 			}
 			c: [16]u32
 			eng.buffer_read(&a.counts, slice.to_bytes(c[:]))
@@ -463,9 +457,9 @@ far_calm :: proc(a: ^Live, stand, along, side: [3]f32) {
 			walk_to(a, at.x, -4500, at.z)
 			walk_to(a, -4500, at.x, at.z)
 		}
-		if !gpu.frame_begin(g, &a.frame) do return
+		if !nw.frame_begin(&a.frame) do return
 		live_draw(a, {"", at, linalg.normalize([3]f32{-1, -0.05, 0})}, false, true)
-		gpu.frame_end(g, &a.frame)
+		nw.frame_end(&a.frame)
 		eng.image_save(&a.frame, fmt.tprintf("debug/terrain/end_%d.png", way))
 	}
 	fmt.println("the last ring moved on:", c0, "->", l.centre[land.RINGS - 1])
@@ -473,7 +467,7 @@ far_calm :: proc(a: ^Live, stand, along, side: [3]f32) {
 
 // How far to draw: the same views with the land's end nearer and nearer: what it costs, what of it can be seen
 reach_test :: proc(a: ^Live, shore, look: [3]f32) {
-	g, l := &a.g, &a.land
+	l := &a.land
 	os.make_directory_all("debug/terrain")
 	hill := [2]f32{SHORE_HILL.x, SHORE_HILL.y}
 	measured: eng.PassSums
@@ -484,9 +478,9 @@ reach_test :: proc(a: ^Live, shore, look: [3]f32) {
 			trees := turn == 5 // the ground whole, trees and houses to 10 km
 			a.reach_most, a.things_most = km * 1000, 10000 if trees else 0
 			a.samples = 4
-			if !gpu.frame_begin(g, &a.frame) do return
+			if !nw.frame_begin(&a.frame) do return
 			live_draw(a, v, true, true)
-			gpu.frame_end(g, &a.frame)
+			nw.frame_end(&a.frame)
 			eng.image_save(
 				&a.frame,
 				fmt.tprintf(
@@ -500,12 +494,12 @@ reach_test :: proc(a: ^Live, shore, look: [3]f32) {
 			eng.pass_sums_clear(&measured)
 			for n in 0 ..< 240 {
 				if n == 60 do cpu = 0
-				if !gpu.frame_begin(g, &a.frame) do return
+				if !nw.frame_begin(&a.frame) do return
 				if n >= 60 do eng.pass_sums_add(&measured)
 				t := time.tick_now()
 				live_draw(a, v, true, true)
 				cpu += time.duration_milliseconds(time.tick_since(t))
-				gpu.frame_end(g, &a.frame)
+				nw.frame_end(&a.frame)
 				free_all(context.temp_allocator)
 			}
 			sums := far_sums(&measured)
