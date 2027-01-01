@@ -34,7 +34,7 @@
             shaderc
             vulkan-validation-layers
 
-            # The 3D world's shaders (src/world/shaders, Slang), compiled at startup by libslang
+            # The 3D world's shaders (src/engine/world/shaders, Slang), compiled at startup by libslang
             # (src/engine/vk_slang.odin)
             shader-slang
           ];

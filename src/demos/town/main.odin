@@ -1,5 +1,5 @@
-// S0b-E1: the benchmark scene file (default scenes/town.json), drawn by the world package
-// (src/world: prototypes and instances on the GPU, the drawn shapes' outlines, sun shadow, probe GI
+// S0b-E1: the benchmark scene file (default assets/scenes/town.json), drawn by the world package
+// (src/engine/world: prototypes and instances on the GPU, the drawn shapes' outlines, sun shadow, probe GI
 // and AO). E1 (2026-12-12): a free camera, on-screen stats, and moving objects through the world's
 // calls (box, move, remove).
 //
@@ -50,7 +50,7 @@
 //                        cache, the probe grid removed; NME_GI_CHECKER=off every surface probe every
 //                        frame), NME_GI_BOUNCE=<x>
 //   NME_SURFACE=off      the ground flat in its surface's mean colour (S3: a material's "surface", e.g.
-//                        src/shared/surface/setts.json, drawn per pixel by scene_shade)
+//                        assets/surfaces/setts.json, drawn per pixel by scene_shade)
 //   NME_TONEMAP=linear   instead of the file's tone mapper (for comparing with Cycles)
 //   NME_SUN=off, NME_SKY=off  the sun or the sky lights nothing (as ZSE's COURTYARD_SUN, _SKY)
 //   NME_EXACT=off        march the bricks' samples alone (no exact shapes in brick cells)
@@ -68,9 +68,9 @@
 package main
 
 import zse "../../engine"
-import nw "../../world"
-import eng "../../world/gpu"
-import "../../world/scene"
+import nw "../../engine/world"
+import eng "../../engine/world/gpu"
+import "../../engine/world/scene"
 import "base:runtime"
 import "core:fmt"
 import "core:math"
@@ -85,7 +85,7 @@ import "vendor:glfw"
 main :: proc() {
 	town_presets() // TOWN=<words> (presets.odin): NME's run_town.bat
 	path := eng.env("NME_SCENE")
-	if path == "" do path = "scenes/town.json"
+	if path == "" do path = "assets/scenes/town.json"
 	w, h: i32 = 1280, 720
 	if parts := strings.split(eng.env("NME_SIZE"), "x", context.temp_allocator); len(parts) == 2 {
 		a, _ := strconv.parse_int(parts[0])
@@ -840,7 +840,7 @@ auto_frame :: proc(c: ^Free_Camera, g: ^eng.Gpu, w: ^nw.World, dt: f32) -> ([3]f
 
 // ---------------------------------------------------------------- on foot
 
-// E8 (2026-12-24): the world's walker (../../world/walker.odin) with the keys and the mouse
+// E8 (2026-12-24): the world's walker (src/engine/world/walker.odin) with the keys and the mouse
 On_Foot :: struct {
 	on:     bool,
 	wanted: bool, // from the first frame (NME_WALK=on)

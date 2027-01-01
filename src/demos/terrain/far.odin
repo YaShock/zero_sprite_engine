@@ -4,8 +4,8 @@
 // near ones often, the horizon hardly ever; or when the land in it changed.
 package main
 
-import eng "../../world/gpu"
-import "../../world/land"
+import eng "../../engine/world/gpu"
+import "../../engine/world/land"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"

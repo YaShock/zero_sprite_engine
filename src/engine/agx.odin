@@ -7,7 +7,7 @@ import "core:os"
 import "core:thread"
 
 // Blender's AgX as a table computed from its formula, the one place the tone map's curve
-// (TONE_MAP_SHADER, agx_table) and the 3D world's eye (src/world/display.odin, eye_apply.slang)
+// (TONE_MAP_SHADER, agx_table) and the 3D world's eye (src/engine/world/display.odin, eye_apply.slang)
 // come from. The formula is Eary Chow's AgX generator for Blender (github.com/EaryChow/AgX_LUT_Gen,
 // AgXBasesRGB.py and AgXBaseRec2020.py, after Troy Sobotka's AgX), which wrote the
 // AgX_Base_sRGB.cube that Blender's OCIO config reads; its looks follow that config ("AgX Log",

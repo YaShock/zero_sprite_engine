@@ -370,12 +370,12 @@ instance4_of :: proc(records: ^Node, index: Expr, k: int, loc := #caller_locatio
 	return origin(n, loc)
 }
 
-// A face surface of the shared library (src/shared/surface: planks, setts, stones, shingles...),
+// A face surface of the shared library (src/engine/surface: planks, setts, stones, shingles...),
 // as the 3D world draws it on its shapes' faces, through the same GLSL
-// (src/shared/surface/faces.glsl): on a box of half sizes `size` centered at the origin, its
+// (src/engine/surface/faces.glsl): on a box of half sizes `size` centered at the origin, its
 // axes x, y and z, at the point `p` on the face with the outward `normal` (both in the box's
 // frame, vec4s with w = 0). The surface's numbers are `settings`, a param_array holding a
-// material's blocks as the world lays them out (shared/surface's surface_blocks of the
+// material's blocks as the world lays them out (src/engine/surface's surface_blocks of the
 // surface's JSON; at least 2 + its own blocks values × 4); `kind` is its kind, a compile-time
 // number (surface_kind: 11 end_grain, 12 knob, 13 planks, 14 bars, 15 glass, 16 stones,
 // 17 limewash, 18 shingles, 19 setts), `under` that of the surface under it (a knob's planks

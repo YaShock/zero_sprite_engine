@@ -1,8 +1,8 @@
 package main
 
-// Surface files: the editor opened on a face surface of the shared library (src/shared/surface/
+// Surface files: the editor opened on a face surface of the shared library (src/engine/surface/
 // *.json: planks, setts, stones, shingles, ...) shows it on a box through vfx.library_surface, the
-// same GLSL the 3D world draws its faces with (src/shared/surface/faces.glsl), so what is edited
+// same GLSL the 3D world draws its faces with (src/engine/surface/faces.glsl), so what is edited
 // here is what the world shows. The JSON is the text: typing in it, or dragging the slider of one
 // of its numbers (which writes the number into the text), updates the box; ctrl+s saves the file,
 // which the world reads at its next start (or reload). The color slider is the material's color,
@@ -10,8 +10,8 @@ package main
 // bars it is the wood's).
 
 import eng "../../engine"
+import surface "../../engine/surface"
 import fx "../../engine/vfx"
-import surface "../../shared/surface"
 import "core:encoding/json"
 import "core:fmt"
 import "core:math"
@@ -21,7 +21,7 @@ import "core:strconv"
 import "core:strings"
 import "core:time"
 
-SURFACE_DIR :: #directory + "/../../shared/surface"
+SURFACE_DIR :: #directory + "/../../../assets/surfaces"
 SURFACE_LOOK_SIZE :: [2]f32{520, 520}
 SURFACE_BOX :: [4]f32{0.7, 0.45, 0.55, 0} // half sizes of the box it is shown on (m)
 SURFACE_ARRAY :: "surface" // the look's param array of the material's blocks
@@ -345,7 +345,7 @@ json_numbers :: proc(text: string) -> []JsonNumber {
 	return out[:]
 }
 
-// The face surfaces' files (for --check): every JSON in src/shared/surface whose pattern is drawn
+// The face surfaces' files (for --check): every JSON in assets/surfaces whose pattern is drawn
 // on faces
 surface_files :: proc() -> []string {
 	out := make([dynamic]string, context.temp_allocator)

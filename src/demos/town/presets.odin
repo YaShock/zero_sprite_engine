@@ -97,7 +97,7 @@ town_presets :: proc() {
 	if has(words, "fly") {
 		v["SCENE"], v["NME_MOON"], v["NME_VIEW"], v["NME_CAMERA"], v["NME_WALK"] =
 			"maze", "", "", "", ""
-		v["NME_FLY"] = "scenes/maze/flyby.txt"
+		v["NME_FLY"] = "assets/scenes/maze/flyby.txt"
 	}
 	if has(words, "mixed") {
 		v["SCENE"], v["NME_DAY"], v["NME_VIEW"], v["NME_WALK"] = "open_view_mix", "on", "", ""
@@ -132,7 +132,10 @@ town_presets :: proc() {
 		v["NME_AUTO"] = "on"
 		if v["NME_VIEW"] == "door" do v["NME_VIEW"] = "hamlet"
 	}
-	v["NME_SCENE"] = strings.concatenate({"scenes/", v["SCENE"], ".json"}, context.temp_allocator)
+	v["NME_SCENE"] = strings.concatenate(
+		{"assets/scenes/", v["SCENE"], ".json"},
+		context.temp_allocator,
+	)
 	for key, value in v {
 		if key == "SCENE" || value == "" do continue
 		if os.get_env(key, context.temp_allocator) == "" do os.set_env(key, value)

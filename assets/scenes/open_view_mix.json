@@ -1,0 +1,470 @@
+{
+	"about": "An open view for timing far things (nme/COST_FOLLOWS_SIZE.md): House2, House3 and the ten-house wall, made by nme/tools/make_open_view.py",
+	"fixed_dt": 0.016667,
+	"materials": {
+		"paving": {
+			"albedo": [
+				0.46,
+				0.44,
+				0.41
+			],
+			"roughness": 0.9,
+			"metallic": 0.0,
+			"surface": "../surfaces/setts.json"
+		},
+		"plaster": {
+			"albedo": [
+				0.78,
+				0.71,
+				0.6
+			],
+			"roughness": 0.85,
+			"metallic": 0.0
+		},
+		"stone": {
+			"albedo": [
+				0.55,
+				0.55,
+				0.53
+			],
+			"roughness": 0.7,
+			"metallic": 0.0
+		},
+		"wood": {
+			"albedo": [
+				0.55,
+				0.38,
+				0.22
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		},
+		"rubble": {
+			"albedo": [
+				0.6,
+				0.55,
+				0.48
+			],
+			"roughness": 0.95,
+			"metallic": 0.0
+		},
+		"Brick": {
+			"albedo": [
+				0.7,
+				0.4,
+				0.3
+			],
+			"roughness": 0.85,
+			"metallic": 0.0
+		},
+		"DoorType1_2": {
+			"albedo": [
+				0.3,
+				0.45,
+				0.2
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		},
+		"GreyBrick2": {
+			"albedo": [
+				0.5449,
+				0.5241,
+				0.5032
+			],
+			"roughness": 0.85,
+			"metallic": 0.0
+		},
+		"LogEdgeWeathered": {
+			"albedo": [
+				0.75,
+				0.55,
+				0.2
+			],
+			"roughness": 0.85,
+			"metallic": 0.0
+		},
+		"Plaster": {
+			"albedo": [
+				0.85,
+				0.82,
+				0.72
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"RoofTiles": {
+			"albedo": [
+				0.65,
+				0.25,
+				0.18
+			],
+			"roughness": 0.75,
+			"metallic": 0.0
+		},
+		"RustedMetal": {
+			"albedo": [
+				0.25,
+				0.35,
+				0.55
+			],
+			"roughness": 0.6,
+			"metallic": 0.5
+		},
+		"Stone": {
+			"albedo": [
+				0.55,
+				0.55,
+				0.58
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		},
+		"WindowBlue1": {
+			"albedo": [
+				0.35,
+				0.65,
+				0.95
+			],
+			"roughness": 0.2,
+			"metallic": 0.0
+		},
+		"WindowBlue2": {
+			"albedo": [
+				0.35,
+				0.65,
+				0.95
+			],
+			"roughness": 0.2,
+			"metallic": 0.0
+		},
+		"Wood": {
+			"albedo": [
+				0.4,
+				0.25,
+				0.14
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		},
+		"WoodLinked": {
+			"albedo": [
+				0.0,
+				0.0,
+				0.0
+			],
+			"roughness": 0.8,
+			"metallic": 0.0,
+			"no_specular": true
+		},
+		"PlasterOchre": {
+			"albedo": [
+				0.7014,
+				0.6097,
+				0.4366
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"PlasterRose": {
+			"albedo": [
+				0.6944,
+				0.5657,
+				0.5271
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"PlasterGrey": {
+			"albedo": [
+				0.5838,
+				0.5838,
+				0.5749
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"window_lit_22221cm2": {
+			"albedo": [
+				0.8,
+				0.8,
+				0.8
+			],
+			"roughness": 0.5,
+			"metallic": 0.0,
+			"emission": [
+				1.0,
+				0.55,
+				0.16
+			],
+			"emission_strength": 0.0,
+			"note": "500 lm out of a 2.22 m2 window (photometry.panel_strength), its glass seen at 20 cd/m2 (a fire-lit room's)"
+		},
+		"window_lit_3071cm2": {
+			"albedo": [
+				0.8,
+				0.8,
+				0.8
+			],
+			"roughness": 0.5,
+			"metallic": 0.0,
+			"emission": [
+				1.0,
+				0.55,
+				0.16
+			],
+			"emission_strength": 0.0,
+			"note": "500 lm out of a 0.31 m2 window (photometry.panel_strength), its glass seen at 20 cd/m2 (a fire-lit room's)"
+		},
+		"white_card": {
+			"albedo": [
+				0.9,
+				0.9,
+				0.9
+			],
+			"roughness": 1.0,
+			"metallic": 0.0
+		},
+		"full_white": {
+			"albedo": [
+				1.0,
+				1.0,
+				1.0
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"fire_stone": {
+			"albedo": [
+				0.22,
+				0.215,
+				0.21
+			],
+			"roughness": 0.85,
+			"metallic": 0.0,
+			"surface": "../surfaces/rock.json"
+		},
+		"fire_log": {
+			"albedo": [
+				0.27,
+				0.24,
+				0.21
+			],
+			"roughness": 0.75,
+			"metallic": 0.0,
+			"surface": "../surfaces/char.json"
+		},
+		"fire_ash": {
+			"albedo": [
+				0.02,
+				0.018,
+				0.016
+			],
+			"roughness": 0.95,
+			"metallic": 0.0,
+			"no_specular": true
+		},
+		"WoodPlanks": {
+			"albedo": [
+				0.4,
+				0.25,
+				0.14
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		}
+	},
+	"ground": {
+		"size": [
+			4000.0,
+			4000.0
+		],
+		"material": "paving"
+	},
+	"boxes": [],
+	"props": [],
+	"sun": {
+		"to_sun": [
+			0.6326,
+			0.64279,
+			0.43202
+		],
+		"color": [
+			1.0,
+			0.62,
+			0.38
+		],
+		"energy": 0.5,
+		"shadows": true,
+		"angular_size": 0.5,
+		"note": "angular_size: the sun's diameter in degrees (Godot's light_angular_distance; the real sun is about 0.5)"
+	},
+	"ambient_occlusion": {
+		"radius": 1.0,
+		"note": "darkens the sky's light (not the sun's) where geometry is within radius metres. Godot: the Environment's SSAO at its defaults (radius 1 m is its default); ZSE: cones through the scene field out to the same radius"
+	},
+	"global_illumination": {
+		"enabled": true,
+		"note": "replaces the sky's unoccluded light. Godot: the Environment's SDFGI at its defaults; ZSE: a probe grid traced through the scene field (DDGI-style); cascades: ZSE's probe grids follow the camera, 3 of them, 2, 4 and 8 m apart (Godot's SDFGI cascades follow it on its defaults)",
+		"cascades": 3
+	},
+	"sky": {
+		"kind": "procedural",
+		"note": "Godot's ProceduralSkyMaterial with its defaults; its values are in reports/godot_settings.txt",
+		"energy": 0.12
+	},
+	"tonemap": "filmic",
+	"camera": {
+		"fov_y": 70.53,
+		"near": 0.05,
+		"far": 200.0
+	},
+	"walk": {
+		"center": [
+			0.0,
+			0.0
+		],
+		"radius": 25.0,
+		"eye_height": 1.7,
+		"seconds": 40.0,
+		"turn_in": 0.0,
+		"pitch": -4.0,
+		"note": "angle a = 360 * t / seconds degrees; eye = center + radius * (cos a, 0, sin a) at eye_height; looking along the walk (-sin a, 0, cos a) turned turn_in degrees towards the center, pitched down by pitch"
+	},
+	"views": [],
+	"houses": [
+		{
+			"params": "../houses/block/block.json",
+			"at": [
+				0,
+				0,
+				0
+			],
+			"yaw": 0.0
+		},
+		{
+			"params": "../houses/block/block.json",
+			"at": [
+				0,
+				0,
+				-20
+			],
+			"yaw": 180.0
+		},
+		{
+			"params": "house/fit/house2.json",
+			"obj": "house/fit/house2_same.obj",
+			"at": [
+				-37.5,
+				0.0,
+				20.0
+			],
+			"yaw": 0.0
+		},
+		{
+			"params": "../houses/house3/house3.json",
+			"at": [
+				-22.5,
+				0.0,
+				20.0
+			],
+			"yaw": 90.0
+		},
+		{
+			"params": "house/fit/house2.json",
+			"obj": "house/fit/house2_same.obj",
+			"at": [
+				-7.5,
+				0.0,
+				20.0
+			],
+			"yaw": 180.0
+		},
+		{
+			"params": "../houses/house3/house3.json",
+			"at": [
+				7.5,
+				0.0,
+				20.0
+			],
+			"yaw": 270.0
+		},
+		{
+			"params": "house/fit/house2.json",
+			"obj": "house/fit/house2_same.obj",
+			"at": [
+				22.5,
+				0.0,
+				20.0
+			],
+			"yaw": 0.0
+		},
+		{
+			"params": "../houses/house3/house3.json",
+			"at": [
+				37.5,
+				0.0,
+				20.0
+			],
+			"yaw": 90.0
+		},
+		{
+			"params": "house/fit/house2.json",
+			"obj": "house/fit/house2_same.obj",
+			"at": [
+				-37.5,
+				0.0,
+				38.0
+			],
+			"yaw": 90.0
+		},
+		{
+			"params": "../houses/house3/house3.json",
+			"at": [
+				-22.5,
+				0.0,
+				38.0
+			],
+			"yaw": 180.0
+		},
+		{
+			"params": "house/fit/house2.json",
+			"obj": "house/fit/house2_same.obj",
+			"at": [
+				-7.5,
+				0.0,
+				38.0
+			],
+			"yaw": 270.0
+		},
+		{
+			"params": "../houses/house3/house3.json",
+			"at": [
+				7.5,
+				0.0,
+				38.0
+			],
+			"yaw": 0.0
+		},
+		{
+			"params": "house/fit/house2.json",
+			"obj": "house/fit/house2_same.obj",
+			"at": [
+				22.5,
+				0.0,
+				38.0
+			],
+			"yaw": 90.0
+		},
+		{
+			"params": "../houses/house3/house3.json",
+			"at": [
+				37.5,
+				0.0,
+				38.0
+			],
+			"yaw": 180.0
+		}
+	],
+	"fires": []
+}

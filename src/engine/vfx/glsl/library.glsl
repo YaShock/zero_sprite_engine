@@ -1,5 +1,5 @@
 // The shared library's face surfaces in a look (vfx.library_surface; written after the prelude,
-// the shared files and src/shared/surface/faces.glsl, only into the looks that call it). The
+// the shared files and src/engine/surface/faces.glsl, only into the looks that call it). The
 // material's blocks are the look's param array from surface_slot on (faces.glsl's
 // SURFACE_BLOCK, defined before the shared files).
 

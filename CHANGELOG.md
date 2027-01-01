@@ -10,7 +10,56 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Draw Light Room's first scene on the world renderer too
+## Move the 3D world into the engine and its data into assets
+
+Phase 1 of `docs/LAYOUT.md`: files move, nothing else changes.
+
+- `src/world` is now `src/engine/world`. `src/shared` is split: the face surfaces' Odin and GLSL are `src/engine/surface`, the other code (`shade`, `shape`, `gen`, `effect`, `sound`) is in `src/engine/world`, and the JSON and look scripts are in `assets/` (`objects`, `houses`, `surfaces`, `effects`, `sounds`, `looks`). `scenes/` is `assets/scenes/`.
+- Imports, `#load` paths, shader includes, paths in the JSON files, code, comments and documents follow. Comments that still named NME's paths from before the merge (`src/land`, `src/scene`) name the current files. Touched `.odin` files are formatted (about 100 lines, mostly the order of imports).
+- The world's shaders compile again once, and the stored houses and far pictures are made again once.
+- Frames: 17 compared with the previous build's (Breakout, tower defense, Galcon, AlgoGame, Light Room and its world mode, seven of town's presets, two of wood's, terrain, the surface preview). 11 are identical; the other 6 differ as much as two runs of the old build do. Every demo and tool type-checks, also for Windows; `editor --check` passes.
+- Performance: no change. Town's startup is 35% longer on average only because the first new run made its far pictures again (9,570 ms; the second took 5,525 ms, the old code 5,677 and 5,485 ms). The stress test's and AlgoGame's lower GPU times are not a gain: the old code's runs were slow (AlgoGame 3.77 and 2.16 ms old, 2.13 and 2.02 ms new; the stress test 3.91 and 4.41 ms old, 2.58 ms in the previous entry).
+
+Measured alternately with 0445aee in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 77.6 | 12.21 / 18.50 / 28.06 | 6 | 0.95 | 95% | 42 | 0 (36 from manifest in 7–13 ms) |
+| Tower defense | 59.5 | 16.71 / 19.79 / 26.62 | 0 | 0.39 | 85% | 51 | 0 (42 from manifest in 8 ms) |
+| Galcon | 59.0 | 16.74 / 20.80 / 27.72 | 0 | 1.14 | 88% | 35 | 0 (29 from manifest in 4 ms) |
+| AlgoGame | 54.0 | 18.05 / 25.02 / 32.10 | 0 | 2.07 | 96% | 63 | 0 (24 from manifest in 4 ms) |
+| Light Room | 39.8 | 24.42 / 34.91 / 43.58 | 0 | 3.83 | 98% | 204 | 0 (37 from manifest in 18–20 ms) |
+| Town | 58.3 | 16.34 / 27.57 / 44.25 | 8 | 2.63 | 147% | 7547 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.49 ms, `brick_look` 0.37 ms; Tower defense: `terrain_look` 0.10 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.81 ms, `planet_look` 0.28 ms; AlgoGame: `unless_hidden` 0.42 ms, `light_splats_look` 0.40 ms, `jelly_look` 0.37 ms; Light Room: `surface_buffer_look` 0.88 ms, `room_look` 0.56 ms, `object_gbuffer_look` 0.48 ms; Town: `land` 0.75 ms, `scene_shade_land` 0.47 ms, `upscale_blend` 0.22 ms.
+
+Stress test, the average of two runs (layout1-old-1, layout1-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.1 | 20.9 (20.6) | 25.9 (23.2) |
+| 2. animated | 800 | 12.0 | 24.0 (26.6) | 29.0 (35.8) |
+| 3. movers and lights | 1,160 | 8.0 | 27.4 (29.0) | 33.4 (39.5) |
+| 4. spawn churn | 1,160 | 0 | 26.5 (31.4) | 34.0 (38.7) |
+| 5. double load | 1,860 | 17.9 | 28.2 (33.8) | 35.0 (50.9) |
+
+Over the whole run: draw calls per frame 591 → 603 on Vulkan; GPU 4.16 → 2.62 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 78.4 → 77.6 (-1%) | 0.95 → 0.95 | 0.131 → 0.133 (+2%) | 0.190 → 0.205 (+8%) | 11.59 → 11.73 (+1%) | 40 → 42 (+5%) |
+| Tower defense | 59.5 → 59.5 | 0.40 → 0.39 (-4%) | 0.051 → 0.052 (+1%) | 0.297 → 0.289 (-3%) | 14.00 → 13.93 (-1%) | 50 → 51 (+1%) |
+| Galcon | 57.8 → 59.0 (+2%) | 1.14 → 1.14 | 0.139 → 0.133 (-4%) | 0.375 → 0.359 (-4%) | 14.49 → 14.17 (-2%) | 36 → 35 (-3%) |
+| Stress test | 35.7 → 39.3 (+10%) | 4.16 → 2.62 (-37%) | 0.314 → 0.317 (+1%) | 1.827 → 1.754 (-4%) | 25.19 → 22.59 (-10%) | 81 → 72 (-11%) |
+| AlgoGame | 50.2 → 54.0 (+8%) | 2.96 → 2.07 (-30%) | 1.917 → 1.897 (-1%) | 0.940 → 0.772 (-18%) | 16.12 → 14.85 (-8%) | 65 → 63 (-3%) |
+| Light Room | 39.9 → 39.8 | 3.90 → 3.83 (-2%) | 0.663 → 0.666 (+1%) | 0.573 → 0.581 (+1%) | 23.09 → 23.17 | 203 → 204 (+1%) |
+| Town | 57.9 → 58.3 (+1%) | 2.71 → 2.63 (-3%) | 0.877 → 0.878 | 0.154 → 0.157 (+1%) | 15.94 → 15.81 (-1%) | 5581 → 7547 (+35%) |
+
+## 0445aee — Draw Light Room's first scene on the world renderer too
 
 Step 8 of "Merging NME" in `docs/3D_TRANSITION.md`: Light Room on the world renderer, if it turned out cheaper there. It doesn't, so Light Room stays on quads, with the world mode beside it.
 

@@ -7,9 +7,9 @@ package main
 // and clears the pieces. Without `live` (or NME_DESTRUCTION=static) all hits land at the start and
 // nothing flies (rung 6a). NME_DEBRIS=off: the holes without pieces. NME_DESTRUCTION=off: none.
 
-import sh "../../shared/shape"
-import nw "../../world"
-import eng "../../world/gpu"
+import nw "../../engine/world"
+import eng "../../engine/world/gpu"
+import sh "../../engine/world/shape"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"

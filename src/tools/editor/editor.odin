@@ -8,7 +8,7 @@ package main
 //
 //     odin run src/tools/editor                  open the editor (on the first preset)
 //     odin run src/tools/editor -- FILE.look     open the editor on a look script
-//     odin run src/tools/editor -- src/shared/surface/planks.json
+//     odin run src/tools/editor -- assets/surfaces/planks.json
 //                                                open it on a face surface of the shared library,
 //                                                shown on a box as the 3D world draws it (surface.odin)
 //     odin run src/tools/editor -- --check       compile the look library, every preset and the
@@ -17,7 +17,7 @@ package main
 
 import eng "../../engine"
 import fx "../../engine/vfx"
-import world "../../world/gpu"
+import world "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:os"
@@ -197,11 +197,11 @@ check_presets :: proc() -> bool {
 	return all_ok
 }
 
-// The world's looks (src/shared/looks): each compiled for the world (fx.world_function), the
+// The world's looks (assets/looks): each compiled for the world (fx.world_function), the
 // materials all into the 3D world's scene_faces_look and the shapes (a distance of point3) all
 // into the shaders that meet shapes (WORLD_SHAPE_SHADERS: the march, the camera's hits and the
 // shape maps' shadows, the bricks, GI, the raster outline), as a scene wearing them all would have them
-WORLD_LOOKS :: "src/shared/looks"
+WORLD_LOOKS :: "assets/looks"
 WORLD_SHAPE_SHADERS :: [?]string {
 	"scene_march.spv",
 	"scene_resolve.spv",
@@ -300,13 +300,13 @@ check_world_looks :: proc() -> bool {
 	return ok
 }
 
-// Compiles every shader of the 3D world (src/world/shaders, Slang), as the world's programs do,
+// Compiles every shader of the 3D world (src/engine/world/shaders, Slang), as the world's programs do,
 // without keeping them
 check_world_shaders :: proc() -> bool {
 	start := time.now()
 	count, failures := world.check_shaders()
 	if failures != "" {
-		fmt.eprintf("FAIL world shaders (src/world/shaders)\n%s", failures)
+		fmt.eprintf("FAIL world shaders (src/engine/world/shaders)\n%s", failures)
 		return false
 	}
 	fmt.printfln(

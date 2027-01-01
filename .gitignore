@@ -6,4 +6,4 @@ __pycache__/
 debug/
 videos/
 # the sky beside each scene, for Cycles and Godot: written by every run (world.sky_export)
-scenes/sky/
+assets/scenes/sky/

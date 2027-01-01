@@ -1,4 +1,4 @@
-// 2026-12-30 (the user): aboard the goblins' gyrocopter (../../world/gyro.odin) with the keys and the mouse.
+// 2026-12-30 (the user): aboard the goblins' gyrocopter (src/engine/world/gyro.odin) with the keys and the mouse.
 //   E near it: aboard. The rotors run up, 5 s, seen from outside with its goblin (the mouse: round it); then from the goblin's eyes
 //   F: off, slowly to 10 m; from there or lower: down again, the rotors stop; E on the ground: off it
 //   in the air W faster, S slower, A D: to the left, to the right, Space higher, C lower; the mouse looks round alone
@@ -7,8 +7,8 @@
 //   (2026-12-31, the user; until then D higher, A lower, and it turned to where the mouse looked)
 package main
 
-import nw "../../world"
-import eng "../../world/gpu"
+import nw "../../engine/world"
+import eng "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"

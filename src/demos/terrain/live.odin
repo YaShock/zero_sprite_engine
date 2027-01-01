@@ -3,8 +3,8 @@
 //   there, Q an earthquake from there, R hills or broken rock, F12 a picture into debug/terrain, Esc ends
 package main
 
-import eng "../../world/gpu"
-import "../../world/land"
+import eng "../../engine/world/gpu"
+import "../../engine/world/land"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"

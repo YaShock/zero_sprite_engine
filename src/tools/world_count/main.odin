@@ -3,9 +3,9 @@
 //   odin run src/tools/world_count -- [scene.json] [object's name, part of it] [folder: pictures of the stand-ins against the full model]
 package main
 
-import sh "../../shared/shape"
-import "../../world"
-import "../../world/scene"
+import "../../engine/world"
+import "../../engine/world/scene"
+import sh "../../engine/world/shape"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -17,7 +17,7 @@ FOCAL :: 865.5 // drawn pixels: 1440p at 85%, 70.53 degrees
 VIEWS :: [8]int{0, 1, 2, 3, 6, 7, 8, 9} // the four sides, the four upper corners
 
 main :: proc() {
-	path := os.args[1] if len(os.args) > 1 else "scenes/town_cycle_fullmoon.json"
+	path := os.args[1] if len(os.args) > 1 else "assets/scenes/town_cycle_fullmoon.json"
 	only := os.args[2] if len(os.args) > 2 else ""
 	folder := os.args[3] if len(os.args) > 3 else ""
 	s, ok := scene.load(path)

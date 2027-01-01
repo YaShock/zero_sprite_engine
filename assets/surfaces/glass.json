@@ -1,0 +1,29 @@
+{
+	"about": "Medieval window glass (src/engine/surface/glass.glsl): forest glass quarries in lead cames, translucent. Tint and transmission measured: Meulebroeck et al. 2021, Sci Rep 11:21338 (16th-century cylinder window glass, Low Countries, the user's pick 2026-12-20): 2 mm, CIELAB a* -4.6 b* 7.3 per mm (greener than the 15th century's), about 34% of daylight through (their 15th-century lozenge glass: 3 mm, a* -2.4 b* 2.8 per mm, 21%, transmittance [0.194, 0.219, 0.176]). transmittance is linear rgb at the glass's thickness; came_albedo is sRGB. Quarry and came sizes: typical leaded lights (diamond quarries about 10 x 15 cm, cames about 6-7 mm). haze: the share of the light through it that is scattered on the way (no measurement found; the user, 2026-12-23: 15% or more). veil: the share scattered back at the viewer (0.085: ~5% of the light on it, the user's pick 2026-12-23: the most their photo of an old leaded window allows, whose darkest panes give 4-5%, and about what a pale shard in their scan of medieval glass gives; until 2026-12-23 the haze's 0.15 was all sent back, which made panes milky in the sun).",
+	"pattern": "glass",
+	"transmittance": [
+		0.318,
+		0.357,
+		0.248
+	],
+	"thickness_variation": 0.25,
+	"quarry_width": 0.1,
+	"quarry_height": 0.145,
+	"came_width": 0.0065,
+	"lozenge": 1,
+	"tilt": 0.06,
+	"ripple_height": 0.0006,
+	"ripple_size": 0.03,
+	"bubbles": 3,
+	"roughness": 0.08,
+	"haze": 0.15,
+	"veil": 0.085,
+	"came_roughness": 0.6,
+	"bubble_size": 0.0025,
+	"came_albedo": [
+		0.2,
+		0.2,
+		0.21
+	],
+	"came_relief": 0.002
+}

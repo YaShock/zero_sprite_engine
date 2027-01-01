@@ -1,8 +1,8 @@
 package main
 
-import sh "../../shared/shape"
-import "../../world"
-import "../../world/scene"
+import "../../engine/world"
+import "../../engine/world/scene"
+import sh "../../engine/world/shape"
 import "core:math"
 import "core:math/linalg"
 

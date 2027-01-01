@@ -1,4 +1,4 @@
-// The surface preview: one surface of the shared procedural library (src/shared/surface) on a flat
+// The surface preview: one surface of the shared procedural library (src/engine/surface) on a flat
 // ground under a scene file's sun and sky, through the shared shading model, to tune it before it
 // goes into a scene. It reads the surface's parameters (a JSON block, the same as a scene
 // material's) and redraws whenever that file is saved.
@@ -9,18 +9,18 @@
 // Keys: 1..4 one panel alone, 0 the four; F12 saves the frame as debug/preview/<n>.png.
 //
 //   odin run src/tools/surface_preview
-//   NME_SURFACE=<file>   the parameters (default src/shared/surface/setts.json)
-//   NME_SCENE=<file>     the sun, sky, tone mapper and base material (default scenes/town_same.json)
+//   NME_SURFACE=<file>   the parameters (default assets/surfaces/setts.json)
+//   NME_SCENE=<file>     the sun, sky, tone mapper and base material (default assets/scenes/town_same.json)
 //   NME_MATERIAL=<name>  the scene's material the surface sits on (default: the ground's)
 //   NME_PANEL=1..4       start with one panel alone
 //   NME_SHOT=<png>       save after NME_SHOT_FRAMES frames (default 30) and quit
 //   NME_SIZE=1600x900    window size
 package main
 
-import shade "../../shared/shade"
-import surface "../../shared/surface"
-import eng "../../world/gpu"
-import "../../world/scene"
+import surface "../../engine/surface"
+import eng "../../engine/world/gpu"
+import "../../engine/world/scene"
+import shade "../../engine/world/shade"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -48,7 +48,7 @@ Light_Block :: struct {
 	sun_disc, sun_seen, moon_disc, moon_seen: [4]f32,
 }
 
-// E3f: the air's sky (shared/shade/atmosphere.odin), exposed for its light on open ground
+// E3f: the air's sky (src/engine/world/shade/atmosphere.odin), exposed for its light on open ground
 // E3f: a dielectric's reflectance straight on from its refractive index (0: 1.5, 4%)
 f0_of :: proc(ior: f32) -> f32 {
 	n := ior if ior > 0 else 1.5
@@ -120,9 +120,9 @@ base_material :: proc(m: scene.Material, params: surface.Setts_Params) -> [2][4]
 
 main :: proc() {
 	scene_path := eng.env("NME_SCENE")
-	if scene_path == "" do scene_path = "scenes/town_same.json"
+	if scene_path == "" do scene_path = "assets/scenes/town_same.json"
 	params_path := eng.env("NME_SURFACE")
-	if params_path == "" do params_path = "src/shared/surface/setts.json"
+	if params_path == "" do params_path = "assets/surfaces/setts.json"
 	s, sok := scene.load(scene_path)
 	if !sok do return
 	mat_name := eng.env("NME_MATERIAL")

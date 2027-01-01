@@ -6,8 +6,8 @@
 // not written (an F12 debug shot lists the menu's values).
 package main
 
-import nw "../../world"
-import eng "../../world/gpu"
+import nw "../../engine/world"
+import eng "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:strings"

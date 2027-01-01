@@ -1,14 +1,14 @@
 // FOREST.md, stage 2: a small pine wood, 30 x 30 m, close up, to judge the tree before anything is built on it, and what its twigs cost.
-// The tree is src/shared/object/pine.json, grown by src/shared/gen/pine.odin; saved, it grows anew.
+// The tree is assets/objects/pine.json, grown by src/engine/world/gen/pine.odin; saved, it grows anew.
 //   odin run src/demos/wood (NME_W_TREE=under|birch|meadow|field|soft): the mouse looks, W A S D, Shift fast, F walk or fly, V the next view, T the sun's height, B the wood's size
 //   1 twigs by formula, 2 twigs from the engine's picture of them   F12 a picture into debug/wood   Esc
 //   NME_W=test: the views both ways: pictures into debug/wood, then what each costs
 package main
 
-import gen "../../shared/gen"
-import shade "../../shared/shade"
-import eng "../../world/gpu"
-import "../../world/land"
+import gen "../../engine/world/gen"
+import eng "../../engine/world/gpu"
+import "../../engine/world/land"
+import shade "../../engine/world/shade"
 import "core:encoding/json"
 import "core:fmt"
 import "core:math"
@@ -23,20 +23,20 @@ import "vendor:glfw"
 FULL :: [2]u32{2176, 1224} // 1440p at 85%
 FOCAL_UP :: f32(35.25) // half the view, up and down
 PLACE :: f32(5) // m (the forest's rule: shaders/terrain/forest.slang)
-RECIPES := []string{"src/shared/object/pine.json"} // NME_W_TREE=birch: that one; under: pines and birches, and what grows under them
+RECIPES := []string{"assets/objects/pine.json"} // NME_W_TREE=birch: that one; under: pines and birches, and what grows under them
 UNDER := []string {
-	"src/shared/object/pine.json",
-	"src/shared/object/birch.json",
-	"src/shared/object/fern.json",
-	"src/shared/object/bilberry.json",
-	"src/shared/object/hazel.json",
-	"src/shared/object/pine_young.json",
-	"src/shared/object/birch_young.json",
+	"assets/objects/pine.json",
+	"assets/objects/birch.json",
+	"assets/objects/fern.json",
+	"assets/objects/bilberry.json",
+	"assets/objects/hazel.json",
+	"assets/objects/pine_young.json",
+	"assets/objects/birch_young.json",
 }
 KINDS :: 8 // at most (wood.slang)
-GRASS := "src/shared/object/grass.json" // (NME_W_GRASS: another file) NME_W_TREE=meadow: that, over the whole patch (M: the wood of `under` there instead)
+GRASS := "assets/objects/grass.json" // (NME_W_GRASS: another file) NME_W_TREE=meadow: that, over the whole patch (M: the wood of `under` there instead)
 MOST_BLADES := 1 << 18 // of either kind (wood.slang)
-MEADOWS := [2]string{"src/shared/object/meadow.json", "src/shared/object/meadow_soft.json"} // NME_W_TREE=field, soft
+MEADOWS := [2]string{"assets/objects/meadow.json", "assets/objects/meadow_soft.json"} // NME_W_TREE=field, soft
 MEADOW_SUN :: 8192
 MEADOW_CLOSE, MEADOW_ALL :: 1 << 20, 3 << 24 // blades (meadow.slang)
 TILE :: f32(6.4) // m, the piece that goes round (lib/meadow_tile.slang)
@@ -52,7 +52,7 @@ Grass_Way :: enum {
 	Engine,
 	Bare,
 } // tile: that, near blades and else pictures of a piece of it; meadow: the one for any angle, every blade and its shadow; the others of the first grass: whole: every blade there is, however far, as wide as it is, nothing in their stead (widened to a pixel the dry tops hide the rest: far too pale); the far ones too in three parts; as in the hills; only the ground's tone
-SCENE :: "scenes/hills.json" // its sun and air
+SCENE :: "assets/scenes/hills.json" // its sun and air
 MOST_TREES, MOST_LIST :: 1 << 15, 1 << 21
 SHOWN :: gen.PINE_TWIG_SHOWN // texels a twig (wood.slang)
 SHADOW :: 2048
@@ -183,7 +183,7 @@ main :: proc() {
 		a.grass_way =
 			.Tile if name == "field" else .Map if name == "soft" else .Whole if name == "whole" else .Engine
 		if name == "under" || a.field do RECIPES = UNDER
-		if name != "under" && !a.field do RECIPES = slice.clone([]string{fmt.aprintf("src/shared/object/%s.json", name)})
+		if name != "under" && !a.field do RECIPES = slice.clone([]string{fmt.aprintf("assets/objects/%s.json", name)})
 	}
 	if file := eng.env("NME_W_GRASS"); file != "" do GRASS = file
 	a.under = eng.env("NME_W_UNDER") != "off"

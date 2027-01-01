@@ -8,8 +8,8 @@ package main
 
 import zse "../../engine"
 import fx "../../engine/vfx"
-import nw "../../world"
-import eng "../../world/gpu"
+import nw "../../engine/world"
+import eng "../../engine/world/gpu"
 import "core:math/linalg"
 
 LOOK_SCALE :: 1.2 // m a unit of the shape (it spans about two)

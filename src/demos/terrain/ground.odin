@@ -5,8 +5,8 @@
 //   lid   a coarse surface nowhere below the ground: a vertex every LID cells
 package main
 
-import eng "../../world/gpu"
-import "../../world/land"
+import eng "../../engine/world/gpu"
+import "../../engine/world/land"
 import "core:math"
 import "core:thread"
 
@@ -28,7 +28,7 @@ Ground :: struct {
 	most:   f32, // the highest of all
 }
 
-// The height function and what else the engine has (src/land), by the names used here
+// The height function and what else the engine has (src/engine/world/land), by the names used here
 N, FINEST, THREADS :: land.N, land.FINEST, land.THREADS
 spacing, noise, hash2, image_upload :: land.spacing, land.noise, land.hash2, land.image_upload
 Land, Edit, Quake :: land.Land, land.Edit, land.Quake

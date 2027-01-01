@@ -1,7 +1,7 @@
 package engine
 
 // The engine's Vulkan device for code that records its own commands beside the engine's (the
-// 3D world, src/world). Such code asks for what it needs of the GPU when the device is made
+// 3D world, src/engine/world). Such code asks for what it needs of the GPU when the device is made
 // (InitOptions.device), records into the frame's command buffer between begin_frame and
 // end_frame (vulkan_frame), and shows its picture on a picture layer (set_layer_picture,
 // layer_picture), which the engine draws in z order with the others.

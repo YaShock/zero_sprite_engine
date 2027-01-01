@@ -1,0 +1,34 @@
+{
+	"about": "Rubble stone masonry on a wall (src/engine/surface/stones.glsl): roughly coursed stones in lime mortar, bumped and self-shadowed. Sizes: large coursed rubble (courses about 30 cm, stones about 50 cm long; the user, 2026-12-20: larger, unevenly protruding). The material's albedo is the stone's; mortar_albedo is sRGB. Lengths in metres. First look, 2026-12-20, waiting for the user.",
+	"pattern": "stones",
+	"row_height": 0.3,
+	"row_variation": 0.2,
+	"stone_length": 0.5,
+	"length_variation": 0.6,
+	"mortar_width": 0.022,
+	"mortar_depth": 0.015,
+	"protrusion": 0.035,
+	"crown": 0.035,
+	"rounding": 0.07,
+	"face_roughness": 0.006,
+	"face_roughness_size": 0.05,
+	"brightness_variation": 0.18,
+	"warm_cool": 0.06,
+	"speckle": 0.12,
+	"edge_darkness": 0.7,
+	"mortar_albedo": [
+		0.58,
+		0.55,
+		0.5
+	],
+	"jitter": 0.5,
+	"shadow_steps": 6,
+	"roughness": 0.85,
+	"mortar_roughness": 0.95,
+	"unwrap": [
+		0,
+		0,
+		0,
+		0
+	]
+}

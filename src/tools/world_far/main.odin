@@ -2,9 +2,9 @@
 // graphics card. Simple light, no shadows, no upscaler. Raw 2560 x 1440 RGB to stdout (after one line of text: skip 60 bytes).
 package main
 
-import sh "../../shared/shape"
-import "../../world"
-import "../../world/scene"
+import "../../engine/world"
+import "../../engine/world/scene"
+import sh "../../engine/world/shape"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -37,7 +37,7 @@ placed :: proc(v: [3]f32, cs, sn: f32) -> [3]f32 {return {
 main :: proc() {
 	num :: proc(i: int) -> int {return strconv.parse_int(os.args[i]) or_else 0}
 	kind, SS, first, count, pairs := os.args[1], num(2), num(3), num(4), num(5)
-	s, ok := scene.load("scenes/open_view_90.json")
+	s, ok := scene.load("assets/scenes/open_view_90.json")
 	if !ok do os.exit(1)
 	proto: ^scene.Prototype
 	for &p in s.protos do if !p.exact && len(p.shapes) > 2000 {proto = &p; break}

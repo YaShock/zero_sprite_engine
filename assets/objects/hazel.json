@@ -1,0 +1,15 @@
+{
+	"about": "Hazel, a bush at a wood's edge and in its gaps: several stems from one foot, broad leaves. Grown by src/engine/world/gen/undergrowth.odin. Lengths in m, angles in degrees, colours linear. Shown by NME_W_TREE=under odin run src/demos/wood, which grows it anew on every save",
+	"seed": 41,
+	"differing": 4,
+	"tall": [1.6, 2.8],
+	"stems": {"count": [7, 10], "lean": [6.0, 34.0], "droop": 24.0, "thick": 0.012, "apart": 0.16, "bare": 0.16, "dark": 0.35},
+	"twig": {"size": 0.62, "apart": 0.17, "aside": 58.0, "roll": 45.0, "hang": 0.12, "shoots": 6, "needle_long": 0.06},
+	"leaf": {"long": 0.088, "wide": 0.072, "apart": 0.026, "tilt": 50.0},
+	"colours": {
+		"needles": [0.05, 0.1, 0.024],
+		"through": [0.068, 0.14, 0.013],
+		"bark_low": [0.12, 0.09, 0.06],
+		"bark_high": [0.14, 0.11, 0.075]
+	}
+}

@@ -12,7 +12,7 @@
 //   NME_T_VIEW=<name>  NME_T_WAY=<A, B, C1, C2, C4>  only these
 package main
 
-import eng "../../world/gpu"
+import eng "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"

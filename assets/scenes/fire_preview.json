@@ -1,0 +1,842 @@
+{
+	"about": "The bonfire alone (make_fire_preview.py), its flames assets/effects/fire.json; night: town_bonfire.json's sun, sky and look; only the setts, the stones and the logs",
+	"fixed_dt": 0.016667,
+	"materials": {
+		"paving": {
+			"albedo": [
+				0.46,
+				0.44,
+				0.41
+			],
+			"roughness": 0.9,
+			"metallic": 0.0,
+			"surface": "../surfaces/setts.json"
+		},
+		"plaster": {
+			"albedo": [
+				0.78,
+				0.71,
+				0.6
+			],
+			"roughness": 0.85,
+			"metallic": 0.0
+		},
+		"stone": {
+			"albedo": [
+				0.55,
+				0.55,
+				0.53
+			],
+			"roughness": 0.7,
+			"metallic": 0.0
+		},
+		"wood": {
+			"albedo": [
+				0.55,
+				0.38,
+				0.22
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		},
+		"rubble": {
+			"albedo": [
+				0.6,
+				0.55,
+				0.48
+			],
+			"roughness": 0.95,
+			"metallic": 0.0
+		},
+		"Brick": {
+			"albedo": [
+				0.7,
+				0.4,
+				0.3
+			],
+			"roughness": 0.85,
+			"metallic": 0.0
+		},
+		"DoorType1_2": {
+			"albedo": [
+				0.3,
+				0.45,
+				0.2
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		},
+		"GreyBrick2": {
+			"albedo": [
+				0.5449,
+				0.5241,
+				0.5032
+			],
+			"roughness": 0.85,
+			"metallic": 0.0
+		},
+		"LogEdgeWeathered": {
+			"albedo": [
+				0.75,
+				0.55,
+				0.2
+			],
+			"roughness": 0.85,
+			"metallic": 0.0
+		},
+		"Plaster": {
+			"albedo": [
+				0.85,
+				0.82,
+				0.72
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"RoofTiles": {
+			"albedo": [
+				0.65,
+				0.25,
+				0.18
+			],
+			"roughness": 0.75,
+			"metallic": 0.0
+		},
+		"RustedMetal": {
+			"albedo": [
+				0.25,
+				0.35,
+				0.55
+			],
+			"roughness": 0.6,
+			"metallic": 0.5
+		},
+		"Stone": {
+			"albedo": [
+				0.55,
+				0.55,
+				0.58
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		},
+		"WindowBlue1": {
+			"albedo": [
+				0.35,
+				0.65,
+				0.95
+			],
+			"roughness": 0.2,
+			"metallic": 0.0
+		},
+		"WindowBlue2": {
+			"albedo": [
+				0.35,
+				0.65,
+				0.95
+			],
+			"roughness": 0.2,
+			"metallic": 0.0
+		},
+		"Wood": {
+			"albedo": [
+				0.4,
+				0.25,
+				0.14
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		},
+		"WoodLinked": {
+			"albedo": [
+				0.0,
+				0.0,
+				0.0
+			],
+			"roughness": 0.8,
+			"metallic": 0.0,
+			"no_specular": true
+		},
+		"PlasterOchre": {
+			"albedo": [
+				0.7014,
+				0.6097,
+				0.4366
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"PlasterRose": {
+			"albedo": [
+				0.6944,
+				0.5657,
+				0.5271
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"PlasterGrey": {
+			"albedo": [
+				0.5838,
+				0.5838,
+				0.5749
+			],
+			"roughness": 0.9,
+			"metallic": 0.0
+		},
+		"window_lit_22221cm2": {
+			"albedo": [
+				0.8,
+				0.8,
+				0.8
+			],
+			"roughness": 0.5,
+			"metallic": 0.0,
+			"emission": [
+				1.0,
+				0.55,
+				0.16
+			],
+			"emission_strength": 2.407e-05,
+			"note": "2.15 lm out of a 2.22 m2 window (photometry.panel_strength): a 44 lm source in a 4x4x2.5 m room, 4.9% of it out (0.31 cd/m2 glass)"
+		},
+		"window_lit_3071cm2": {
+			"albedo": [
+				0.8,
+				0.8,
+				0.8
+			],
+			"roughness": 0.5,
+			"metallic": 0.0,
+			"emission": [
+				1.0,
+				0.55,
+				0.16
+			],
+			"emission_strength": 2.513e-05,
+			"note": "0.311 lm out of a 0.31 m2 window (photometry.panel_strength): a 44 lm source in a 4x4x2.5 m room, 0.7% of it out (0.32 cd/m2 glass)"
+		},
+		"fire_stone": {
+			"albedo": [
+				0.22,
+				0.215,
+				0.21
+			],
+			"roughness": 0.85,
+			"metallic": 0.0,
+			"surface": "../surfaces/rock.json"
+		},
+		"fire_log": {
+			"albedo": [
+				0.27,
+				0.24,
+				0.21
+			],
+			"roughness": 0.75,
+			"metallic": 0.0,
+			"surface": "../surfaces/char.json"
+		},
+		"fire_ash": {
+			"albedo": [
+				0.02,
+				0.018,
+				0.016
+			],
+			"roughness": 0.95,
+			"metallic": 0.0,
+			"no_specular": true
+		},
+		"WoodPlanks": {
+			"albedo": [
+				0.4,
+				0.25,
+				0.14
+			],
+			"roughness": 0.8,
+			"metallic": 0.0
+		}
+	},
+	"ground": {
+		"size": [
+			100.0,
+			100.0
+		],
+		"material": "paving"
+	},
+	"boxes": [],
+	"props": [
+		{
+			"name": "fire_stone_0",
+			"shape": "rock",
+			"center": [
+				28.2811,
+				0.0615,
+				-0.0159
+			],
+			"size": [
+				0.2291,
+				0.1591,
+				0.1351
+			],
+			"yaw": 83.3,
+			"roll": 0.2,
+			"seed": 700,
+			"cut": 0.307,
+			"material": "fire_stone"
+		},
+		{
+			"name": "fire_stone_1",
+			"shape": "rock",
+			"center": [
+				28.1933,
+				0.0455,
+				0.2801
+			],
+			"size": [
+				0.3242,
+				0.1254,
+				0.1597
+			],
+			"yaw": 45.3,
+			"roll": 3.1,
+			"seed": 701,
+			"cut": 0.49,
+			"material": "fire_stone"
+		},
+		{
+			"name": "fire_stone_2",
+			"shape": "rock",
+			"center": [
+				27.9201,
+				0.0677,
+				0.4388
+			],
+			"size": [
+				0.2438,
+				0.1786,
+				0.1333
+			],
+			"yaw": 2.0,
+			"roll": -9.2,
+			"seed": 702,
+			"cut": 0.362,
+			"material": "fire_stone"
+		},
+		{
+			"name": "fire_stone_3",
+			"shape": "rock",
+			"center": [
+				27.6137,
+				0.0627,
+				0.3531
+			],
+			"size": [
+				0.3308,
+				0.1549,
+				0.1747
+			],
+			"yaw": -42.5,
+			"roll": -10.6,
+			"seed": 703,
+			"cut": 0.341,
+			"material": "fire_stone"
+		},
+		{
+			"name": "fire_stone_4",
+			"shape": "rock",
+			"center": [
+				27.4424,
+				0.0528,
+				0.1311
+			],
+			"size": [
+				0.2457,
+				0.1388,
+				0.171
+			],
+			"yaw": -66.3,
+			"roll": 4.8,
+			"seed": 704,
+			"cut": 0.349,
+			"material": "fire_stone"
+		},
+		{
+			"name": "fire_stone_5",
+			"shape": "rock",
+			"center": [
+				27.4562,
+				0.0773,
+				-0.1503
+			],
+			"size": [
+				0.3515,
+				0.1725,
+				0.1811
+			],
+			"yaw": -118.5,
+			"roll": -2.0,
+			"seed": 705,
+			"cut": 0.451,
+			"material": "fire_stone"
+		},
+		{
+			"name": "fire_stone_6",
+			"shape": "rock",
+			"center": [
+				27.6025,
+				0.0498,
+				-0.3645
+			],
+			"size": [
+				0.2493,
+				0.1224,
+				0.1768
+			],
+			"yaw": -138.3,
+			"roll": -4.5,
+			"seed": 706,
+			"cut": 0.439,
+			"material": "fire_stone"
+		},
+		{
+			"name": "fire_stone_7",
+			"shape": "rock",
+			"center": [
+				27.9365,
+				0.0586,
+				-0.4394
+			],
+			"size": [
+				0.3548,
+				0.1474,
+				0.1888
+			],
+			"yaw": -187.8,
+			"roll": -10.5,
+			"seed": 707,
+			"cut": 0.44,
+			"material": "fire_stone"
+		},
+		{
+			"name": "fire_stone_8",
+			"shape": "rock",
+			"center": [
+				28.1842,
+				0.0706,
+				-0.2633
+			],
+			"size": [
+				0.2796,
+				0.1693,
+				0.1499
+			],
+			"yaw": -241.3,
+			"roll": -0.9,
+			"seed": 708,
+			"cut": 0.334,
+			"material": "fire_stone"
+		},
+		{
+			"name": "fire_log_0",
+			"shape": "stick",
+			"from": [
+				28.0759,
+				0.02,
+				0.0287
+			],
+			"to": [
+				27.8002,
+				0.544,
+				0.0026
+			],
+			"width": 0.1185,
+			"depth": 0.1087,
+			"roll": 159.0,
+			"chamfer": [
+				0.464,
+				0.473,
+				0.356,
+				0.383
+			],
+			"material": "fire_log",
+			"lights_pass": true,
+			"group": "fire_wood"
+		},
+		{
+			"name": "fire_log_1",
+			"shape": "stick",
+			"from": [
+				28.0555,
+				0.02,
+				0.1798
+			],
+			"to": [
+				27.8571,
+				0.5288,
+				-0.0602
+			],
+			"width": 0.112,
+			"depth": 0.1071,
+			"roll": 106.0,
+			"chamfer": [
+				0.353,
+				0.301,
+				0.384,
+				0.374
+			],
+			"material": "fire_log",
+			"lights_pass": true,
+			"group": "fire_wood"
+		},
+		{
+			"name": "fire_log_2",
+			"shape": "stick",
+			"from": [
+				27.8413,
+				0.02,
+				0.2771
+			],
+			"to": [
+				27.8423,
+				0.5728,
+				-0.0349
+			],
+			"width": 0.1066,
+			"depth": 0.1175,
+			"roll": 140.4,
+			"chamfer": [
+				0.475,
+				0.46,
+				0.378,
+				0.38
+			],
+			"material": "fire_log",
+			"lights_pass": true,
+			"group": "fire_wood"
+		},
+		{
+			"name": "fire_log_3",
+			"shape": "stick",
+			"from": [
+				27.7046,
+				0.02,
+				0.2132
+			],
+			"to": [
+				27.7946,
+				0.5198,
+				-0.0576
+			],
+			"width": 0.1152,
+			"depth": 0.0963,
+			"roll": 0.0,
+			"chamfer": [
+				0.33,
+				0.32,
+				0.373,
+				0.305
+			],
+			"material": "fire_log",
+			"lights_pass": true,
+			"group": "fire_wood"
+		},
+		{
+			"name": "fire_log_4",
+			"shape": "stick",
+			"from": [
+				27.5971,
+				0.02,
+				-0.0451
+			],
+			"to": [
+				27.8074,
+				0.5411,
+				-0.0384
+			],
+			"width": 0.1087,
+			"depth": 0.1162,
+			"roll": 178.8,
+			"chamfer": [
+				0.393,
+				0.397,
+				0.317,
+				0.32
+			],
+			"material": "fire_log",
+			"lights_pass": true,
+			"group": "fire_wood"
+		},
+		{
+			"name": "fire_log_5",
+			"shape": "stick",
+			"from": [
+				27.6713,
+				0.02,
+				-0.154
+			],
+			"to": [
+				27.8674,
+				0.5509,
+				-0.0577
+			],
+			"width": 0.1208,
+			"depth": 0.0987,
+			"roll": 97.8,
+			"chamfer": [
+				0.305,
+				0.406,
+				0.496,
+				0.473
+			],
+			"material": "fire_log",
+			"lights_pass": true,
+			"group": "fire_wood"
+		},
+		{
+			"name": "fire_log_6",
+			"shape": "stick",
+			"from": [
+				27.8718,
+				0.02,
+				-0.2347
+			],
+			"to": [
+				27.8135,
+				0.539,
+				0.0072
+			],
+			"width": 0.1284,
+			"depth": 0.1032,
+			"roll": 40.1,
+			"chamfer": [
+				0.462,
+				0.497,
+				0.471,
+				0.461
+			],
+			"material": "fire_log",
+			"lights_pass": true,
+			"group": "fire_wood"
+		},
+		{
+			"name": "fire_log_7",
+			"shape": "stick",
+			"from": [
+				28.0628,
+				0.02,
+				-0.1569
+			],
+			"to": [
+				27.7996,
+				0.5527,
+				-0.0354
+			],
+			"width": 0.1058,
+			"depth": 0.102,
+			"roll": 46.7,
+			"chamfer": [
+				0.439,
+				0.491,
+				0.389,
+				0.487
+			],
+			"material": "fire_log",
+			"lights_pass": true,
+			"group": "fire_wood"
+		},
+		{
+			"name": "fire_log_ash",
+			"shape": "disc",
+			"center": [
+				27.85,
+				0.0,
+				0.0
+			],
+			"radius": 0.37,
+			"height": 0.015,
+			"sides": 10,
+			"material": "fire_ash",
+			"lights_pass": true,
+			"group": "fire_wood"
+		},
+		{
+			"name": "fire_log_8",
+			"shape": "stick",
+			"from": [
+				27.6338,
+				0.025,
+				0.0163
+			],
+			"to": [
+				28.0662,
+				0.04,
+				-0.0163
+			],
+			"width": 0.075,
+			"depth": 0.06,
+			"roll": 65.6,
+			"chamfer": [
+				0.4,
+				0.1,
+				0.3,
+				0.2
+			],
+			"material": "fire_log",
+			"lights_pass": true,
+			"group": "fire_wood"
+		},
+		{
+			"name": "fire_log_9",
+			"shape": "stick",
+			"from": [
+				27.8194,
+				0.025,
+				-0.163
+			],
+			"to": [
+				27.8806,
+				0.04,
+				0.163
+			],
+			"width": 0.075,
+			"depth": 0.06,
+			"roll": 35.4,
+			"chamfer": [
+				0.4,
+				0.1,
+				0.3,
+				0.2
+			],
+			"material": "fire_log",
+			"lights_pass": true,
+			"group": "fire_wood"
+		}
+	],
+	"sun": {
+		"to_sun": [
+			0.7553,
+			-0.4545,
+			-0.4721
+		],
+		"color": [
+			1.0,
+			0.62,
+			0.38
+		],
+		"energy": 0.0,
+		"shadows": true,
+		"angular_size": 0.5,
+		"note": "angular_size: the sun's diameter in degrees (Godot's light_angular_distance; the real sun is about 0.5)"
+	},
+	"ambient_occlusion": {
+		"radius": 1.0,
+		"note": "darkens the sky's light (not the sun's) where geometry is within radius metres. Godot: the Environment's SSAO at its defaults (radius 1 m is its default); ZSE: cones through the scene field out to the same radius"
+	},
+	"global_illumination": {
+		"enabled": true,
+		"note": "replaces the sky's unoccluded light. Godot: the Environment's SDFGI at its defaults; ZSE: a probe grid traced through the scene field (DDGI-style); cascades: ZSE's probe grids follow the camera, 3 of them, 2, 4 and 8 m apart (Godot's SDFGI cascades follow it on its defaults)",
+		"cascades": 3
+	},
+	"sky": {
+		"kind": "procedural",
+		"note": "Godot's ProceduralSkyMaterial with its defaults; its values are in reports/godot_settings.txt",
+		"energy": 1e-06
+	},
+	"tonemap": "filmic",
+	"camera": {
+		"fov_y": 70.53,
+		"near": 0.05,
+		"far": 200.0
+	},
+	"walk": {
+		"center": [
+			0.0,
+			0.0
+		],
+		"radius": 25.0,
+		"eye_height": 1.7,
+		"seconds": 40.0,
+		"turn_in": 0.0,
+		"pitch": -4.0,
+		"note": "angle a = 360 * t / seconds degrees; eye = center + radius * (cos a, 0, sin a) at eye_height; looking along the walk (-sin a, 0, cos a) turned turn_in degrees towards the center, pitched down by pitch; E3i: pitched up by a further look_up x max(0, sin(2 pi t / look_every))^2",
+		"look_up": 55.0,
+		"look_every": 10.0
+	},
+	"views": [
+		{
+			"name": "fire_close",
+			"eye": [
+				26.55,
+				1.0,
+				-0.75
+			],
+			"look_at": [
+				27.85,
+				0.3,
+				0.0
+			]
+		},
+		{
+			"name": "fire_walk",
+			"eye": [
+				24.35,
+				1.7,
+				-2.0
+			],
+			"look_at": [
+				27.85,
+				0.4,
+				0.0
+			]
+		},
+		{
+			"name": "fire_far",
+			"eye": [
+				14.850000000000001,
+				1.7,
+				-7.5
+			],
+			"look_at": [
+				27.85,
+				0.5,
+				0.0
+			]
+		},
+		{
+			"name": "fire_above",
+			"eye": [
+				27.25,
+				2.4,
+				-0.35
+			],
+			"look_at": [
+				27.85,
+				0.2,
+				0.0
+			]
+		}
+	],
+	"houses": [],
+	"moon": {
+		"to_moon": [
+			-0.768,
+			0.423,
+			0.48
+		],
+		"note": "E3h: NME's sky; its phase from the angle to the sun (here full: 2 degrees, the least clear of the earth's shadow)"
+	},
+	"fires": [
+		{
+			"name": "campfire",
+			"params": "../effects/campfire.json",
+			"sparks": "../effects/sparks.json",
+			"glow": "../effects/glow.json",
+			"seed": 1,
+			"at": [
+				27.85,
+				0.0,
+				0.0
+			]
+		}
+	]
+}

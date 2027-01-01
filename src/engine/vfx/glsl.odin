@@ -32,23 +32,23 @@ SHAPE_TEMPLATE :: #load("glsl/shape.glsl", string)
 @(private)
 INSTANCED_MARKER :: "// instanced look\n"
 
-// The shared library's face surfaces (src/shared/surface, the same GLSL as the 3D world's) and
+// The shared library's face surfaces (src/engine/surface, the same GLSL as the 3D world's) and
 // library.glsl, which calls them for vfx.library_surface: written after the prelude into the
 // looks that use them. Their blocks are read from the look's param array (SURFACE_BLOCK).
 @(private)
 LIBRARY_GLSL ::
 	"int surface_slot = 0;\n#define SURFACE_BLOCK(i) pget4(surface_slot + 4 * int(i))\n" +
-	#load("../../shared/surface/surface.glsl", string) +
-	#load("../../shared/surface/setts.glsl", string) +
-	#load("../../shared/surface/end_grain.glsl", string) +
-	#load("../../shared/surface/knob.glsl", string) +
-	#load("../../shared/surface/planks.glsl", string) +
-	#load("../../shared/surface/bars.glsl", string) +
-	#load("../../shared/surface/glass.glsl", string) +
-	#load("../../shared/surface/stones.glsl", string) +
-	#load("../../shared/surface/limewash.glsl", string) +
-	#load("../../shared/surface/shingles.glsl", string) +
-	#load("../../shared/surface/faces.glsl", string) +
+	#load("../surface/surface.glsl", string) +
+	#load("../surface/setts.glsl", string) +
+	#load("../surface/end_grain.glsl", string) +
+	#load("../surface/knob.glsl", string) +
+	#load("../surface/planks.glsl", string) +
+	#load("../surface/bars.glsl", string) +
+	#load("../surface/glass.glsl", string) +
+	#load("../surface/stones.glsl", string) +
+	#load("../surface/limewash.glsl", string) +
+	#load("../surface/shingles.glsl", string) +
+	#load("../surface/faces.glsl", string) +
 	#load("glsl/library.glsl", string)
 
 // The distance to a 3D scene written for each scene shape a look evaluates (emit_scene).

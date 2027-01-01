@@ -3,7 +3,7 @@
 // ground was when they were made; a crater takes those in it away, a volcano buries them.
 package main
 
-import eng "../../world/gpu"
+import eng "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"

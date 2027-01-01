@@ -1,7 +1,7 @@
 package engine
 
-// Slang to SPIR-V in the engine's process, for the 3D world's shaders (src/world/shaders, compiled
-// and cached by src/world/gpu/shaders.odin): libslang's C API, given the arguments slangc takes, so
+// Slang to SPIR-V in the engine's process, for the 3D world's shaders (src/engine/world/shaders, compiled
+// and cached by src/engine/world/gpu/shaders.odin): libslang's C API, given the arguments slangc takes, so
 // a shader compiles exactly as `slangc <source> <args>` would, without a process per shader.
 //
 // A session (Slang's global session, with its core module and GLSL's: about 230 MB) is not

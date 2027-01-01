@@ -3,7 +3,7 @@ package main
 // Light Room on the 3D world renderer (ROOM_RENDERER=world; step 8 of "Merging NME" in
 // docs/3D_TRANSITION.md): scene 1, made by the same code and seed as the looks' room (the
 // room, the objects, the logo, the hatch, the lamp and the flying lights), drawn by the world
-// (src/world) instead of as quads, to see which of the two draws it for less.
+// (src/engine/world) instead of as quads, to see which of the two draws it for less.
 //
 // The room is boxes, its floor wearing a look of its tiles (room_floor_look); the spheres,
 // boxes and capsules are the world's own shapes, the other solids props whose shape is their
@@ -27,9 +27,9 @@ package main
 
 import eng "../../engine"
 import fx "../../engine/vfx"
-import nw "../../world"
-import wg "../../world/gpu"
-import wscene "../../world/scene"
+import nw "../../engine/world"
+import wg "../../engine/world/gpu"
+import wscene "../../engine/world/scene"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
