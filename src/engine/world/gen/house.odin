@@ -59,7 +59,7 @@ House_Params :: struct {
 }
 
 // A part that turns, of a file of its own (as this one's form; its middle its turning point), and what is seen of it when it is
-// too fast to be seen itself (NME: world/rotors.odin). Two blades, opposite each other
+// too fast to be seen itself (src/demos/town/rotors.odin). Two blades, opposite each other
 House_Joint :: struct {
 	name:    string,
 	params:  string, // from this file's folder
@@ -79,7 +79,7 @@ House_Seat :: struct {
 	eye, forward: [3]f32, // its eyes, and the way it looks, unit ({}: no seat)
 }
 
-// A goblin on it (goblin.odin), held to it at these places of its own frame (NME: world/goblins.odin)
+// A goblin on it (goblin.odin), held to it at these places of its own frame (src/demos/town/goblins.odin)
 House_Pilot :: struct {
 	goblins: string, // the goblins' file, from this file's folder (none: nobody)
 	kind:    int,

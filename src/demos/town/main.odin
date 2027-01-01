@@ -115,7 +115,7 @@ main :: proc() {
 	case "off":
 		hour = false
 	}
-	wd.day = hour
+	wd.day, wd.hooks = hour, own_hooks()
 	if !nw.open(wd, &g, path) do return
 	worlds := make([dynamic]^nw.World) // and those its portals lead to (below)
 	append(&worlds, wd)
@@ -144,10 +144,10 @@ main :: proc() {
 	if interactive { 	// every world a portal leads to, open from the start: stepping through takes no loading
 		nw.park(wd)
 		for k := 0; k < len(worlds); k += 1 do next: for _, i in worlds[k].s.file.portals {
-			to := nw.portal_to(worlds[k], i)
+			to := portal_to(worlds[k], i)
 			for o in worlds do if filepath.base(o.s.path) == filepath.base(to) do continue next
 			o := new(nw.World)
-			o.linked, o.day, o.screen = true, hour, wd.screen
+			o.linked, o.day, o.screen, o.hooks = true, hour, wd.screen, own_hooks()
 			if !nw.open(o, &g, strings.clone(to)) {
 				free(o)
 				continue
@@ -182,7 +182,7 @@ main :: proc() {
 	text_on := interactive && eng.env("NME_TEXT") != "off" || eng.env("NME_TEXT") == "on"
 	text := eng.text_create(&g, frame)
 	defer eng.text_destroy(&g, &text)
-	said := eng.text_create(&g, frame, SAID_COLS, 1, SAID_SCALE) // the gyrocopter's line (gyro.odin)
+	said := eng.text_create(&g, frame, SAID_COLS, 1, SAID_SCALE) // the gyrocopter's line (ride.odin)
 	defer eng.text_destroy(&g, &said)
 	menu: Menu
 	menu_create(&menu, &g, frame, wd)
@@ -197,13 +197,13 @@ main :: proc() {
 
 	free: Free_Camera
 	foot: On_Foot // E8: walking (F, or NME_WALK=on)
-	ride: Ride // aboard the gyrocopter (gyro.odin: E, near it)
+	ride: Ride // aboard the gyrocopter (ride.odin: E, near it)
 	way: strings.Builder // NME_WAY_LOG
 	way_log := eng.env("NME_WAY_LOG")
 	defer if way_log != "" do _ = os.write_entire_file(way_log, way.buf[:])
-	sounds := new(nw.Sounds) // (its thread reads it: it stays in its place)
-	if interactive && !zse.autoplay() do nw.sounds_open(sounds) // (benchmarks play silent)
-	defer nw.sounds_close(sounds)
+	sounds := new(Sounds) // (its thread reads it: it stays in its place)
+	if interactive && !zse.autoplay() do sounds_open(sounds) // (benchmarks play silent)
+	defer sounds_close(sounds)
 	if eng.env("NME_WALK") != "" do foot.wanted = true
 	auto_wanted := eng.env("NME_AUTO") != ""
 	view_at := -1 // F5: the file's view the free camera was last put at
@@ -240,7 +240,7 @@ main :: proc() {
 				destruction_start(&ruin, wd)
 				if foot.on { 	// (a house may stand there now)
 					low := foot.k.crouch
-					nw.walker_place(wd, &foot.k, foot.k.feet + {0, nw.WALK_EYE, 0}, nw.walker_forward(&foot.k))
+					walker_place(wd, &foot.k, foot.k.feet + {0, WALK_EYE, 0}, walker_forward(&foot.k))
 					foot.k.crouch = low
 				}
 				nw.watch_start(wd, &live)
@@ -395,9 +395,9 @@ main :: proc() {
 			} else {
 				eye, forward = free_camera(&free, &g, wd, eye, forward, dt)
 			}
-			if foot.on do if i := nw.portal_met(wd, was, &foot.k); i >= 0 { 	// E8: through a portal, into the other world
-				to := nw.portal_to(wd, i)
-				for o in worlds do if o != wd && filepath.base(o.s.path) == filepath.base(to) && nw.portal_step(wd, i, o, &foot.k) {
+			if foot.on do if i := portal_met(wd, was, &foot.k); i >= 0 { 	// E8: through a portal, into the other world
+				to := portal_to(wd, i)
+				for o in worlds do if o != wd && filepath.base(o.s.path) == filepath.base(to) && portal_step(wd, i, o, &foot.k) {
 					from := time.now()
 					if len(demo.boxes) > 0 do demo_stop(&demo, wd)
 					eng.wait_idle(&g)
@@ -412,7 +412,7 @@ main :: proc() {
 					destruction_start(&ruin, wd)
 					nw.watch_start(wd, &live)
 					view_name, view_label, view_at, has_cam = "", "", -1, false // (where it started was the other world's)
-					eye, forward = nw.walker_eye(&foot.k), nw.walker_forward(&foot.k)
+					eye, forward = walker_eye(&foot.k), walker_forward(&foot.k)
 					fmt.printfln("portal: into %s in %.1f ms", filepath.base(wd.s.path), time.duration_milliseconds(time.since(from)))
 					break
 				}
@@ -421,18 +421,19 @@ main :: proc() {
 		if n == f4_at && wd.s.file.moon.to_moon != {} do nw.set_moon(wd, wd.moon_off)
 		if len(demo.boxes) > 0 do demo_frame(&demo, wd, t)
 		destruction_frame(&ruin, wd, t, dt)
-		if interactive && !menu.open && !ride.y.on && eng.key_pressed(&g, glfw.KEY_SPACE) do nw.fireball_throw(wd, eye, forward) // E8
+		if interactive && !menu.open && !ride.y.on && eng.key_pressed(&g, glfw.KEY_SPACE) do fireball_throw(wd, eye, forward) // E8
 		if has_throw && t >= throw_at {
 			throw_at += throw_every
 			has_throw = throw_every > 0
-			nw.fireball_throw(wd, {throw[0], throw[1], throw[2]}, {throw[3], throw[4], throw[5]})
+			fireball_throw(wd, {throw[0], throw[1], throw[2]}, {throw[3], throw[4], throw[5]})
 		}
 		if n == 0 && eng.env("NME_LOOKS") == "on" do looks_place(wd, eye, forward)
+		fireballs_frame(wd, t)
 		nw.draw(wd, eye, forward, t)
 		if y := &ride.y; way_log != "" do fmt.sbprintfln(&way, "%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.5f", g.input.frame, eye.x, eye.y, eye.z, math.to_degrees(math.atan2(forward.x, -forward.z)), math.to_degrees(math.asin(clamp(forward.y, -1, 1))), y.at.x, y.at.y, y.at.z, y.yaw, y.speed, y.high, int(y.state) if y.on else -1, glfw.GetTime())
-		nw.sounds_frame(sounds, wd, &ride.y, eye, forward, dt)
+		sounds_frame(sounds, wd, &ride.y, eye, forward, dt)
 		if rec.on {
-			part := nw.sounds_film(sounds)
+			part := sounds_film(sounds)
 			eng.record_sound(&rec, &part)
 		}
 		eng.record_frame(&g, &rec, frame) // (before the text: none in the film)
@@ -840,11 +841,11 @@ auto_frame :: proc(c: ^Free_Camera, g: ^eng.Gpu, w: ^nw.World, dt: f32) -> ([3]f
 
 // ---------------------------------------------------------------- on foot
 
-// E8 (2026-12-24): the world's walker (src/engine/world/walker.odin) with the keys and the mouse
+// E8 (2026-12-24): the walker (walker.odin) with the keys and the mouse
 On_Foot :: struct {
 	on:     bool,
 	wanted: bool, // from the first frame (NME_WALK=on)
-	k:      nw.Walker,
+	k:      Walker,
 }
 
 // From flying to walking, where the camera stands (it falls to the ground), and back (held: the
@@ -861,12 +862,12 @@ foot_switch :: proc(
 	if f.on {
 		eye, forward := eye, forward
 		if held do eye, forward = free_hold(c, eye, forward)
-		nw.walker_place(w, &f.k, eye, forward)
+		walker_place(w, &f.k, eye, forward)
 		c.on = false
 	} else {
 		c^ = {
 			on    = true,
-			eye   = nw.walker_eye(&f.k),
+			eye   = walker_eye(&f.k),
 			yaw   = f.k.yaw,
 			pitch = f.k.pitch,
 		}
@@ -899,8 +900,8 @@ foot_frame :: proc(
 		run = eng.key_down(g, glfw.KEY_LEFT_SHIFT) || p.fast > 0.4
 		if eng.key_pressed(g, glfw.KEY_C) do f.k.crouch = !f.k.crouch
 	}
-	nw.walker_move(w, &f.k, ahead, right, run, dt)
-	return nw.walker_eye(&f.k), nw.walker_forward(&f.k)
+	walker_move(w, &f.k, ahead, right, run, dt)
+	return walker_eye(&f.k), walker_forward(&f.k)
 }
 
 // ---------------------------------------------------------------- moving boxes

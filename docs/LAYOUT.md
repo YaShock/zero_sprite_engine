@@ -4,6 +4,8 @@ Merging NME (`docs/3D_TRANSITION.md`, "Merging NME") moved its code into this re
 
 **Progress.** Phase 1 (moving the files) is done, with the recommended options of the decisions it depends on (1, 2, 4 and 5). Until phase 3, the world's engine layer stays a package, `src/engine/world/gpu`, and the sound generators are `src/engine/world/sound`. "Now" below is the layout before phase 1.
 
+Phase 2 (the game parts out of the world) is done too: decision 7 as recommended, and of decision 6 debris and the breakable wall stay while the goblins and rotors went to town behind hooks (`src/engine/world/hooks.odin`). Three parts turned out to belong to the world: drawing the fireballs (`flying_fires.odin`; town throws and flies them), `park` and `resume` for several open worlds (`park.odin`), and the rotors' shader (`shaders/raster/rotor.slang`, as every shader is found there). Placing a scene file's goblins, rotors and portals stays in `world/scene`, which reads the file.
+
 ## What is wrong now
 
 - **Games import too many layers.** Before the merge, a game imported `eng` (`src/engine`) and `fx` (`src/engine/vfx`) and nothing else. Town now imports `engine`, `engine/vfx`, `world`, `world/gpu`, `world/scene`, `shared/shape` and `vendor:glfw`. Wood imports `world/gpu`, `world/land`, `shared/gen` and `shared/shade`.

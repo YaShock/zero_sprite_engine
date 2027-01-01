@@ -62,7 +62,7 @@ reload :: proc(w: ^World) -> (problem: string) {
 	g := w.g
 	pictures := w.pictures.on || len(w.pictures.kinds) == 0
 	mode, sharpness, scale, moon_off := w.up.mode, w.up.sharpness, w.scale, w.moon_off
-	linked, day := w.linked, w.day
+	linked, day, hooks := w.linked, w.day, w.hooks
 	screen := w.screen if w.screen.users > 1 else nil // (another world's too: kept)
 	gi_on, gi_switched := w.gi_on, w.gi_on != w.gi_at_open
 	vk.DeviceWaitIdle(g.device)
@@ -71,6 +71,7 @@ reload :: proc(w: ^World) -> (problem: string) {
 		linked = linked,
 		day    = day,
 		screen = screen,
+		hooks  = hooks,
 	}
 	open_scene(w, g, path, s, moon_off)
 	w.up.mode, w.up.sharpness, w.scale = mode, sharpness, scale

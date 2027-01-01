@@ -1,6 +1,6 @@
 // The large ground in a world (LARGE_TERRAIN.md, stage 2): a scene file with ground.land has hills by a recipe instead of the plane at 0
 // (../land). Its points follow the eye; it is drawn before the shapes, so what it hides is left out as what a wall hides is, and
-// what walks, flies and is asked (query.odin, walker.odin) meets the same triangles.
+// what walks, flies and is asked (query.odin; town's walker) meets the same triangles.
 // Programs of their own (scene_resolve_land, scene_shade_land): a scene without a land runs exactly what it ran before.
 // Its own shadow (stage 3; ../land/shade.odin): in scene_resolve with the shapes', and in the air (scene_land_air).
 // Its surface (stage 4): src/engine/surface/land.glsl by land.json, read again when it is saved.

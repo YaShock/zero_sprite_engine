@@ -325,7 +325,7 @@ left_where :: proc(w: ^World) -> bool {
 	ahead := linalg.cross(b.up.xyz, b.right.xyz)
 	for i in w.up.lively {
 		inst := &w.s.instances[i]
-		if !inst.let_go || inst.hi.y < b.eye.y - 1e3 do continue // (put away: rotors_turn, goblins_dance)
+		if !inst.let_go || inst.hi.y < b.eye.y - 1e3 do continue // (put away: limb_place)
 		for k in 0 ..< 8 {
 			q :=
 				[3]f32 {

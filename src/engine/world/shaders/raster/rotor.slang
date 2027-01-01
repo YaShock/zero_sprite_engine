@@ -1,4 +1,4 @@
-// A fast rotor (2026-12-30; src/engine/world/rotors.odin): a disc over the shaded picture, before the eye's passes, as the smoke. Each point of it
+// A fast rotor (2026-12-30; src/demos/town/rotors.odin): a disc over the shaded picture, before the eye's passes, as the smoke. Each point of it
 // shows how much of the way its blades went lately lay over it: worked out, not summed up. Lit as the blades are, by the sun and the sky
 import glsl;
 #include "../../effect/fog.glsl"
@@ -13,7 +13,7 @@ struct Push {
     float4 ground;
 };
 [[vk::push_constant]] ConstantBuffer<Push> p;
-struct Rotor { // world/rotors.odin's Rotor_Gpu
+struct Rotor { // town/rotors.odin's Rotor_Gpu
     float4 at, axis, along, look, more;
     float4 bands[4];
     float4 wear[4];

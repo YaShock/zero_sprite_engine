@@ -47,10 +47,7 @@ sway :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 			turn = on
 			inst.bend = math.tan(math.to_radians(c))
 		}
-		now := scene.instance_make(&w.s, inst.proto, at, turn, inst.first, inst.count)
-		inst.at, inst.turn, inst.lo, inst.hi = now.at, now.turn, now.lo, now.hi
-		w.swayed = true
-		append(&w.sways, i)
+		limb_place(w, i, at, turn)
 	}
 }
 

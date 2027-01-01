@@ -13,13 +13,13 @@
 //   rotors_only(w, object): what follows is for that object alone (several in a scene: the one flown)
 //   steer(w, -1 .. 1): to the left, to the right, eased;   NME_STEER=<-1..1>: held there
 //   rotors_run(w, 1), (w, 0): speed up, slow down;   NME_ROTORS=<0..1>: held at that share of the full speed (shots); =run: started at once
-package world
+package main
 
+import nw "../../engine/world"
+import eng "../../engine/world/gpu"
 import "core:math"
 import "core:math/linalg"
 import "core:strconv"
-import eng "gpu"
-import "scene"
 import vk "vendor:vulkan"
 
 MAX_ROTORS :: 8
@@ -42,7 +42,7 @@ Rotor_Gpu :: struct {
 
 Rotors :: struct {
 	at:             []Rotor, // the scene's, in its order
-	only:           Maybe(Id), // the object whose rotors and steering these are (nil: every one)
+	only:           Maybe(nw.Id), // the object whose rotors and steering these are (nil: every one)
 	throttle:       f32, // what they speed up or slow down to
 	held:           f32, // NME_ROTORS (-1: not)
 	last:           f32, // the clock, the last frame's
@@ -60,37 +60,34 @@ Rotor :: struct {
 	still: matrix[3, 3]f32, // its object's turn
 }
 
-rotors_only :: proc(w: ^World, body: Id) {w.rotors.only = body}
-@(private)
-rotors_mine :: proc(w: ^World, body: Id) -> bool {
-	only, one := w.rotors.only.?
+rotors_only :: proc(w: ^nw.World, body: nw.Id) {own(w).rotors.only = body}
+rotors_mine :: proc(w: ^nw.World, body: nw.Id) -> bool {
+	only, one := own(w).rotors.only.?
 	return !one || only == body
 }
-rotors_run :: proc(w: ^World, throttle: f32) {w.rotors.throttle = clamp(throttle, 0, 1)}
+rotors_run :: proc(w: ^nw.World, throttle: f32) {own(w).rotors.throttle = clamp(throttle, 0, 1)}
 // How far they are up to speed, the slowest: 0 standing, 1 full
-rotors_share :: proc(w: ^World) -> f32 {
+rotors_share :: proc(w: ^nw.World) -> f32 {
 	least := f32(1)
-	for k, i in w.s.rotors do if k.joint.steers == 0 && rotors_mine(w, Id(k.body)) do least = min(least, w.rotors.at[i].share)
+	for k, i in w.s.rotors do if k.joint.steers == 0 && rotors_mine(w, nw.Id(k.body)) do least = min(least, own(w).rotors.at[i].share)
 	return least
 }
-rotors_stand :: proc(w: ^World) -> bool {
-	for k, i in w.s.rotors do if w.rotors.at[i].share > 0 && rotors_mine(w, Id(k.body)) do return false
+rotors_stand :: proc(w: ^nw.World) -> bool {
+	for k, i in w.s.rotors do if own(w).rotors.at[i].share > 0 && rotors_mine(w, nw.Id(k.body)) do return false
 	return true
 }
 STEERS :: f32(3) // how fast the steering follows: from the middle to full in a third of a second
-steer :: proc(w: ^World, to: f32) {w.rotors.steer = clamp(to, -1, 1)}
+steer :: proc(w: ^nw.World, to: f32) {own(w).rotors.steer = clamp(to, -1, 1)}
 
 // Before what goes with it is placed (goblins_dance, rotors_turn)
-@(private)
-steer_ease :: proc(w: ^World, t: f32) {
-	r := &w.rotors
+steer_ease :: proc(w: ^nw.World, t: f32) {
+	r := &own(w).rotors
 	step := STEERS * clamp(t - r.last, 0, 0.1) if r.last >= 0 else 0
 	r.steered += clamp(r.steer - r.steered, -step, step)
 }
 
-@(private)
-rotors_open :: proc(w: ^World) {
-	r := &w.rotors
+rotors_open :: proc(w: ^nw.World) {
+	r := &own(w).rotors
 	r.held, r.last = -1, -1
 	if len(w.s.rotors) == 0 do return
 	r.at = make([]Rotor, len(w.s.rotors))
@@ -100,7 +97,7 @@ rotors_open :: proc(w: ^World) {
 	}
 	if v := eng.env("NME_ROTORS"); v == "run" do r.throttle = 1
 	else if v != "" do r.held = clamp(strconv.parse_f32(v) or_else 0, 0, 1)
-	for k in w.s.rotors do solid(w, Id(k.part), false)
+	for k in w.s.rotors do nw.solid(w, nw.Id(k.part), false)
 	if !w.g.fragment_writes || w.hdr.image == 0 do return // (then the real ones turn at any speed)
 	r.ubo = eng.buffer_create(w.g, size_of(r.block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	r.pass = eng.raster_create(
@@ -116,16 +113,15 @@ rotors_open :: proc(w: ^World) {
 			&w.up.notes[0],
 			&w.up.notes[1],
 		},
-		size_of(Push),
+		size_of(nw.Push),
 		.R16G16B16A16_SFLOAT,
 		.UNDEFINED,
 		.Over,
 	)
 }
 
-@(private)
-rotors_close :: proc(w: ^World) {
-	r := &w.rotors
+rotors_close :: proc(w: ^nw.World) {
+	r := &own(w).rotors
 	if r.pass.pipeline != 0 {
 		eng.compute_destroy(w.g, &r.pass)
 		eng.buffer_destroy(w.g, &r.ubo)
@@ -134,9 +130,8 @@ rotors_close :: proc(w: ^World) {
 }
 
 // Before the frame's records are written (after goblins_dance: it says anew what casts shadows)
-@(private)
-rotors_turn :: proc(w: ^World, t: f32) {
-	r := &w.rotors
+rotors_turn :: proc(w: ^nw.World, t: f32) {
+	r := &own(w).rotors
 	r.n = 0
 	if len(w.s.rotors) == 0 do return
 	dt := clamp(t - r.last, 0, 0.1) if r.last >= 0 else 0
@@ -144,27 +139,20 @@ rotors_turn :: proc(w: ^World, t: f32) {
 	stand, casting := true, false
 	for k, i in w.s.rotors {
 		me := &r.at[i]
-		body, part := index(w, Id(k.body)), index(w, Id(k.part))
+		body, part := nw.index(w, nw.Id(k.body)), nw.index(w, nw.Id(k.part))
 		if body < 0 || part < 0 do continue
-		j, mine := k.joint, rotors_mine(w, Id(k.body))
+		j, mine := k.joint, rotors_mine(w, nw.Id(k.body))
 		if j.steers != 0 {
 			b, inst := w.s.instances[body], &w.s.instances[part]
-			now := scene.instance_make(
-				&w.s,
-				inst.proto,
-				b.at + b.turn * j.at,
+			at := b.at + b.turn * j.at
+			turn :=
 				b.turn *
 				linalg.matrix3_rotate(
 					math.to_radians(-j.steers * (r.steered if mine else 0)),
 					j.axis,
-				),
-				inst.first,
-				inst.count,
-			)
-			if inst.at != now.at || inst.turn != now.turn {
-				inst.at, inst.turn, inst.lo, inst.hi = now.at, now.turn, now.lo, now.hi
-				w.swayed = true
-				append(&w.sways, part)
+				)
+			if inst.at != at || inst.turn != turn {
+				nw.limb_place(w, part, at, turn)
 				stand = false
 			}
 			inst.casts, casting = true, true
@@ -189,19 +177,8 @@ rotors_turn :: proc(w: ^World, t: f32) {
 		b := w.s.instances[body]
 		turn := b.turn * linalg.matrix3_rotate(me.angle, j.axis)
 		inst := &w.s.instances[part]
-		now := scene.instance_make(
-			&w.s,
-			inst.proto,
-			b.at + b.turn * j.at + ({} if real else [3]f32{0, -1e4, 0}),
-			turn,
-			inst.first,
-			inst.count,
-		)
-		if inst.at != now.at || inst.turn != now.turn {
-			inst.at, inst.turn, inst.lo, inst.hi = now.at, now.turn, now.lo, now.hi
-			w.swayed = true
-			append(&w.sways, part)
-		}
+		place := b.at + b.turn * j.at + ({} if real else [3]f32{0, -1e4, 0})
+		if inst.at != place || inst.turn != turn do nw.limb_place(w, part, place, turn)
 		inst.casts = real
 		casting ||= real
 		if shown == 0 && (me.share == 0 || r.pass.pipeline == 0) || r.n == MAX_ROTORS do continue
@@ -224,22 +201,19 @@ rotors_turn :: proc(w: ^World, t: f32) {
 		if real do q.wear[0].z = 8 * way
 	}
 	if !stand || !r.rested { 	// their shadows' lists, anew while they turn and once more when they stand
-		w.shades = true
-		w.shaded ||= casting
+		nw.limbs_cast(w, casting)
 	}
 	r.rested = stand
 }
 
-@(private)
 smooth :: proc(a, b, x: f32) -> f32 {
 	k := clamp((x - a) / (b - a), 0, 1)
 	return k * k * (3 - 2 * k)
 }
 
 // After the frame's shading, as the smoke
-@(private)
-rotors_draw :: proc(w: ^World, push: Push, view: [2]u32) {
-	r := &w.rotors
+rotors_draw :: proc(w: ^nw.World, push: nw.Push, view: [2]u32) {
+	r := &own(w).rotors
 	if r.n == 0 do return
 	eng.buffer_update(w.g, &r.ubo, ([^]byte)(&r.block)[:size_of(r.block)])
 	eng.memory_barrier(
@@ -249,28 +223,5 @@ rotors_draw :: proc(w: ^World, push: Push, view: [2]u32) {
 		{.VERTEX_SHADER, .FRAGMENT_SHADER},
 		{.UNIFORM_READ},
 	)
-	over_picture(w, &r.pass, push, view, ROTOR_CORNERS, u32(r.n))
-}
-
-// A see-through thing drawn over the shaded picture, its marks for the upscaler written with it (the smoke, the rotors)
-@(private)
-over_picture :: proc(w: ^World, pass: ^eng.Compute, push: Push, view: [2]u32, corners, n: u32) {
-	push := push
-	push.sun = {}
-	if w.land.on do push.sun = {w.s.file.atmosphere.haze if w.s.file.atmosphere.haze > 0 else 1, w.land.reach, 0, 0}
-	eng.memory_barrier(
-		w.g.cmd,
-		{.COMPUTE_SHADER},
-		{.SHADER_WRITE},
-		{.COLOR_ATTACHMENT_OUTPUT, .FRAGMENT_SHADER},
-		{.COLOR_ATTACHMENT_READ, .COLOR_ATTACHMENT_WRITE, .SHADER_READ, .SHADER_WRITE},
-	)
-	eng.raster_draw(w.g, pass, &w.hdr, nil, {}, corners, n, &push, size = view, onto = true)
-	eng.memory_barrier(
-		w.g.cmd,
-		{.FRAGMENT_SHADER},
-		{.SHADER_WRITE},
-		{.COMPUTE_SHADER},
-		{.SHADER_READ, .SHADER_WRITE},
-	)
+	nw.over_picture(w, &r.pass, push, view, ROTOR_CORNERS, u32(r.n))
 }

@@ -139,7 +139,7 @@ Object_Ref :: struct {
 	yaw:    f32,
 }
 
-// 2026-12-24: a way to another scene (src/engine/world/portal.odin): an object placed, and where it leads
+// 2026-12-24: a way to another scene (src/demos/town/portals.odin): an object placed, and where it leads
 Portal_Ref :: struct {
 	params: string, // the object (Object_Ref's)
 	at:     [3]f32,
@@ -154,7 +154,7 @@ House_Ref :: struct {
 	yaw:    f32,
 	seed:   u32, // with amount > 0: a variant (gen.house_mutate)
 	amount: f32,
-	vacant: bool, // its pilot is away until someone boards it (world/gyro.odin)
+	vacant: bool, // its pilot is away until someone boards it (src/demos/town/gyro.odin)
 	inside: string, // from the file's folder: its open doors and furniture (Inside, E6 step 3; none: shut and empty)
 }
 
@@ -334,7 +334,7 @@ Prototype :: struct {
 	fires:  []Fire_Ref, // its inside's, in its frame
 	rooms:  [dynamic][2][3]f32, // E6 step 4: its rooms with an open door (to the walls' outer faces, in its frame)
 	wears:  []int, // a part with joints' materials: the file's to the scene's
-	joints: []gen.House_Joint, // what turns on it (world/rotors.odin)
+	joints: []gen.House_Joint, // what turns on it (src/demos/town/rotors.odin)
 	pilot:  gen.House_Pilot, // who sits on it (its file's name from here)
 	seat:   gen.House_Seat, // and from where it looks
 	lit_by: [dynamic]Room, // and each one's doorway and window sizes (E6 step 5; the doorway in its frame)
@@ -347,7 +347,7 @@ Goblin_Ref :: struct {
 	away:    bool, // it isn't there now: nothing of it is seen (a vacant object's pilot)
 }
 
-// 2026-12-30: what turns on an object (world/rotors.odin)
+// 2026-12-30: what turns on an object (src/demos/town/rotors.odin)
 Rotor_Ref :: struct {
 	joint:      gen.House_Joint,
 	body, part: int, // the object's instance and its own
@@ -367,9 +367,9 @@ Instance :: struct {
 	loose:        bool,
 	bend:         f32, // and by how much now (its tangent, outwards)
 	let_go:       bool, // it stands and then moves close by: the upscaler lets go of its edges (world/upscale.odin's left_where)
-	limb:         bool, // a part of what moves by itself all the time (world/goblins.odin): never in the lights' maps nor met by rays
+	limb:         bool, // a part of what moves by itself all the time (src/demos/town/goblins.odin): never in the lights' maps nor met by rays
 	casts:        bool, // it, among the moving things there now
-	shade:        [3]f32, // and its shadow stands that far from it (what is put out of its own viewer's sight: world/goblins.odin)
+	shade:        [3]f32, // and its shadow stands that far from it (what is put out of its own viewer's sight: src/demos/town/goblins.odin)
 	still:        int, // 1 + its number in the shape map (shape_map.odin); 0: moved since or new (instance_make's)
 }
 
@@ -1052,7 +1052,7 @@ goblins_read :: proc(s: ^Scene, full: string) -> (params: gen.Goblin_Params, ok:
 	return params, true
 }
 
-// Their parts, each an instance of shapes of the world's own (what goblins.odin then moves); on: what each sits on (nil: nothing)
+// Their parts, each an instance of shapes of the world's own (what town's goblins.odin then moves); on: what each sits on (nil: nothing)
 @(private)
 goblins_place :: proc(s: ^Scene, pack: []gen.Goblin, on: []int) {
 	if len(pack) == 0 || !s.protos[0].exact do return

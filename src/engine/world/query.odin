@@ -110,7 +110,6 @@ distance_normal :: proc(w: ^World, p: [3]f32) -> [3]f32 {
 	return g / l if l > 1e-8 else {0, 1, 0}
 }
 
-@(private)
 distance1 :: proc(w: ^World, p: [3]f32) -> f32 {
 	d, _ := distance(w, p)
 	return d

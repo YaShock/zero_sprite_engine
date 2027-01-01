@@ -7,8 +7,9 @@
 // three balls from WALK_STEP up: what is lower is a step, not a wall. The ground is the highest thing
 // under its foot, by rays straight down. A fire's flames are a wall to it (their wood alone is low
 // enough to step on).
-package world
+package main
 
+import nw "../../engine/world"
 import "core:math"
 import "core:math/linalg"
 
@@ -24,7 +25,6 @@ WALK_RUN :: f32(6) // m/s
 WALK_GRAVITY :: f32(9.81) // m/s²
 WALK_SLIDE :: f32(3) // m/s: down a slope steeper than that
 WALK_SLOPE :: f32(0.6) // a face leaning more than this (its normal's height; 53 degrees) is no ground
-@(private)
 WALK_EASE :: f32(12) // 1/s: how fast it gets to its speed, and its eye follows a step
 
 Walker :: struct {
@@ -47,12 +47,12 @@ walker_forward :: proc(k: ^Walker) -> [3]f32 {
 
 // Puts it at an eye looking along forward: from there it falls to the ground. In a wall: the
 // nearest free place round it.
-walker_place :: proc(w: ^World, k: ^Walker, eye, forward: [3]f32) {
+walker_place :: proc(w: ^nw.World, k: ^Walker, eye, forward: [3]f32) {
 	k^ = {}
 	k.yaw = math.to_degrees(math.atan2(forward.x, -forward.z))
 	k.pitch = math.to_degrees(math.asin(clamp(forward.y, -1, 1)))
 	want := eye - {0, WALK_EYE, 0}
-	want.y = max(want.y, ground_height(w, want.xz))
+	want.y = max(want.y, nw.ground_height(w, want.xz))
 	k.feet = want
 	for ring in 0 ..< 40 {
 		for i in 0 ..< max(8 * min(ring, 4), 1) {
@@ -70,7 +70,7 @@ walker_place :: proc(w: ^World, k: ^Walker, eye, forward: [3]f32) {
 }
 
 // One frame of dt seconds: ahead and right -1 .. 1 of the way it looks
-walker_move :: proc(w: ^World, k: ^Walker, ahead, right: f32, run: bool, dt: f32) {
+walker_move :: proc(w: ^nw.World, k: ^Walker, ahead, right: f32, run: bool, dt: f32) {
 	dt := min(dt, 0.1)
 	if dt <= 0 do return
 	y := math.to_radians(k.yaw)
@@ -114,15 +114,14 @@ walk_balls :: proc(tall: f32) -> [3]f32 {return {
 		tall - WALK_RADIUS,
 	}}
 
-@(private)
-walk_free :: proc(w: ^World, feet: [3]f32, tall: f32) -> bool {
-	for y in walk_balls(tall) do if distance1(w, feet + {0, y, 0}) < WALK_RADIUS - 0.005 do return false
+walk_free :: proc(w: ^nw.World, feet: [3]f32, tall: f32) -> bool {
+	for y in walk_balls(tall) do if nw.distance1(w, feet + {0, y, 0}) < WALK_RADIUS - 0.005 do return false
 	return walk_fire(w, feet) == {}
 }
 
 // How far out of a fire's flames it must go (sideways)
 @(private = "file")
-walk_fire :: proc(w: ^World, feet: [3]f32) -> [2]f32 {
+walk_fire :: proc(w: ^nw.World, feet: [3]f32) -> [2]f32 {
 	f := &w.fires
 	for i in 0 ..< f.n do if f.kind[i] == .Campfire && f.foot[i].y < feet.y + WALK_TALL && f.foot[i].y + f.camp[i].height > feet.y {
 		off := feet.xz - f.foot[i].xz
@@ -134,17 +133,17 @@ walk_fire :: proc(w: ^World, feet: [3]f32) -> [2]f32 {
 
 // The feet pushed out of what the body meets there, sideways only; not ok where it doesn't fit
 @(private = "file")
-walk_push :: proc(w: ^World, feet: [3]f32, tall: f32) -> (out: [3]f32, ok: bool) {
+walk_push :: proc(w: ^nw.World, feet: [3]f32, tall: f32) -> (out: [3]f32, ok: bool) {
 	out = feet
 	for _ in 0 ..< 8 {
 		clear := true
 		if off := walk_fire(w, out); off != {} do out, clear = out + {off.x, 0, off.y}, false
 		for y in walk_balls(tall) {
 			c := out + {0, y, 0}
-			d := distance1(w, c)
+			d := nw.distance1(w, c)
 			if d >= WALK_RADIUS - 0.001 do continue
 			clear = false
-			m := distance_normal(w, c)
+			m := nw.distance_normal(w, c)
 			side := [2]f32{m.x, m.z}
 			l := linalg.length(side)
 			if l < 0.3 do return feet, false // something over or under it, no wall
@@ -158,13 +157,13 @@ walk_push :: proc(w: ^World, feet: [3]f32, tall: f32) -> (out: [3]f32, ok: bool)
 
 // The highest ground under the foot, from WALK_STEP above it down
 @(private = "file")
-walk_ground :: proc(w: ^World, feet: [3]f32) -> (y: f32, ok: bool) {
+walk_ground :: proc(w: ^nw.World, feet: [3]f32) -> (y: f32, ok: bool) {
 	y = -math.F32_MAX
 	r := 0.6 * WALK_RADIUS
 	for o in ([5][2]f32{{0, 0}, {r, 0}, {-r, 0}, {0, r}, {0, -r}}) {
 		from := feet + {o.x, WALK_STEP + 0.01, o.y}
-		hit := ray(w, from, {0, -1, 0}, 100)
-		if w.land.on && hit.id == NO_ID && o != {} do continue // (a slope: where its middle stands)
+		hit := nw.ray(w, from, {0, -1, 0}, 100)
+		if w.land.on && hit.id == nw.NO_ID && o != {} do continue // (a slope: where its middle stands)
 		if hit.ok && hit.normal.y > WALK_SLOPE do y = max(y, from.y - hit.t)
 	}
 	return y, y > -1e6
@@ -172,9 +171,9 @@ walk_ground :: proc(w: ^World, feet: [3]f32) -> (y: f32, ok: bool) {
 
 // On to `feet`, up a step if there is one: only where the body fits on top of it
 @(private = "file")
-walk_to :: proc(w: ^World, k: ^Walker, feet: [3]f32) {
+walk_to :: proc(w: ^nw.World, k: ^Walker, feet: [3]f32) {
 	at := feet
-	if w.land.on && ground_height(w, at.xz) > k.feet.y do if n := land_facing(w, at.xz); n.y < WALK_SLOPE { 	// ground too steep to climb: along it
+	if w.land.on && nw.ground_height(w, at.xz) > k.feet.y do if n := nw.land_facing(w, at.xz); n.y < WALK_SLOPE { 	// ground too steep to climb: along it
 		down := linalg.normalize(n.xz)
 		move := at.xz - k.feet.xz
 		move -= down * min(linalg.dot(move, down), 0)
@@ -190,13 +189,13 @@ walk_to :: proc(w: ^World, k: ^Walker, feet: [3]f32) {
 
 // Held to the ground, or falling to it
 @(private = "file")
-walk_down :: proc(w: ^World, k: ^Walker, h: f32) {
+walk_down :: proc(w: ^nw.World, k: ^Walker, h: f32) {
 	y, ok := walk_ground(w, k.feet)
-	if !ok do y = ground_height(w, k.feet.xz)
+	if !ok do y = nw.ground_height(w, k.feet.xz)
 	if !ok && w.land.on && k.feet.y - y <= WALK_STEP { 	// too steep to stand on: down it
-		down := linalg.normalize0(land_facing(w, k.feet.xz).xz) * (WALK_SLIDE * h)
+		down := linalg.normalize0(nw.land_facing(w, k.feet.xz).xz) * (WALK_SLIDE * h)
 		k.feet += {down.x, 0, down.y}
-		k.feet.y, k.falling, k.grounded = ground_height(w, k.feet.xz), 0, true
+		k.feet.y, k.falling, k.grounded = nw.ground_height(w, k.feet.xz), 0, true
 		return
 	}
 	if k.grounded && k.feet.y - y <= WALK_STEP && k.falling == 0 {
@@ -214,7 +213,7 @@ walk_down :: proc(w: ^World, k: ^Walker, h: f32) {
 
 // Not off the edge of the file's ground
 @(private = "file")
-walk_inside_ground :: proc(w: ^World, p: [3]f32) -> [3]f32 {
+walk_inside_ground :: proc(w: ^nw.World, p: [3]f32) -> [3]f32 {
 	half := w.s.file.ground.size / 2 - WALK_RADIUS
 	return {clamp(p.x, -half.x, half.x), p.y, clamp(p.z, -half.y, half.y)}
 }

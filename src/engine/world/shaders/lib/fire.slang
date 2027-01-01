@@ -16,7 +16,7 @@ struct Fire_Block {
     float4 place[MAX_FIRES];  // the flames' foot (world), w the fire's seed
     Fire fire[MAX_FIRES];
     Campfire camp[MAX_FIRES];
-    Fireball ball[FIREBALLS]; // (world/fireball.odin; place: its middle)
+    Fireball ball[FIREBALLS]; // (world/flying_fires.odin; place: its middle)
 };
 
 // Fire i of the block seen along ro + rd·x (local to its foot)

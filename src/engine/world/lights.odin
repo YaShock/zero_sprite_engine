@@ -81,7 +81,7 @@ Light :: struct {
 	one_way:     bool,
 	fire:        bool, // 2026-12-20: a fire's (fire.odin): the block's count.y marks it (eye_apply: no W&M on its light)
 	fire_cd:     f32, // its real strength (light_radius)
-	moving:      bool, // it flies about (fireball.odin): no shape map and no shadows
+	moving:      bool, // it flies about (flying_fires.odin): no shape map and no shadows
 	packed:      bool, // among this frame's (lights_pack)
 	woke:        [4]f32, // where and how strong the GI's cells know it (gi_wake_lights)
 	air:         effect.Glow_Params, // 2026-12-23: the glow in the air close round it (density 0: none)

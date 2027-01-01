@@ -4,7 +4,7 @@
 // outline, its tail's tongues) and on its front (the churning detail). Its colours are ZSE's light by temperature,
 // without the roll-off it had there (past white the fires' own look takes over: AgX's share, then the display's top)
 // and drawn to the colour of NME's flames (FB_REDDEN: its dark orange is then their soot's, 1 : 0.2 : 0.005).
-// Read by NME's Slang (after `import glsl;`); fireball.odin packs it.
+// Read by NME's Slang (after `import glsl;`); world/flying_fires.odin packs it.
 
 struct Fireball {
 	vec4 tail; // xyz the way its tail streams (unit; behind it in flight), w its length (ball radii)

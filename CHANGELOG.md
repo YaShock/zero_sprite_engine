@@ -10,7 +10,58 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Move the 3D world into the engine and its data into assets
+## Move town's game out of the 3D world, behind hooks
+
+Phase 2 of `docs/LAYOUT.md`.
+
+- The walker, the gyrocopter, goblins, rotors, fireballs, portals and sounds moved from `src/engine/world` to `src/demos/town`, the only program that uses them. Town's `gyro.odin` (the gyrocopter's keys and cameras) is `ride.odin` now, and `gyro.odin` the machine.
+- `World.hooks` (`hooks.odin`): a program's own code in the world's frame, set before `open` and kept through a reload: `open`, `close`, `move` (parts that always move: `limb_place`, `limbs_cast`) and `over` (see-through things over the picture: `over_picture`). They are called where `draw` called the goblins and rotors itself. Town's are in `own.odin`, with what it keeps for each world.
+- Fireballs: town throws and flies them, the world draws and lights them (`flying_fires.odin`, `fire_fly`), as their places are part of the fire shader's buffer.
+- Staying in the world: debris and the breakable wall, and `park` and `resume` for several open worlds (`park.odin`).
+- Touched `.odin` files are formatted; some of the moved ones for the first time.
+- Frames: eight plays scripted with `NME_KEYS` (boarding, flying, landing and leaving the gyrocopter, fireballs, walking, a portal, a live reload), each frame's eye and gyrocopter logged: every position is the same as the old build's, and seven of the eight last pictures are identical; the eighth differs in about 150 pixels, as two runs of the old build do. Of seven of town's presets and Light Room's world mode, three are identical and five differ as much as two runs of the old build do. Every demo and tool type-checks, also for Windows; `editor --check` passes.
+- Performance: no change, every demo within its runs' spread. Town's GPU time is not a gain: one old run was slow (3.17 and 2.65 ms old, 2.67 and 2.69 ms new).
+
+Measured alternately with 04595cb in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 73.5 | 12.79 / 21.90 / 35.97 | 11 | 1.01 | 95% | 42 | 0 (36 from manifest in 7 ms) |
+| Tower defense | 58.9 | 16.71 / 24.04 / 35.26 | 1 | 0.38 | 89% | 52 | 0 (42 from manifest in 8–9 ms) |
+| Galcon | 58.9 | 16.71 / 22.29 / 31.57 | 0 | 0.97 | 92% | 35 | 0 (29 from manifest in 4–5 ms) |
+| AlgoGame | 51.0 | 19.00 / 29.41 / 40.87 | 6 | 2.20 | 96% | 64 | 0 (24 from manifest in 4 ms) |
+| Light Room | 38.3 | 25.12 / 38.95 / 65.47 | 4 | 3.67 | 98% | 211 | 0 (37 from manifest in 19 ms) |
+| Town | 55.8 | 16.86 / 31.06 / 44.43 | 12 | 2.68 | 148% | 5769 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.52 ms, `brick_look` 0.38 ms; Tower defense: `terrain_look` 0.10 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.69 ms, `planet_look` 0.23 ms; AlgoGame: `unless_hidden` 0.46 ms, `light_splats_look` 0.44 ms, `jelly_look` 0.37 ms; Light Room: `surface_buffer_look` 0.87 ms, `room_look` 0.54 ms, `object_gbuffer_look` 0.48 ms; Town: `land` 0.77 ms, `scene_shade_land` 0.44 ms, `upscale_blend` 0.24 ms.
+
+Stress test, the average of two runs (layout2-old-1, layout2-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.1 | 21.9 (21.6) | 29.2 (25.3) |
+| 2. animated | 800 | 12.4 | 27.5 (24.5) | 35.0 (29.7) |
+| 3. movers and lights | 1,160 | 7.8 | 28.5 (28.4) | 34.2 (32.4) |
+| 4. spawn churn | 1,160 | 0 | 28.3 (27.4) | 34.6 (35.1) |
+| 5. double load | 1,860 | 18.5 | 29.2 (28.8) | 36.3 (35.1) |
+
+Over the whole run: draw calls per frame 604 on Vulkan; GPU 2.72 → 2.54 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 75.9 → 73.5 (-3%) | 0.97 → 1.01 (+4%) | 0.130 → 0.132 (+2%) | 0.192 → 0.203 (+6%) | 11.96 → 12.36 (+3%) | 42 → 42 (-1%) |
+| Tower defense | 58.6 → 58.9 | 0.38 → 0.38 | 0.053 → 0.054 (+2%) | 0.288 → 0.289 | 14.52 → 14.43 (-1%) | 53 → 52 (-3%) |
+| Galcon | 59.0 → 58.9 | 0.94 → 0.97 (+3%) | 0.144 → 0.146 (+1%) | 0.363 → 0.386 (+6%) | 14.43 → 14.76 (+2%) | 39 → 35 (-10%) |
+| Stress test | 38.0 → 37.0 (-3%) | 2.72 → 2.54 (-7%) | 0.319 → 0.330 (+3%) | 1.761 → 1.801 (+2%) | 23.37 → 24.10 (+3%) | 73 → 72 (-1%) |
+| AlgoGame | 51.5 → 51.0 (-1%) | 2.22 → 2.20 (-1%) | 1.917 → 1.934 (+1%) | 0.794 → 0.794 | 15.64 → 15.78 (+1%) | 65 → 64 (-1%) |
+| Light Room | 39.0 → 38.3 (-2%) | 3.67 → 3.67 | 0.653 → 0.665 (+2%) | 0.575 → 0.583 (+1%) | 23.68 → 24.07 (+2%) | 204 → 211 (+3%) |
+| Town | 55.6 → 55.8 | 2.91 → 2.68 (-8%) | 0.885 → 0.880 (-1%) | 0.169 → 0.158 (-7%) | 16.62 → 16.55 | 5706 → 5769 (+1%) |
+
+## 04595cb — Move the 3D world into the engine and its data into assets
 
 Phase 1 of `docs/LAYOUT.md`: files move, nothing else changes.
 

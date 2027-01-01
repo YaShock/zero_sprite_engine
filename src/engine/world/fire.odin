@@ -30,7 +30,7 @@ Fire_Kind :: enum u32 {
 	Off      = 0,
 	Sourced  = 1,
 	Campfire = 2,
-	Fireball = 3, // (fireball.odin)
+	Fireball = 3, // (flying_fires.odin)
 }
 
 // 2026-12-20 (the user: "an exposure slider ... for the campfire flame, independent from everything
@@ -117,7 +117,7 @@ Fire_Block :: struct {
 	place: [MAX_FIRES][4]f32,
 	fire:  [MAX_FIRES]effect.Fire,
 	camp:  [MAX_FIRES]effect.Campfire,
-	ball:  [FIREBALLS]effect.Fireball, // the last places' (fireball.odin)
+	ball:  [FIREBALLS]effect.Fireball, // the last places' (flying_fires.odin)
 }
 
 // shaders/sparks.slang's (E4, 2026-12-22: the fires' sparks, the scene's fire's `sparks` file)
@@ -158,11 +158,9 @@ Fires :: struct {
 	glow_stamps:       [MAX_FIRES]time.Time,
 	glow:              [MAX_FIRES]effect.Glow_Params, // its light's glow in the air
 	n:                 int, // the scene's own, the first ones
-	flying:            int, // fireball.odin's places, from MAX_FIRES - FIREBALLS on
-	ball:              [FIREBALLS]Fireball,
+	flying:            int, // the places of those that fly, from MAX_FIRES - FIREBALLS on (flying_fires.odin)
+	ball:              [FIREBALLS]Flying_Fire, // (fire_fly)
 	ball_look:         effect.Fireball_Params,
-	ball_t:            f32, // the clock at the last frame
-	thrown:            int,
 	block:             Fire_Block,
 	ubo:               eng.Buffer,
 	image:             eng.Image, // fire_march's: light × FIRE_STORE, what is let through (1 x 1 with no fires)
@@ -470,7 +468,7 @@ smoke_load :: proc(w: ^World, i: int) {
 smoke_draw :: proc(w: ^World, push: Push, view: [2]u32) {
 	f := &w.fires
 	if f.smoke_pass.pipeline == 0 do return
-	over_picture(w, &f.smoke_pass, push, view, SMOKE_CORNERS, u32(f.n)) // (rotors.odin)
+	over_picture(w, &f.smoke_pass, push, view, SMOKE_CORNERS, u32(f.n)) // (hooks.odin)
 }
 
 // Fire i's parameters read (again), its glow fitted to its intensity and its light made or changed
@@ -724,7 +722,7 @@ fire_reach :: proc(f: effect.Fire) -> (radius, height: f32) {
 fires_update :: proc(w: ^World, t: f32) {
 	f := &w.fires
 	if f.n == 0 do return
-	defer fireballs_update(w, t)
+	defer flying_fires_pack(w, t)
 	if gain := transmute(u32)(math.pow(2, FIRE_FLAME_EV) *
 		   fire_flame_gain(w) *
 		   fire_look_weight(w)); gain != f.block.count.y { 	// the menu's Flame exposure, their own

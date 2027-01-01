@@ -2,7 +2,7 @@
 // its light, the picture, the upscaler's memory), one set for all worlds open: only the one drawn uses them. The
 // first world makes each as it needs it, the others take the same; the last one closed frees them. A world made with
 // `screen` set to another's shares its set (the town's portals); else it has its own. What they remember from frame to
-// frame is the upscaler's alone, and it starts afresh when a world is taken up again (portal.odin's resume).
+// frame is the upscaler's alone, and it starts afresh when a world is taken up again (park.odin's resume).
 package world
 
 import eng "gpu"

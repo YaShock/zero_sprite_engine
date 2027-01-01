@@ -73,7 +73,7 @@ World :: struct {
 	mw_map:                                                                                             eng.Buffer, // the Milky Way baked on the sky once (milky_way_bake.slang; eye_apply)
 	agx_buf:                                                                                            eng.Buffer, // Blender's AgX LUT (display.odin's agx_lut; eye_apply)
 	mw_eye:                                                                                             bool, // E3i: the eye's stars on: eye_apply draws the Milky Way
-	sky_kept:                                                                                           ^Sky_Kept, // portal.odin's park
+	sky_kept:                                                                                           ^Sky_Kept, // park.odin's
 	moon_off:                                                                                           bool, // E3i: no moon (NME_MOON=off, set_moon)
 	day:                                                                                                Maybe(
 		bool,
@@ -175,7 +175,7 @@ World :: struct {
 	pictures:                                                                                           Pictures, // far objects drawn from pictures (pictures.odin)
 	land:                                                                                               World_Land, // hills instead of the plane (land.odin)
 	forest:                                                                                             World_Forest, // on it (forest.odin)
-	rotors:                                                                                             Rotors, // what turns on an object (rotors.odin)
+	hooks:                                                                                              Hooks, // the program's own things in it, set before open (hooks.odin)
 	over:                                                                                               [3]f32, // the way over the head of who looks, for the next draw (a leaning aircraft's; {}: straight up)
 	unseen:                                                                                             Unseen, // which shapes are left out (unseen.odin)
 	bricks:                                                                                             scene.Bricks,
@@ -192,7 +192,7 @@ World :: struct {
 	changed:                                                                                            [dynamic]Id, // those that moved
 	sun_stale:                                                                                          bool, // the sun lists are older than the objects
 	shades,
-	shaded:                                                                                     bool, // things that dance cast shadows this frame, or did the last (goblins.odin)
+	shaded:                                                                                     bool, // things that dance cast shadows this frame, or did the last (hooks.odin)
 	figures:                                                                                            eng.Buffer, // the bodies drawn, as placed_list (raster/figure.slang)
 	n_figures:                                                                                          u32,
 	figure_pass:                                                                                        eng.Compute,
@@ -1252,7 +1252,7 @@ open_scene :: proc(
 	eng.image_general(g, &w.light_map)
 	upscale_notes_open(w)
 	fires_open(w, {frame.extent.width, frame.extent.height}) // E4 (fire.odin)
-	rotors_open(w)
+	if w.hooks.open != nil do w.hooks.open(w)
 	if w.hdr.image != 0 {
 		eye := []eng.Binding {
 			&w.hdr,
@@ -1718,7 +1718,7 @@ close :: proc(w: ^World) {
 		eng.compute_destroy(g, &w.lights_edges_pass)
 		eng.buffer_destroy(g, &w.lights_ubo)
 		fires_close(w)
-		rotors_close(w)
+		if w.hooks.close != nil do w.hooks.close(w)
 		forest_close(w)
 		land_close(w)
 		scene.bricks_destroy(g, &w.bricks)
@@ -1953,7 +1953,7 @@ add :: proc(w: ^World, inst: scene.Instance) -> Id {
 	return id
 }
 
-@(private)
+// The instance an object is now (-1: removed)
 index :: proc(w: ^World, id: Id) -> int {
 	if int(id) >= len(w.slots) do return -1
 	return w.slots[id]
@@ -2156,9 +2156,8 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 			)
 		}
 		sway(w, eye, forward, t)
-		steer_ease(w, t)
-		goblins_dance(w, eye, forward, t)
-		rotors_turn(w, t)
+		w.shades, w.shaded = w.shaded, false // (once more when the last has gone)
+		if w.hooks.move != nil do w.hooks.move(w, eye, forward, t)
 		if temporal do upscale_motions(w)
 		else do w.up.frame = 0
 		flush(w)
@@ -2273,7 +2272,7 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 		eng.compute_run(g, &w.shade_gi_pass, view.x, view.y, &push)
 	} else do eng.compute_run(g, &w.shade_pass, view.x, view.y, &push)
 	if w.flags & (8 | 16) == 0 do smoke_draw(w, push, {u32(view.x), u32(view.y)})
-	if w.flags & (8 | 16) == 0 do rotors_draw(w, push, {u32(view.x), u32(view.y)})
+	if w.flags & (8 | 16) == 0 && w.hooks.over != nil do w.hooks.over(w, push, {u32(view.x), u32(view.y)})
 	if w.flags & (8 | 16) == 0 do sparks_draw(w, push) // E4: the fires' sparks over it
 	if w.flags & 16 == 0 { 	// E3i: the eye (NME_STATS=shadow: scene_shadow drew the frame)
 		e := &w.eye_push
