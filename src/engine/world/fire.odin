@@ -40,18 +40,18 @@ Fire_Kind :: enum u32 {
 FIRE_FLAME_EV: f32 = 0
 // 2026-12-20 (the user: "AgX at half or third strength, when applied to fire ... Nobody said AgX is
 // fit for everything"): AgX's strength on the fires' part (eye_apply; 0 none: the light as it is,
-// past white scaled under it; 1 AgX alone); the town menu's lever, NME_FIRE_AGX at the start
+// past white scaled under it; 1 AgX alone); the town menu's lever, ZSE_WORLD_FIRE_AGX at the start
 FIRE_AGX: f32 = 0.33 // (the user's pick 2026-12-20)
-// (NME_FLAME_EV=<ev>: its start, for scripted shots; fires_open)
+// (ZSE_WORLD_FLAME_EV=<ev>: its start, for scripted shots; fires_open)
 
 // 2026-12-20 (the user: the campfire "exempt" from the night's exposure, which was raised for the
 // starlight and the moonlight): the fires' light (their flames and what they light, eye_apply by the
 // share scene_shade writes) exposed for itself: an 18% grey card FIRE_METER_DIST m from the brightest
 // fire, facing it, at mid grey (as an incident meter); never brighter than the scene's own exposure.
-// NME_FIRE_EXPOSURE=night: the night's exposure, as before
+// ZSE_WORLD_FIRE_EXPOSURE=night: the night's exposure, as before
 FIRE_METER_DIST :: 2 // m: round a campfire, and Hobaiter & Dominy 2026's ~3 lux there
 fire_meter_la :: proc(w: ^World) -> f32 {
-	if eng.env("NME_FIRE_EXPOSURE") == "night" do return 0
+	if eng.env("ZSE_WORLD_FIRE_EXPOSURE") == "night" do return 0
 	f := &w.fires
 	if f.n == 0 do return 0
 	cd := FIRE_ANCHOR_CD
@@ -191,10 +191,10 @@ FIRE_MEASURE_T0 :: 10 // lib/fire.slang's
 
 @(private)
 fires_open :: proc(w: ^World, size: [2]u32) {
-	if v, ok := strconv.parse_f32(eng.env("NME_FLAME_EV")); ok do FIRE_FLAME_EV = v
-	if v, ok := strconv.parse_f32(eng.env("NME_ROOM_EV")); ok do ROOM_EV = v
-	if v, ok := strconv.parse_f32(eng.env("NME_FIRE_AGX")); ok do FIRE_AGX = v
-	if v, ok := strconv.parse_f32(eng.env("NME_FLAME_KEY")); ok do FIRE_FLAME_KEY = v
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_FLAME_EV")); ok do FIRE_FLAME_EV = v
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_ROOM_EV")); ok do ROOM_EV = v
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_FIRE_AGX")); ok do FIRE_AGX = v
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_FLAME_KEY")); ok do FIRE_FLAME_KEY = v
 	f := &w.fires
 	f.ubo = eng.buffer_create(size_of(Fire_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	f.n = min(len(w.s.file.fires), MAX_FIRES)

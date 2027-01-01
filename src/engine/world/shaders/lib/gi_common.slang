@@ -20,7 +20,7 @@ struct Push {
 // gi.odin's Gi_Block
 struct Gi {
     float4 gains;   // x: the bounce, y: the sky's light (1; 0 to check)
-    float4 ao;      // scene_ao (the day's) or sky_open (the night's, NME_NIGHT_AO): radius (0: none), strength; z: NME_GI_REF's rays (0: none); w: the night's gather (1)
+    float4 ao;      // scene_ao (the day's) or sky_open (the night's, ZSE_WORLD_NIGHT_AO): radius (0: none), strength; z: ZSE_WORLD_GI_REFERENCE's rays (0: none); w: the night's gather (1)
     float4 cells;   // the surface cells (lib/gi_cells.slang): x: rays a seen cell a frame, y: rays kept at most, z: this frame's number, w: rays while young
     float4 filter;  // gi_filter: x: its radius (texels; 0: none)
     float4 wake;    // gi.odin's gi_wake: x: the spheres below, y: 1: every cell, z: 1: settled cells sleep (gc_due)

@@ -1,4 +1,4 @@
-// LARGE_TERRAIN.md, stage 1b: the ground that follows a walker and changes, live (NME_T=walk) and checked (NME_T=change).
+// LARGE_TERRAIN.md, stage 1b: the ground that follows a walker and changes, live (TERRAIN_MODE=walk) and checked (TERRAIN_MODE=change).
 //   the mouse looks, W A S D walk, Shift runs, F flies and back, the left button throws a meteor where you look, V a volcano grows
 //   there, Q an earthquake from there, R hills or broken rock, F12 a picture into debug/terrain, Esc ends
 package main
@@ -67,7 +67,7 @@ live_main :: proc(mode: string) {
 	a.samples = 4 if walking else 1
 	nw.init(
 		{
-			title = "NME terrain walk",
+			title = "Terrain walk",
 			width = 1280,
 			height = 720,
 			fullscreen = walking || mode == "moving",
@@ -94,9 +94,10 @@ live_main :: proc(mode: string) {
 		sea_world = true
 		stand, look = {SHORE.x, 1.6, SHORE.y}, {math.cos(SHORE_LOOK), 0, math.sin(SHORE_LOOK)}
 	}
-	a.with_things = mode != "change" && mode != "moving" && eng.env("NME_T_THINGS") != "off"
+	a.with_things = mode != "change" && mode != "moving" && eng.env("TERRAIN_THINGS") != "off"
 	a.far.on = mode == "walk"
-	a.haze = 0.3 if eng.env("NME_T_HAZE") == "0.3" else 3 if eng.env("NME_T_HAZE") == "3" else 1
+	a.haze =
+		0.3 if eng.env("TERRAIN_HAZE") == "0.3" else 3 if eng.env("TERRAIN_HAZE") == "3" else 1
 	a.hides = image((a.size.x + 7) / 8, (a.size.y + 7) / 8)
 	a.list = eng.buffer_create(2 * 4 << 21, {.STORAGE_BUFFER})
 	a.args = eng.buffer_create(32, {.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST})
@@ -379,7 +380,7 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 	shot := 0
 	worst, shown: f64
 	since := time.tick_now()
-	auto, n := eng.env("NME_T_AUTO") != "", 0 // the keys pressed by itself, two pictures, the end
+	auto, n := eng.env("TERRAIN_AUTO") != "", 0 // the keys pressed by itself, two pictures, the end
 	eng.capture_mouse(true)
 	for nw.frame_begin(&a.frame) {
 		dt := f32(time.duration_seconds(time.tick_since(last)))
@@ -652,7 +653,7 @@ change :: proc(a: ^Live, stand, look: [3]f32) {
 	crater_at(l, at + {-300, 80}, 60)
 	land_settle(a, stand)
 	report(a, "two craters", stand + {30, 0, 15})
-	if eng.env("NME_T_SHORT") != "" do return
+	if eng.env("TERRAIN_SHORT") != "" do return
 	for k in 1 ..= 60 {
 		x := f32(k if k <= 30 else 60 - k) * 60
 		land_settle(a, stand + {x, 0, -0.7 * x})
@@ -714,7 +715,7 @@ moving :: proc(a: ^Live, stand, look: [3]f32) {
 	sums: eng.PassSums
 	defer delete(sums.passes)
 	along := linalg.normalize([3]f32{look.x, 0, look.z})
-	if eng.env("NME_T_SHORT") == "" do for part in ([]struct {
+	if eng.env("TERRAIN_SHORT") == "" do for part in ([]struct {
 			name:      string,
 			speed, up: f32,
 			events:    bool,
@@ -781,7 +782,7 @@ moving :: proc(a: ^Live, stand, look: [3]f32) {
 	l.quake.t = 4
 	paced(a, "... and an earthquake", w)
 	l.growing, l.quake.amp = false, 0
-	if eng.env("NME_T_SHORT") != "" do return
+	if eng.env("TERRAIN_SHORT") != "" do return
 	// pictures: anew
 	clear(&l.edits)
 	land_make(l, {stand.x, stand.z})

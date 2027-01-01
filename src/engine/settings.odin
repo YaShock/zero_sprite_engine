@@ -13,6 +13,8 @@ package engine
 //   ZSE_KEYS input.odin   ZSE_SOUND sound.odin   ZSE_FFMPEG film.odin
 //   ZSE_GPU, ZSE_VALIDATE, ZSE_VERBOSE vk_device.odin   ZSE_CARD vk_limits.odin
 //   ZSE_SHADER_CACHE vk_shaderc.odin   ZSE_SHADER_LOG slang_cache.odin
+// The 3D world has its own, ZSE_WORLD_* (src/engine/world), and so has each demo, under its own
+// name (TOWN_*, WOOD_*, TERRAIN_*, ROOM_*, ...).
 
 import "core:fmt"
 import "core:os"

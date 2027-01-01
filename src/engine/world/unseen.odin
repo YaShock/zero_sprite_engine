@@ -38,7 +38,7 @@ Unseen :: struct {
 @(private)
 unseen_open :: proc(w: ^World) {
 	u := &w.unseen
-	if !u.opened do switch eng.env("NME_UNSEEN") {
+	if !u.opened do switch eng.env("ZSE_WORLD_UNSEEN") {
 	case "off":
 		u.mode = .Off
 	case "always":

@@ -9,10 +9,13 @@
 // exactly, no bricks; up to scene.WORLD_ROOM of them, the file's boxes and props included), an
 // object of the file's (a house) another placement of its prototype, sharing its bricks.
 //
-// Environment switches (as the town demo had them): NME_RENDER=exact, NME_VOXEL, NME_SHADOW=off,
-// NME_SOFT=on, NME_GI=off, NME_GI_BOUNCE, NME_AO, NME_SURFACE=off, NME_TONEMAP, NME_SUN=off,
-// NME_SKY=off, NME_EXACT=off, NME_STATS=camera|shadow|clock, NME_PRIMARY=march, NME_LIGHTS=off; NME_WORLD and
-// NME_TRACE* in scene.load.
+// Settings from the environment, ZSE_WORLD_*, each read where its comment names it. Here:
+// ZSE_WORLD_RENDER=exact, _VOXEL, _SHADOW=off, _SOFT_SHADOW=on, _GI=off, _GI_BOUNCE, _AO,
+// _GROUND_SURFACE=off, _TONEMAP, _SUN=off, _SKY=off, _EXACT_SHAPES=off, _LIGHTS=off,
+// _STATS=camera|shadow|clock, _PRIMARY=march, _EYE=agx|camera (AgX's base look, or a camera's
+// exposure, in place of the eye), _NIGHT_STEP=off (Wanat & Mantiuk's) and more; in scene.load:
+// ZSE_WORLD_OBJECTS=bricks, _TRACED_PIECES=all and _TRACED_PIECES_GI. The town demo's header
+// (src/demos/town/main.odin) says what most of them do.
 package world
 
 import eng ".."
@@ -74,7 +77,7 @@ World :: struct {
 	agx_buf:                                                                                            eng.Buffer, // Blender's AgX LUT (display.odin's agx_lut; eye_apply)
 	mw_eye:                                                                                             bool, // E3i: the eye's stars on: eye_apply draws the Milky Way
 	sky_kept:                                                                                           ^Sky_Kept, // park.odin's
-	moon_off:                                                                                           bool, // E3i: no moon (NME_MOON=off, set_moon)
+	moon_off:                                                                                           bool, // E3i: no moon (ZSE_WORLD_MOON=off, set_moon)
 	day:                                                                                                Maybe(
 		bool,
 	), // day or night (set_day; before open: how to open it; nil: the file's own hour)
@@ -82,8 +85,8 @@ World :: struct {
 	sun_file:                                                                                           [3]f32, // the file's own sun's way
 	mw_baked:                                                                                           bool,
 	screen:                                                                                             ^Screen, // what is the screen's size, set before open to another world's to share it (screen.odin)
-	linked:                                                                                             bool, // set before open: a portal's other side, its moon and fog as its file has them (NME_MOON, NME_FOG: the first world's)
-	gi_night:                                                                                           bool, // E3j: no GI rays, the sky's light × a wide occlusion (gi.odin's night; NME_NIGHT_AO only)
+	linked:                                                                                             bool, // set before open: a portal's other side, its moon and fog as its file has them (ZSE_WORLD_MOON, ZSE_WORLD_FOG: the first world's)
+	gi_night:                                                                                           bool, // E3j: no GI rays, the sky's light × a wide occlusion (gi.odin's night; ZSE_WORLD_NIGHT_AO only)
 	eye_apply:                                                                                          eng.GpuProgram,
 	flare:                                                                                              eng.GpuProgram, // the sun in the lens
 	// E5: the scene drawn smaller than the frame (view_size), the eye's picture of it, stretched over the frame
@@ -109,7 +112,7 @@ World :: struct {
 	light,
 	ground_surface:                                                                              eng.Buffer,
 	sky:                                                                                                ^shade.Sky_Map, // E3f: the air's sky (sky_build)
-	ev_comp:                                                                                            f32, // the exposure compensation (EV; EXPOSURE_COMP_EV, NME_EV_COMP), the curve's stops added (ev_curve.odin)
+	ev_comp:                                                                                            f32, // the exposure compensation (EV; EXPOSURE_COMP_EV, ZSE_WORLD_EV_COMP), the curve's stops added (ev_curve.odin)
 	fog:                                                                                                eng.Buffer, // 2026-12-22: haze and mist (fog.odin)
 	fog_lit:                                                                                            f32, // the share of the mist in the sun, for fog_lit_for (the sun's way, the mist's height)
 	fog_grid:                                                                                           eng.GpuProgram, // the near grid (fog_grid.slang), what it writes
@@ -181,7 +184,7 @@ World :: struct {
 	bricks:                                                                                             scene.Bricks,
 	sun_lists:                                                                                          scene.Sun_Lists,
 	lamp_maps:                                                                                          scene.Lamp_Maps, // the lamps' (every light that shines all round and stays)
-	shape_map:                                                                                          scene.Shape_Map, // the sun's or the moon's shadow without rays (still scenes; NME_SHAPE_MAP=off: the rays)
+	shape_map:                                                                                          scene.Shape_Map, // the sun's or the moon's shadow without rays (still scenes; ZSE_WORLD_SHAPE_MAP=off: the rays)
 	// E1: the program's handles and what it changed since the last draw
 	slots:                                                                                              [dynamic]int, // Id -> instance number (-1: removed)
 	owners:                                                                                             [dynamic]Id, // instance number -> Id
@@ -226,7 +229,7 @@ World :: struct {
 // by night_ev (EV): the held sky's light dimmed by it and the eye kept at the anchor's level (the
 // meter's reading raised by it), eased in from the anchor to NIGHT_FULL_DEG. The lights stay
 // physical, against the anchor's eye: the fire as at the blue hour, standing out more. The sky far brighter than a real night's: intended (a
-// designed picture). NME_NIGHT=off: the physical night as before; NME_NIGHT_EV=<ev>.
+// designed picture). ZSE_WORLD_NIGHT=off: the physical night as before; ZSE_WORLD_NIGHT_EV=<ev>.
 NIGHT_ANCHOR: f32 : -9 // the user, 2026-12-17 (-8 before: debug/night9; first -7: debug/night3/anchor_7_vs_8.png)
 NIGHT_FULL_DEG :: -12
 NIGHT_EV: f32 = -2 // (the user's menu pick 2026-12-19, debug/town-20261219-012352); -2.5 the user's menu pick 2026-12-18 (debug/town-20261218-003920); the town demo's menu sets it live; -2 before // the user's pick 2026-12-17 with the even light (debug/night7/even_ev_options.png); -3 before, with the held sky's pattern
@@ -242,7 +245,7 @@ NIGHT_EV: f32 = -2 // (the user's menu pick 2026-12-19, debug/town-20261219-0123
 NIGHT_SKY_DEG :: -10
 NIGHT_STARS_DEG :: -18
 NIGHT_SKY_GAIN: f32 = 2 // x the real airglow, absolute (the user's menu pick 2026-12-18, debug/town-20261218-003920, with the sky and stars out of the fade; 8.414538 from 2026-12-17; was 86.25 rescaled by the anchor's eye level over the -7° anchor's, 0.0891 cd/m²: the same 8.41 at -9°, the sky kept at one brightness on the screen whatever the anchor)
-NIGHT_TWINKLE: f32 = 0.6 // the stars' twinkle (lib/light.slang's stars; NME_TWINKLE=<k>, 0 off); the user: subtler than 1
+NIGHT_TWINKLE: f32 = 0.6 // the stars' twinkle (lib/light.slang's stars; ZSE_WORLD_TWINKLE=<k>, 0 off); the user: subtler than 1
 // 2026-12-17, the moon at night (the user): its own light and colour, dimmed as the night's (moon_dim)
 NIGHT_MOON_HAZE: f32 = 0.2 // the user's menu pick 2026-12-18 (clear air: a tighter, brighter glow); 1 from 2026-12-17: the scene's own air again, AOD 0.1, typical (0.2 for a while, with the drawn halo still on; 0.5 tried; the moon's sky and beam in clear air: aerosol optical depth 0.02 (Krisciunas & Schaefer's Mauna Kea; the scene's haze 1 = 0.1)
 // 2026-12-18 (the user's menu levers): the moon's light (its sky glow and its light on the scene) times
@@ -262,7 +265,7 @@ night_blue :: proc(a: [3]f32, t: f32) -> [3]f32 {
 // 2026-12-18 (the user's menu lever): the stars' spread overhead, pixels (sigma; growing towards the
 // horizon as before)
 NIGHT_STAR_SIGMA: f32 = 0.5 // (the user's menu pick 2026-12-19, debug/town-20261219-012352)
-sky_moon: bool // 2026-12-17: the sky built with the moon (not off: NME_MOON, F4), for light_block's star limit
+sky_moon: bool // 2026-12-17: the sky built with the moon (not off: ZSE_WORLD_MOON, F4), for light_block's star limit
 night_moon_even: f32 // 2026-12-17: with a moon at night, the light map's airglow (even) part's scale (K x the darkening; sky_build), for the drawn sky to keep the moon's part; 0: no moon
 night_light_tint: [3]f32 = {1, 1, 1} // 2026-12-17, the user's experiment: the night light's colour (the anchor sky's zenith, luminance 1; sky_build), taken by the drawn sky, the Milky Way and the stars too (was Jensen et al. 2001's painting blue for the drawn sky, then a per-pixel blue step: shelved/night_v1_2026-12-16)
 // 2026-12-17: the real sky at night (the real sun, the moon if on, the scene's air; sky_build), for
@@ -288,7 +291,7 @@ night_t :: proc(to_sun: [3]f32, to_deg: f32) -> f32 { 	// 0 at the anchor, 1 at 
 	return t * t * (3 - 2 * t)
 }
 
-night_on :: proc() -> bool {return eng.env("NME_NIGHT") != "off"}
+night_on :: proc() -> bool {return eng.env("ZSE_WORLD_NIGHT") != "off"}
 
 night_sun :: proc(to_sun: [3]f32) -> [3]f32 {
 	d := linalg.normalize(to_sun)
@@ -304,7 +307,7 @@ night_ev :: proc(to_sun: [3]f32) -> f32 {
 	e := math.asin(clamp(linalg.normalize(to_sun).y, -1, 1)) * math.DEG_PER_RAD
 	t := clamp((NIGHT_ANCHOR - e) / (NIGHT_ANCHOR - NIGHT_FULL_DEG), 0, 1)
 	ev := NIGHT_EV
-	if v, ok := strconv.parse_f32(eng.env("NME_NIGHT_EV")); ok do ev = v
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_NIGHT_EV")); ok do ev = v
 	return ev * t * t * (3 - 2 * t)
 }
 
@@ -313,7 +316,7 @@ night_ev :: proc(to_sun: [3]f32) -> f32 {
 sky_build :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, moon_off := false) {
 	t := time.tick_now()
 	moon := s.file.moon.to_moon
-	if moon_off do moon = {} // NME_MOON=off, set_moon
+	if moon_off do moon = {} // ZSE_WORLD_MOON=off, set_moon
 	atm := shade.Atmosphere {
 		haze          = s.file.atmosphere.haze,
 		ground_albedo = s.file.atmosphere.ground_albedo,
@@ -385,8 +388,8 @@ sky_build :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, moon_off := false) {
 			mm, m0 := &night_real, new(shade.Sky_Map)
 			defer free(m0)
 			// 2026-12-17 (the user, "a"): the moon dimmed by the night's darkening too (f, as the held
-			// sky's light), the tuned night's rule for all its light; NME_MOON_DIM=off: real
-			moon_dim := f if eng.env("NME_MOON_DIM") != "off" else 1
+			// sky's light), the tuned night's rule for all its light; ZSE_WORLD_MOON_DIM=off: real
+			moon_dim := f if eng.env("ZSE_WORLD_MOON_DIM") != "off" else 1
 			am := atm // 2026-12-17: the moon's sky in clear air (the user: a tighter halo; haze 1 had made it 2-4x Krisciunas & Schaefer's within 20° of the moon)
 			am.haze = NIGHT_MOON_HAZE
 			if am.haze != (atm.haze if atm.haze > 0 else 1) { 	// (in the scene's own air: night_real)
@@ -468,7 +471,7 @@ lamps_on_ground :: proc(w: ^World) -> (seen, top: f32) {
 }
 
 // E3i: the eye (lib/eye.slang, eye_apply): how an adapted eye sees the frame, beside the camera's one
-// exposure (NME_EYE=camera: the camera only, the comparisons with Cycles). 2026-12-14 (nme/README's
+// exposure (ZSE_WORLD_EYE=camera: the camera only, the comparisons with Cycles). 2026-12-14 (nme/README's
 // to-do): its adapting luminance one a scene, from the scene's own light: mid grey on open ground
 // (the sky, the key light, the lamps' mean), in cd/m², as a manual exposure (Frostbite's, Unreal's);
 // no metering a frame (it would pop as the view turns), no adaptation over time (shelved).
@@ -497,14 +500,14 @@ star_limit :: proc(m: ^shade.Sky_Map, la, strength: f32) -> (limit, sky: f32) {
 eye_on :: proc(s: ^scene.Scene) -> bool {
 	return(
 		!s.file.exposure.fixed &&
-		eng.env("NME_EXPOSURE") != "off" &&
-		eng.env("NME_EYE") != "camera" \
+		eng.env("ZSE_WORLD_EXPOSURE") != "off" &&
+		eng.env("ZSE_WORLD_EYE") != "camera" \
 	)
 }
 
 // The exposure compensation (2026-12-15, the user: the white card in the noon sun near the top): the
 // picture meter's 18% key times 2^EV, as every engine's exposure compensation (Unreal, Unity HDRP,
-// Godot); the night step still reads the real luminance. NME_EV_COMP=<ev> overrides it
+// Godot); the night step still reads the real luminance. ZSE_WORLD_EV_COMP=<ev> overrides it
 EXPOSURE_COMP_EV: f32 = 0
 
 // lib/eye.slang's push
@@ -516,7 +519,7 @@ Eye_Push :: struct {
 	fwd, right, up: [4]f32, // the camera, for the Milky Way (right.w 1: drawn by eye_apply; up.w 1: a glow in the air)
 }
 
-// The sun in the lens (2026-12-28; raster/flare.slang): how strong, 0 none. A camera's, not the eye's: a matter of taste (the menu, NME_FLARE)
+// The sun in the lens (2026-12-28; raster/flare.slang): how strong, 0 none. A camera's, not the eye's: a matter of taste (the menu, ZSE_WORLD_FLARE)
 LENS_FLARE: f32 = 1.5 // (the user's pick, 2026-12-29)
 Flare_Push :: struct {
 	sun, colour, drawn: [4]f32,
@@ -562,7 +565,7 @@ Eye_Params :: struct {
 // each fades in with night_share. E3k: its values are the scene file's "look" (scene.Look,
 // LOOK_DEFAULT; the town demo re-reads it when the file changes: set_look)
 GI_NIGHT_LA :: 0.1 // cd/m²: the eye's adaptation under which the probes are off (moonlight 0.01; the blue hour 3.7)
-NIGHT_AO_RADIUS :: 8.0 // metres: the night's occlusion of the sky's light, when NME_NIGHT_AO asks for it without a number
+NIGHT_AO_RADIUS :: 8.0 // metres: the night's occlusion of the sky's light, when ZSE_WORLD_NIGHT_AO asks for it without a number
 
 // How far the eye is into the night: the rods' share for the whole view adapted to la cd/m² (as
 // eye_apply's, CIE 191: 0 at 5 cd/m², 1 at 0.005)
@@ -575,11 +578,11 @@ light_block :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, lamps: f32 = 0) -> (l: L
 	k := m.to_key
 	l.sun = {k.x, k.y, k.z, m.origin}
 	light := m.key
-	if eng.env("NME_SUN") == "off" do light = {}
-	if eng.env("NME_SKY") != "off" do l.sh = m.sh
+	if eng.env("ZSE_WORLD_SUN") == "off" do light = {}
+	if eng.env("ZSE_WORLD_SKY") != "off" do l.sh = m.sh
 	l.sun_light = {light.x, light.y, light.z, 1}
 	tone := s.file.tonemap
-	if t := eng.env("NME_TONEMAP"); t != "" do tone = t
+	if t := eng.env("ZSE_WORLD_TONEMAP"); t != "" do tone = t
 	// 2026-12-19 (the user: the sun's disc exactly the moon's size): drawn at the moon's drawn size (the
 	// look's moon_drawn, the F1 menu's), its light the same, spread over it (was its true 0.53°; the
 	// shadows' softness keeps the file's angular_size)
@@ -587,8 +590,8 @@ light_block :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, lamps: f32 = 0) -> (l: L
 	l.display = {
 		2 if tone == "filmic" else 0,
 		exposure(s, m, lamps),
-		0 if eng.env("NME_STARS") == "off" else 1,
-		0 if eng.env("NME_AMBIENT_SPEC") == "off" else 1,
+		0 if eng.env("ZSE_WORLD_STARS") == "off" else 1,
+		0 if eng.env("ZSE_WORLD_AMBIENT_SPEC") == "off" else 1,
 	}
 	l.sun_disc = {m.to_sun.x, m.to_sun.y, m.to_sun.z, math.cos(disk)}
 	l.sun_seen = {m.sun.x, m.sun.y, m.sun.z, 1}
@@ -601,9 +604,9 @@ light_block :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, lamps: f32 = 0) -> (l: L
 		l.sun_seen.w = math.lerp(f32(1), s.file.look.star_gain, strength) // the night's look
 		if ts := night_t(s.file.sun.to_sun, NIGHT_SKY_DEG); ts > 0 { 	// 2026-12-16: the night's drawn sky and stars (NIGHT_SKY_DEG)
 			phys := &night_real // the real sky, for the faintest star seen (sky_build's)
-			if !night_real_ok { 	// (no darkening: NME_NIGHT_EV=0)
+			if !night_real_ok { 	// (no darkening: ZSE_WORLD_NIGHT_EV=0)
 				phys = new(shade.Sky_Map)
-				moon := s.file.moon.to_moon if sky_moon else {} // the moon off (F4, NME_MOON): not in the real sky either
+				moon := s.file.moon.to_moon if sky_moon else {} // the moon off (F4, ZSE_WORLD_MOON): not in the real sky either
 				shade.sky_build(
 					phys,
 					{
@@ -621,14 +624,14 @@ light_block :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, lamps: f32 = 0) -> (l: L
 			pla, pstrength := eye_adaptation(phys, lamps)
 			stars, _ = star_limit(phys, pla, pstrength)
 			gain := s.file.look.sky_gain if s.file.look.sky_gain > 0 else NIGHT_SKY_GAIN // (the scene's look, live in the town demo)
-			if v, ok := strconv.parse_f32(eng.env("NME_NIGHT_SKY_GAIN")); ok do gain = v
+			if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_NIGHT_SKY_GAIN")); ok do gain = v
 			l.sun_seen.w =
 				math.lerp(f32(1), s.file.look.star_gain, pstrength) *
 				math.lerp(f32(1), gain, night_t(s.file.sun.to_sun, NIGHT_STARS_DEG))
 			l.night_look.x = NIGHT_STAR_SIGMA
 			l.night_look.y = NIGHT_TWINKLE
 			l.night_look.z = night_moon_even // the moon's sky kept on the drawn sky (0: no moon)
-			if v, ok := strconv.parse_f32(eng.env("NME_TWINKLE")); ok do l.night_look.y = v
+			if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_TWINKLE")); ok do l.night_look.y = v
 			b := night_light_tint * (f32(shade.NIGHT_GLOW) * gain / f32(shade.LUX_PER_UNIT))
 			l.night_sky = {b.x, b.y, b.z, ts}
 			fmt.printfln(
@@ -658,14 +661,14 @@ light_block :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, lamps: f32 = 0) -> (l: L
 }
 
 // E3b/E3c/E3f: the camera's exposure from the sky's and the key light's light on open ground and
-// (E3h) the lamps' mean on the ground, once (src/engine/world/shade/exposure.odin). NME_EXPOSURE=off: 1
+// (E3h) the lamps' mean on the ground, once (src/engine/world/shade/exposure.odin). ZSE_WORLD_EXPOSURE=off: 1
 // (radiance compared with Cycles).
 MAPPED_FLAG :: 2048 // scene_resolve.slang
 LAMPS_FLAG :: 4096
 HDR_HEADROOM_CDM2 :: 20000 // cd/m²: the brightest the HDR target keeps exact (a flame: ~10,000-16,000 measured)
 
 exposure :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, lamps: f32 = 0) -> f32 {
-	if s.file.exposure.fixed || eng.env("NME_EXPOSURE") == "off" do return 1
+	if s.file.exposure.fixed || eng.env("ZSE_WORLD_EXPOSURE") == "off" do return 1
 	ev := shade.light_ev(m.ground_up + lamps)
 	x, comp := shade.exposure(ev, s.file.exposure.stops, s.file.exposure.curve, eye_on(s)) // E3i: the eye's own
 	if eye_on(s) {
@@ -754,10 +757,10 @@ eye_params_make :: proc(w: ^World, lb: ^Light_Block, la, strength: f32) -> (e: E
 	e.key.z = fire_shown_la(w) // 2026-12-20: the fires' own exposure (fire.odin)
 	e.look.x = FIRE_AGX
 	w.eye_base = e
-	if eng.env("NME_EYE") == "agx" { 	// the Cycles check (LIGHT_CURVE.md): exposure and AgX only, no night step
+	if eng.env("ZSE_WORLD_EYE") == "agx" { 	// the Cycles check (LIGHT_CURVE.md): exposure and AgX only, no night step
 		e.curve.t = {}
 		e.curve.scale.x = 1
-		fmt.println("eye: NME_EYE=agx: exposure and AgX only")
+		fmt.println("eye: ZSE_WORLD_EYE=agx: exposure and AgX only")
 	}
 	return
 }
@@ -779,14 +782,14 @@ set_day :: proc(w: ^World, day: bool) {
 	if day == is_day(w) do return
 	turn_sun(w, day)
 	relight(w, true)
-	if w.gi_built && !w.gi_night && eng.env("NME_GI") != "on" { 	// (E3j's rule: none by night)
+	if w.gi_built && !w.gi_night && eng.env("ZSE_WORLD_GI") != "on" { 	// (E3j's rule: none by night)
 		w.gi_night_off = math.pow(10, w.scene_la) < GI_NIGHT_LA
 		gi_set(w, !w.gi_night_off)
 		w.gi_at_open = w.gi_on
 	}
 }
 
-// E3i: the moon on or off while running (the town demo's F4; NME_MOON=off at the start): the sky,
+// E3i: the moon on or off while running (the town demo's F4; ZSE_WORLD_MOON=off at the start): the sky,
 // its light, the exposure and the eye's level again, as open
 set_moon :: proc(w: ^World, on: bool) {
 	w.moon_off = !on
@@ -828,7 +831,7 @@ relight :: proc(w: ^World, sky: bool) {
 	w.eye_push.adapt = {math.log10(la), lb.display.y, strength, lb.display.x}
 	w.scene_la = math.log10(la)
 	w.exposure_set = false // (exposure_apply starts afresh: eye_params, just written, are without its part. By day the level alone looked unchanged: a white picture)
-	if eng.env("NME_SHADOW") != "off" {
+	if eng.env("ZSE_WORLD_SHADOW") != "off" {
 		if lb.sun_light.x + lb.sun_light.y + lb.sun_light.z <= 0 || w.s.to_key.y <= 0 do w.flags &~= 1
 		else do w.flags |= 1
 	}
@@ -842,7 +845,7 @@ relight :: proc(w: ^World, sky: bool) {
 				&w.s,
 				w.s.to_key,
 				map_from(w),
-				!w.soft && !w.samples && eng.env("NME_SHAPE_MAP") != "off",
+				!w.soft && !w.samples && eng.env("ZSE_WORLD_SHAPE_MAP") != "off",
 			)
 			for &inst, i in w.s.instances do if loose[i] do inst.still = 0
 			if w.shape_map.on do scene.shape_map_moves(&w.shape_map, &w.s)
@@ -924,7 +927,7 @@ milky_way :: proc(w: ^World) {
 	eng.program_destroy(&bake)
 }
 
-// moon_off: whether the moon is out (nil: as NME_MOON says, or the file)
+// moon_off: whether the moon is out (nil: as ZSE_WORLD_MOON says, or the file)
 open :: proc(w: ^World, path: string, moon_off: Maybe(bool) = nil) -> bool {
 	s, ok := scene.load(path)
 	if !ok do return false
@@ -949,7 +952,7 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 	}
 	w.sun_file = s.file.sun.to_sun
 	if day, ok := w.day.?; ok do turn_sun(w, day)
-	if v, ok := strconv.parse_f32(eng.env("NME_FOV")); ok && v > 0 && v < 170 do w.s.file.camera.fov_y = v
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_FOV")); ok && v > 0 && v < 170 do w.s.file.camera.fov_y = v
 	w.debris.params = w.s.file.destruction.debris
 	if w.debris.params.gravity == 0 do w.debris.params.gravity = 9.81
 	if w.debris.params.density == 0 do w.debris.params.density = 1500
@@ -993,15 +996,15 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 	w.ground_has_surface = gsurf.base.w > 0
 	if w.ground_has_surface do fmt.printfln("ground: surface %s", w.s.file.materials[w.s.file.ground.paved.material if scene.has_land(&w.s) else w.s.file.ground.material].surface)
 
-	if eng.env("NME_LIGHTS") != "off" { 	// NME_LIGHTS=off: no point lights (the night's moon and sky alone)
+	if eng.env("ZSE_WORLD_LIGHTS") != "off" { 	// ZSE_WORLD_LIGHTS=off: no point lights (the night's moon and sky alone)
 		lights_from_file(w)
 		lights_from_glow(w)
 	}
 	if len(w.lights) > 0 do fmt.printfln("lights: %d", len(w.lights))
-	if v, vok := strconv.parse_f32(eng.env("NME_LIGHT_RADIUS")); vok && v > 0 do light_radius_most = v
+	if v, vok := strconv.parse_f32(eng.env("ZSE_WORLD_LIGHT_RADIUS")); vok && v > 0 do light_radius_most = v
 	w.sky = new(shade.Sky_Map)
 	w.moon_off =
-		moon_off.? or_else ((s.file.moon.off && eng.env("NME_MOON") != "on" || eng.env("NME_MOON") == "off") if !w.linked else s.file.moon.off)
+		moon_off.? or_else ((s.file.moon.off && eng.env("ZSE_WORLD_MOON") != "on" || eng.env("ZSE_WORLD_MOON") == "off") if !w.linked else s.file.moon.off)
 	sky_build(&w.s, w.sky, w.moon_off || w.turned)
 	lamps, _ := lamps_on_ground(w)
 	lb := light_block(&w.s, w.sky, lamps)
@@ -1052,13 +1055,13 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 		eng.buffer_upload(&w.agx_buf, ([^]byte)(raw_data(lut4))[:len(lut4) * 16])
 		w.exposure_on = eye_on(&w.s)
 		w.exposure_shown = -99
-		mode: f32 = 1 if eye_on(&w.s) else 0 // NME_STATS=camera: 2 (below)
+		mode: f32 = 1 if eye_on(&w.s) else 0 // ZSE_WORLD_STATS=camera: 2 (below)
 		comp := EXPOSURE_COMP_EV
-		if v, vok := strconv.parse_f32(eng.env("NME_EV_COMP")); vok do comp = v
+		if v, vok := strconv.parse_f32(eng.env("ZSE_WORLD_EV_COMP")); vok do comp = v
 		if comp != 0 do fmt.printfln("eye: exposure compensation %+.2f EV", comp)
 		w.ev_comp = comp
 		nev := night_ev(w.s.file.sun.to_sun)
-		if nev != 0 do fmt.printfln("eye: night as the %g° blue hour, %+.2f EV darker (NME_NIGHT_EV; NME_NIGHT=off: the physical night)", NIGHT_ANCHOR, nev)
+		if nev != 0 do fmt.printfln("eye: night as the %g° blue hour, %+.2f EV darker (ZSE_WORLD_NIGHT_EV; ZSE_WORLD_NIGHT=off: the physical night)", NIGHT_ANCHOR, nev)
 		w.eye_push = {
 			{f32(ew), f32(eh), f32(lw), f32(lh)},
 			{math.log10(la), lb.display.y, strength, lb.display.x},
@@ -1070,21 +1073,22 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 		}
 		w.scene_la = math.log10(la)
 	}
-	w.exact = eng.env("NME_RENDER") == "exact"
+	w.exact = eng.env("ZSE_WORLD_RENDER") == "exact"
 	w.voxel = 0.04
-	if v, vok := strconv.parse_f32(eng.env("NME_VOXEL")); vok && v > 0 do w.voxel = v
-	w.flags = (w.flags & FOG_FLAG) | u32(0 if eng.env("NME_SHADOW") == "off" else 1)
+	if v, vok := strconv.parse_f32(eng.env("ZSE_WORLD_VOXEL")); vok && v > 0 do w.voxel = v
+	w.flags = (w.flags & FOG_FLAG) | u32(0 if eng.env("ZSE_WORLD_SHADOW") == "off" else 1)
 	if lb.sun_light.x + lb.sun_light.y + lb.sun_light.z <= 0 || w.s.to_key.y <= 0 {
 		w.flags &~= 1 // E3d: a key light that sends no light (the blue hour's sun under the horizon, no moon) casts no shadow
 	}
-	w.samples = eng.env("NME_EXACT") == "off" // the *_samples programs
+	w.samples = eng.env("ZSE_WORLD_EXACT_SHAPES") == "off" // the *_samples programs
 	// S2b: a sun with a size casts soft shadows (scene_shadow_soft); its angular radius's tangent
 	w.soft_w = math.tan(w.s.file.sun.angular_size / 2 * math.RAD_PER_DEG)
-	w.soft = w.soft_w > 0 && w.flags & 1 != 0 && !w.samples && eng.env("NME_SOFT") == "on"
+	w.soft =
+		w.soft_w > 0 && w.flags & 1 != 0 && !w.samples && eng.env("ZSE_WORLD_SOFT_SHADOW") == "on"
 	if !w.soft do w.soft_w = 0
 	w.pad = 0.5 * w.voxel * scene.BRICK if w.soft else 0 // scene_shadow.slang's SOFT_PAD
-	if w.ground_has_surface && eng.env("NME_SURFACE") != "off" && !scene.has_land(&w.s) do w.flags |= 32 // scene_shade: the ground's surface
-	switch eng.env("NME_STATS") { 	// per pixel: instances entered, cells visited, shapes tested (R, G, B)
+	if w.ground_has_surface && eng.env("ZSE_WORLD_GROUND_SURFACE") != "off" && !scene.has_land(&w.s) do w.flags |= 32 // scene_shade: the ground's surface
+	switch eng.env("ZSE_WORLD_STATS") { 	// per pixel: instances entered, cells visited, shapes tested (R, G, B)
 	case "camera":
 		w.flags |= 8; w.eye_push.eye.w = 2
 	case "shadow":
@@ -1096,26 +1100,26 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 		!w.exact &&
 		!w.samples &&
 		w.s.file.global_illumination.enabled &&
-		eng.env("NME_GI") != "off" &&
+		eng.env("ZSE_WORLD_GI") != "off" &&
 		!scene.has_land(&w.s) // (a land: LARGE_TERRAIN.md, stage 5)
 	w.gi_on = w.gi_built
 	// E3j: no GI at night (cost follows impact): adapted under GI_NIGHT_LA, the (old grid's) probes' light
 	// changed the night town's views by ~1 level in 255 for a third of the frame (2.4 of 7.3 ms) and
 	// brought blotches and flicker on plain walls. The open sky's light stands in (scene_shade, the
-	// user's choice 2026-12-13). NME_GI=on keeps GI; NME_NIGHT_AO=<metres> the sky blocked by
+	// user's choice 2026-12-13). ZSE_WORLD_GI=on keeps GI; ZSE_WORLD_NIGHT_AO=<metres> the sky blocked by
 	// a wide occlusion instead (gi.odin's night; it blackens detailed houses: a point on one is inside
 	// its own box). Decided at load: a lamp-lit interior at night would want its lamps' bounce (CONCEPT
 	// E6: the rule keyed to impact, not darkness).
-	if w.gi_on && eng.env("NME_GI") != "on" {
+	if w.gi_on && eng.env("ZSE_WORLD_GI") != "on" {
 		if night_la, _ := eye_adaptation(w.sky, lamps); night_la < GI_NIGHT_LA {
-			if eng.env("NME_NIGHT_AO") != "" do w.gi_night = true
+			if eng.env("ZSE_WORLD_NIGHT_AO") != "" do w.gi_night = true
 			else {
 				w.gi_on, w.gi_night_off = false, true // 2026-12-19 (the user): off at night (the old grid's GI had been buggy, of little value); made though, the user's call after the new GI: the menu's switch can bring it in
-				fmt.printfln("GI: off at night (adapted to %.3g cd/m², under %g; made: the F1 menu switches it on; NME_GI=on: on)", night_la, GI_NIGHT_LA)
+				fmt.printfln("GI: off at night (adapted to %.3g cd/m², under %g; made: the F1 menu switches it on; ZSE_WORLD_GI=on: on)", night_la, GI_NIGHT_LA)
 			}
 		}
 	}
-	w.raster = eng.env("NME_PRIMARY") != "march" || scene.has_land(&w.s) // drawn outlines by default (2026-12-11)
+	w.raster = eng.env("ZSE_WORLD_PRIMARY") != "march" || scene.has_land(&w.s) // drawn outlines by default (2026-12-11)
 	gs := &w.gs
 	if w.exact {
 		w.debug_pass = shaders.compute_create(
@@ -1254,7 +1258,7 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 			.UNDEFINED,
 			.Added,
 		)
-		if v, ok := strconv.parse_f32(eng.env("NME_FLARE")); ok do LENS_FLARE = v
+		if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_FLARE")); ok do LENS_FLARE = v
 		w.low = screen_image(
 			w,
 			.Low,
@@ -1271,7 +1275,7 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 			16,
 		)
 		w.scale = 0.667
-		if v, ok := strconv.parse_f32(eng.env("NME_SCALE")); ok do w.scale = clamp(v, 0.25, 1)
+		if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_SCALE")); ok do w.scale = clamp(v, 0.25, 1)
 	}
 	field := eng.Sampled{&bricks.atlas, bricks.sampler}
 	tiles_x, tiles_y := (frame.extent.width + 7) / 8, (frame.extent.height + 7) / 8
@@ -1356,10 +1360,10 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 			&w.s,
 			w.s.to_key,
 			map_from(w),
-			w.flags & 1 != 0 && !w.soft && !w.samples && eng.env("NME_SHAPE_MAP") != "off",
+			w.flags & 1 != 0 && !w.soft && !w.samples && eng.env("ZSE_WORLD_SHAPE_MAP") != "off",
 		)
 		m := &w.shape_map
-		lamps := lamps_in(w) if !w.samples && eng.env("NME_SHAPE_MAP") != "off" else nil
+		lamps := lamps_in(w) if !w.samples && eng.env("ZSE_WORLD_SHAPE_MAP") != "off" else nil
 		w.lamp_maps = scene.lamp_maps_build(&w.s, lamps)
 		n := &w.lamp_maps
 		w.light_mask = screen_buffer(
@@ -1473,7 +1477,7 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 		size_of(Push),
 	)
 	{ 	// 2026-12-22: the air near the eye (a cell each with the grid off)
-		on := eng.env("NME_FOG_GRID") != "off"
+		on := eng.env("ZSE_WORLD_FOG_GRID") != "off"
 		n: [3]u32 = {FOG_NX, FOG_NY, FOG_NZ + 1} if on else {1, 1, 1}
 		for img in ([]^eng.Image{&w.fog_volume, &w.fog_even}) {
 			img^ = eng.image_create(n.x, n.y, .R16G16B16A16_SFLOAT, {.STORAGE, .SAMPLED}, n.z)
@@ -1527,14 +1531,14 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 	}
 	if w.gi_built {
 		bounce: f32 = GI_BOUNCE
-		if b, bok := strconv.parse_f32(eng.env("NME_GI_BOUNCE")); bok do bounce = b
-		sky: f32 = 0 if eng.env("NME_SKY") == "off" else 1
+		if b, bok := strconv.parse_f32(eng.env("ZSE_WORLD_GI_BOUNCE")); bok do bounce = b
+		sky: f32 = 0 if eng.env("ZSE_WORLD_SKY") == "off" else 1
 		// S2d's darkening (2026-12-19: back as option 5, for detail finer than the surface cells), off by
 		// default: against the 256-ray check it made the picture worse at every radius (sun 6: none 4.6,
 		// 0.25 m 5.0, 0.5 m 5.7, 1 m 7.1; it darkens what the cells' rays already found hidden).
-		// NME_AO=<metres> brings it in
+		// ZSE_WORLD_AO=<metres> brings it in
 		ao: f32 = 0
-		if r, rok := strconv.parse_f32(eng.env("NME_AO")); rok do ao = r
+		if r, rok := strconv.parse_f32(eng.env("ZSE_WORLD_AO")); rok do ao = r
 		gi_create(
 			&w.gi,
 			{frame.extent.width, frame.extent.height},
@@ -1587,11 +1591,11 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 		)
 		if w.gi_night {
 			r: f32 = NIGHT_AO_RADIUS
-			if v, vok := strconv.parse_f32(eng.env("NME_NIGHT_AO")); vok do r = v
+			if v, vok := strconv.parse_f32(eng.env("ZSE_WORLD_NIGHT_AO")); vok do r = v
 			w.gi.night = true
 			w.gi.block.ao = {r, 1, 0, 1}
 			fmt.printfln(
-				"GI: night: no rays, the sky's light blocked by occlusion out to %g m (NME_GI=on: GI)",
+				"GI: night: no rays, the sky's light blocked by occlusion out to %g m (ZSE_WORLD_GI=on: GI)",
 				r,
 			)
 		}
@@ -1629,8 +1633,8 @@ open_scene :: proc(w: ^World, path: string, s: scene.Scene, moon_off: Maybe(bool
 		)
 	}
 	if w.eye_apply.pipeline != 0 do upscale_open(w)
-	if eng.env("NME_PICTURES") != "off" do pictures_set(w, true)
-	w.up.light = eng.env("NME_UPSCALE_LIGHT") != "off"
+	if eng.env("ZSE_WORLD_PICTURES") != "off" do pictures_set(w, true)
+	w.up.light = eng.env("ZSE_WORLD_UPSCALE_LIGHT") != "off"
 	w.gi_at_open = w.gi_on
 	if left := eng.gpu_memory_left(); left < 0 do fmt.printfln("card: %.0f MB more is taken than is free: frames may be slow; a smaller window needs less", f64(-left) / 1e6)
 }
@@ -1756,7 +1760,7 @@ box :: proc(w: ^World, center, size: [3]f32, material: string, yaw: f32 = 0) -> 
 	world := &w.s.protos[0]
 	if !world.exact || w.exact {
 		fmt.eprintln(
-			"world.box: needs the exact world (not NME_WORLD=bricks, not NME_RENDER=exact)",
+			"world.box: needs the exact world (not ZSE_WORLD_OBJECTS=bricks, not ZSE_WORLD_RENDER=exact)",
 		)
 		return NO_ID
 	}
@@ -1813,7 +1817,7 @@ add_shape :: proc(
 	world := &w.s.protos[0]
 	if !world.exact || w.exact {
 		fmt.eprintln(
-			"world: adding objects needs the exact world (not NME_WORLD=bricks, not NME_RENDER=exact)",
+			"world: adding objects needs the exact world (not ZSE_WORLD_OBJECTS=bricks, not ZSE_WORLD_RENDER=exact)",
 		)
 		return NO_ID
 	}
@@ -2235,7 +2239,7 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 	if w.flags & (8 | 16) == 0 do smoke_draw(w, push, {u32(view.x), u32(view.y)})
 	if w.flags & (8 | 16) == 0 && w.hooks.over != nil do w.hooks.over(w, push, {u32(view.x), u32(view.y)})
 	if w.flags & (8 | 16) == 0 do sparks_draw(w, push) // E4: the fires' sparks over it
-	if w.flags & 16 == 0 { 	// E3i: the eye (NME_STATS=shadow: scene_shadow drew the frame)
+	if w.flags & 16 == 0 { 	// E3i: the eye (ZSE_WORLD_STATS=shadow: scene_shadow drew the frame)
 		e := &w.eye_push
 		e.moon = {}
 		e.size.xy = {f32(view.x), f32(view.y)}
@@ -2300,7 +2304,7 @@ room_fires :: proc(w: ^World, lb: ^Lights_Block, eye: [3]f32) {
 	for i in fires[:n] do if w.fires.light[i] != NO_LIGHT {
 		l := w.lights[w.fires.light[i]]
 		for j in 0 ..< int(lb.count.x) do if lb.count.y & (1 << u32(j)) != 0 && lb.at[j].xyz == l.at && l.power > 0 {
-			lb.facing[j].w = -1 if !first else mean / l.power if eng.env("NME_ROOM_BOUNCE") != "off" else 1e-9 // (off: the test, their own light alone)
+			lb.facing[j].w = -1 if !first else mean / l.power if eng.env("ZSE_WORLD_ROOM_BOUNCE") != "off" else 1e-9 // (off: the test, their own light alone)
 			first = false
 		}
 	}
@@ -2368,7 +2372,7 @@ room_share :: proc(r: ^scene.Room, eye: [3]f32) -> f32 {
 // 2026-12-23 (the user: "leave everything else out ... exactly the same light as being calculated for the physical
 // model, no other value and then I will adjust the exposure"): in the room by night the picture is its light as
 // calculated, a cd/m² a cd/m² on the display (100 white), times 2^ROOM_EV: no night's or fires' exposure, no
-// compensation curve, no night step. The town menu's Room exposure; NME_ROOM_EV its start. +5: the user's pick by
+// compensation curve, no night step. The town menu's Room exposure; ZSE_WORLD_ROOM_EV its start. +5: the user's pick by
 // eye (+4 until the candles' direct light and the GI rework, 2026-12-24); then AgX, as on the campfire (FIRE_AGX), so what is past white goes white
 ROOM_EV: f32 = 5
 exposure_apply :: proc(w: ^World, eye: [3]f32) {
@@ -2410,13 +2414,13 @@ exposure_apply :: proc(w: ^World, eye: [3]f32) {
 		ep.curve.t = math.lerp(ep.curve.t, c.t, x)
 		ep.curve.scale.x = max(1, LA_REF / la)
 	}
-	if eng.env("NME_EYE") == "agx" {
+	if eng.env("ZSE_WORLD_EYE") == "agx" {
 		ep.curve.t = {}
 		ep.curve.scale.x = 1
 	}
 	w.eye_curve = ep.curve
 	curve := ev_curve(la, &ep.curve) // 2026-12-16: the exposure compensation curve (ev_curve.odin)
-	if eng.env("NME_WM") == "off" { 	// W&M's night step and its colour fade off; LUT and compensation kept (the test, 2026-12-20)
+	if eng.env("ZSE_WORLD_NIGHT_STEP") == "off" { 	// W&M's night step and its colour fade off; LUT and compensation kept (the test, 2026-12-20)
 		ep.curve.t = {}
 		ep.curve.scale.x = 1
 	}

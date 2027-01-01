@@ -6,7 +6,38 @@ The 3D-native, fully procedural sister of ZSE. Concept: [CONCEPT.md](CONCEPT.md)
 
 NME is merged into Zero Sprite Engine as its 3D world renderer (`docs/3D_TRANSITION.md`, "Merging NME"). How it works now, with a diagram of its frame and where each part lives, is section 6 of [`docs/ARCHITECTURE.md`](../../ARCHITECTURE.md). How to build and run its demos is in the repository's `CLAUDE.md`, and the settings are listed at the top of `src/demos/town/main.odin`.
 
-This file and the design documents beside it are kept as they were written: NME's development log from its first step (S0) on, with what was tried, measured and decided, and paths as they were then. `src/engine` became part of the engine (its `resources.odin` and `raster.odin` are `vk_resources.odin`, `vk_compute.odin` and `vk_raster.odin`, its `record.odin` is `film.odin`), `src/scene` is `src/engine/world/scene`, `shaders` is `src/engine/world/shaders`, `../shared` is split between `src/engine/surface`, `src/engine/world` and `assets` (its JSON), and `../courtyard` is `assets/scenes`, its README [`COURTYARD.md`](COURTYARD.md) here. Settings that the engine has too are the engine's now (`NME_SIZE` is `ZSE_SIZE`), and `NME_SHOT` and `NME_PROFILE_SECONDS` are `ZSE_WORLD_SHOT` and `ZSE_WORLD_PROFILE_SECONDS`. The build files (`build.bat`, `run_*.bat`) are gone: shaders compile at startup, and town's presets are `TOWN=`. The Python scripts this log runs (the scene generators in `courtyard/`, `make_town_dusk.py`, `make_town_bonfire.py`, `make_town_torch.py`; `tools/day_cycle.py`, `make_hills.py`, `make_open_view.py`; the shapeshifter block's `block.py`; the judges and checks) stayed in NME's repository: the files they wrote are in `assets/scenes` and `assets/houses`, and are edited directly now. The AgX tables (`data/agx_*.bin`, from `tools/bake_agx.py` and `bake_agx_look.py` run in Blender) are computed by the engine from Blender's formula (`src/engine/agx.odin`), matching them within 1.2e-4.
+This file and the design documents beside it are kept as they were written: NME's development log from its first step (S0) on, with what was tried, measured and decided, and paths as they were then. `src/engine` became part of the engine (its `resources.odin` and `raster.odin` are `vk_resources.odin`, `vk_compute.odin` and `vk_raster.odin`, its `record.odin` is `film.odin`), `src/scene` is `src/engine/world/scene`, `shaders` is `src/engine/world/shaders`, `../shared` is split between `src/engine/surface`, `src/engine/world` and `assets` (its JSON), and `../courtyard` is `assets/scenes`, its README [`COURTYARD.md`](COURTYARD.md) here. The settings have new names, listed below. The build files (`build.bat`, `run_*.bat`) are gone: shaders compile at startup, and town's presets are `TOWN=`. The Python scripts this log runs (the scene generators in `courtyard/`, `make_town_dusk.py`, `make_town_bonfire.py`, `make_town_torch.py`; `tools/day_cycle.py`, `make_hills.py`, `make_open_view.py`; the shapeshifter block's `block.py`; the judges and checks) stayed in NME's repository: the files they wrote are in `assets/scenes` and `assets/houses`, and are edited directly now. The AgX tables (`data/agx_*.bin`, from `tools/bake_agx.py` and `bake_agx_look.py` run in Blender) are computed by the engine from Blender's formula (`src/engine/agx.odin`), matching them within 1.2e-4.
+
+### Settings, then and now
+
+No setting is called `NME_*` any more, and the old names do nothing. Most only changed their prefix, to that of what reads them:
+
+| Read by | then | now | Settings |
+|---|---|---|---|
+| the world | `NME_*` | `ZSE_WORLD_*` | `AGX_LOOK`, `AMBIENT_SPEC`, `AO`, `AO_STRENGTH`, `CURVE_DEBUG`, `DISPLAY_BLACK`, `DISPLAY_NITS`, `EV_COMP`, `EV_CURVE`, `EXPOSURE`, `EYE`, `FIRE_AGX`, `FIRE_EXPOSURE`, `FLAME_EV`, `FLAME_KEY`, `FLARE`, `FOG`, `FOG_GRID`, `FOREST`, `FOREST_BELOW`, `FOREST_SEA`, `FOREST_SHADE`, `FOV`, `GI`, `GI_BOUNCE`, `GI_CELL_KEPT`, `GI_CELL_RAYS`, `GI_FILTER`, `GI_SLEEP`, `GRASS`, `LAND_SHADOW`, `LIGHTS`, `LIGHT_RADIUS`, `LIGHT_SKIP`, `MOON`, `MOON_DIM`, `NIGHT`, `NIGHT_AO`, `NIGHT_EV`, `NIGHT_SKY_GAIN`, `PICTURES`, `PRIMARY`, `RENDER`, `ROOM_BOUNCE`, `ROOM_EV`, `SCALE`, `SHADER_STATS`, `SHADOW`, `SHAPE_MAP`, `SHARPNESS`, `SKY`, `STARS`, `STATS`, `STORE`, `SUN`, `TONEMAP`, `TWINKLE`, `UNSEEN`, `UPSCALE`, `UPSCALE_LIGHT`, `VOXEL`, `WIND` |
+| town | `NME_*` | `TOWN_*` | `AUTO`, `AUTO_LOG`, `CAMERA`, `CRATER_AT`, `DAY`, `DEBRIS`, `DEMO`, `DESTRUCTION`, `F12_AT`, `F4_AT`, `FLY`, `FLY_LOG`, `LOOKS`, `MENU`, `MENU_GI`, `MENU_STEP`, `N_AT`, `RELOAD_AT`, `ROTORS`, `SCENE`, `STEER`, `TEXT`, `THROW`, `THROW_AT`, `THROW_EVERY`, `TIME`, `VIEW`, `WALK`, `WAY_LOG` |
+| wood | `NME_W_*` | `WOOD_*` | `AUTO`, `DOWN`, `FILM`, `FURTHER`, `GRASS`, `INTO`, `SHORT`, `SIDE`, `SUN`, `TREE`, `UNDER`, `WAY` |
+| terrain | `NME_T_*` | `TERRAIN_*` | `AUTO`, `HAZE`, `ONLY`, `PART`, `RINGS`, `SHORT`, `THINGS`, `VIEW`, `WAY` |
+| the surface preview | `NME_*` | `PREVIEW_*` | `MATERIAL`, `PANEL`, `SCENE`, `SURFACE` |
+
+(`NME_SCENE` was read by town and the preview, `NME_SURFACE` by the preview and the world.) These have another name:
+
+| then | now | what it does |
+|---|---|---|
+| `NME_EXACT` | `ZSE_WORLD_EXACT_SHAPES` | `off`: the bricks' samples marched alone |
+| `NME_GI_REF` | `ZSE_WORLD_GI_REFERENCE` | so many rays a pixel, to check the GI against |
+| `NME_SOFT` | `ZSE_WORLD_SOFT_SHADOW` | `on`: a soft sun shadow |
+| `NME_SURFACE` | `ZSE_WORLD_GROUND_SURFACE` | `off`: the ground flat in its mean color (in the preview, `PREVIEW_SURFACE`: the surface's file) |
+| `NME_T` | `TERRAIN_MODE` | what the demo does: `time`, `walk`, `far`, … |
+| `NME_TRACE` | `ZSE_WORLD_TRACED_PIECES` | `all`: the traced passes meet every piece of a house |
+| `NME_TRACE_GI` | `ZSE_WORLD_TRACED_PIECES_GI` | the same for the GI's rays |
+| `NME_UNDER` | `ZSE_WORLD_FOREST_UNDERGROWTH` | `off`: no undergrowth, or the heights in pixels where it ends |
+| `NME_W` | `WOOD_MODE` | what the demo does: `test`, `rise` |
+| `NME_WALL` | `ZSE_WORLD_FOREST_WALL` | the forest's far wall, three numbers |
+| `NME_WM` | `ZSE_WORLD_NIGHT_STEP` | `off`: without Wanat & Mantiuk's night step |
+| `NME_WORLD` | `ZSE_WORLD_OBJECTS` | `bricks`: the file's boxes and props through bricks |
+
+The settings the engine has too are the engine's (`ZSE_SIZE`, `ZSE_FULLSCREEN`, `ZSE_MONITOR`, `ZSE_VSYNC`, `ZSE_VALIDATE`, `ZSE_FIXED_DT`, `ZSE_KEYS`, `ZSE_CARD`), and `NME_SHOT` and `NME_PROFILE_SECONDS` are `ZSE_WORLD_SHOT` and `ZSE_WORLD_PROFILE_SECONDS`.
 
 ## Hardware notes (GTX 1070, driver 581.80)
 

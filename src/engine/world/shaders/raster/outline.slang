@@ -1,4 +1,4 @@
-// The camera's visibility drawn, not marched (NME_PRIMARY=raster): every placed shape draws the
+// The camera's visibility drawn, not marched (ZSE_WORLD_PRIMARY=raster): every placed shape draws the
 // front faces of its box (a turned box for boxes, convex shapes and looks' shapes, the prototype-frame bounds
 // for spheres and capsules; a quarter of a pixel out), and each fragment meets the shape exactly
 // along its pixel's ray. Depth is reversed (near / view depth, test GREATER); a fragment writes

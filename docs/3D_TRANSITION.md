@@ -272,6 +272,8 @@ Both open their own window and Vulkan device and read their own input. Both have
 7. **Platform clean-up.** The Windows-only parts (the `.bat` scripts, PowerShell lines in debugging code), the Python generators of the shapeshifter houses and of the courtyard, and the AgX lookup tables in `src/world/data`, baked from their formula instead of kept as files.
 8. **Light Room on the world renderer**, if it turns out cheaper there than as quads: the one 3D demo then shows both paths, or only one remains.
 
+The progress notes below name files and `NME_*` settings as they were at each step; `docs/history/nme/README.md` lists the settings' names now.
+
 ### Progress on step 1
 
 - **Toolchain.** The flake's nixpkgs moved to 2026-12-29: Odin dev-2026-12 (dev-2026-07's LLVM 18 crashed compiling town; the only API change for the engine was `stbi.write_png`'s stride), shaderc 2026.1, and `shader-slang` (2026.21; NME pins 2026.23.1) for `slangc`.

@@ -329,7 +329,7 @@ lever_text :: proc(id: Lever_Id, step: int) -> string {
 	v := LEVERS[id].steps[step]
 	if id == .Sky_Gain && v > 8.4 && v < 8.5 do return "8.41 x real"
 	if (id == .Haze || id == .Mist) && v == 0 do return "none"
-	if id == .Upscaler do return v == 0 ? "off" : v == 1 ? "plain stretch" : "FSR 3.1 for NME"
+	if id == .Upscaler do return v == 0 ? "off" : v == 1 ? "plain stretch" : "FSR 3.1"
 	if id == .Drawn_Size do return fmt.tprintf("%.0f%%%s", v * 100, v == 1 ? " (edges only)" : "")
 	return fmt.tprintf("%g %s", v, LEVERS[id].unit)
 }

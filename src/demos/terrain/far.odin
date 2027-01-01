@@ -304,7 +304,7 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 		return true
 	}
 	fill :: proc(a: ^Live, v: View) {far_forget(&a.far); draw(a, v, true)}
-	short := eng.env("NME_T_SHORT") != ""
+	short := eng.env("TERRAIN_SHORT") != ""
 	// 1. pictures, both ways
 	views := []View {
 		{"far_1_walk", stand + side * 6, linalg.normalize(along + {0, 0.03, 0})},
@@ -332,7 +332,7 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 	}
 	a.samples = 1
 	if short do return
-	if eng.env("NME_T_PART") == "calm" {
+	if eng.env("TERRAIN_PART") == "calm" {
 		far_calm(a, stand, along, side)
 		return
 	}
@@ -341,7 +341,7 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 		name:            string,
 		speed, up, turn: f32,
 	}
-	only := strings.clone(eng.env("NME_T_ONLY"))
+	only := strings.clone(eng.env("TERRAIN_ONLY"))
 	measured: eng.PassSums
 	defer delete(measured.passes)
 	names := [3]string{"all, crude", "all, hidden left out", "circle"}

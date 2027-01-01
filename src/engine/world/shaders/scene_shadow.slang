@@ -6,7 +6,7 @@
 // 1.82 ms together, 1.37 + 0.48 apart; S0c's stand-in shade with this march was 1.38).
 // Each ray tests only the instances listed for where it starts on a grid across the sun
 // (src/engine/world/scene/sun_lists.odin; while nothing moves scene_resolve does it without rays); without the lists the loop over every instance's box cost 0.53 ms.
-// counts.z bit 16 (NME_STATS=shadow): the march's counts into the frame instead.
+// counts.z bit 16 (ZSE_WORLD_STATS=shadow): the march's counts into the frame instead.
 #include "lib/scene.slang"
 
 struct Push {
@@ -80,7 +80,7 @@ bool room_blocks(float3 o, float3 d, float3 inv_atlas) {
 #endif
 
 #ifdef SOFT
-// S2b, PARKED (2026-12-11, NME_SOFT=on): right against Cycles (penumbra widths within 0.3 px on the
+// S2b, PARKED (2026-12-11, ZSE_WORLD_SOFT_SHADOW=on): right against Cycles (penumbra widths within 0.3 px on the
 // light check) but on the 1440p walk the sort 2.0 ms and the disc rays 2.9 for about 0.4% of the
 // pixels, against the hard ray's 0.9: not worth its frame time at a 0.5° sun (the user: a feature's
 // cost should follow what it shows on screen). Left as a start for a larger sun or a cheaper way.

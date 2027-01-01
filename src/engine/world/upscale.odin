@@ -127,8 +127,8 @@ upscale_open :: proc(w: ^World) {
 		)
 	}
 	up.sharpness = 0.5
-	if v, ok := strconv.parse_f32(eng.env("NME_SHARPNESS")); ok do up.sharpness = clamp(v, 0, 1)
-	switch eng.env("NME_UPSCALE") {
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_SHARPNESS")); ok do up.sharpness = clamp(v, 0, 1)
+	switch eng.env("ZSE_WORLD_UPSCALE") {
 	case "fsr":
 		up.mode = .Temporal
 	case "stretch":

@@ -1,5 +1,5 @@
 {
-	"about": "A young birch in a gap of the wood: a thin brown stem, not white yet. The birch's recipe (birch.json) with other sizes. Lengths in m, angles in degrees, colours linear. Shown by NME_W_TREE=under odin run src/demos/wood",
+	"about": "A young birch in a gap of the wood: a thin brown stem, not white yet. The birch's recipe (birch.json) with other sizes. Lengths in m, angles in degrees, colours linear. Shown by WOOD_TREE=under odin run src/demos/wood",
 	"seed": 61,
 	"differing": 3,
 	"tall": [1.8, 4.2],

@@ -1,5 +1,5 @@
 {
-	"about": "A young pine in a gap of the wood: green nearly to the ground. The pine's recipe (pine.json) with other sizes. Lengths in m, angles in degrees, colours linear. Shown by NME_W_TREE=under odin run src/demos/wood",
+	"about": "A young pine in a gap of the wood: green nearly to the ground. The pine's recipe (pine.json) with other sizes. Lengths in m, angles in degrees, colours linear. Shown by WOOD_TREE=under odin run src/demos/wood",
 	"seed": 51,
 	"differing": 3,
 	"tall": [1.3, 3.2],

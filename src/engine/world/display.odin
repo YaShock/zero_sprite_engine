@@ -26,8 +26,8 @@ import "core:strings"
 // weights 1 (theirs for video). The source: the AgX picture on a display of the scene's own
 // brightness (its mid grey at the scene's adapting luminance la), 1000:1 as the target. Thresholds:
 // Wuerger et al. 2020's peak sensitivity, scaled as W&M's (0.4% at 100 cd/m²).
-// The monitor: NME_DISPLAY_NITS (default 100, BT.1886/BT.2035's SDR reference), black white/1000
-// (NME_DISPLAY_BLACK).
+// The monitor: ZSE_WORLD_DISPLAY_NITS (default 100, BT.1886/BT.2035's SDR reference), black white/1000
+// (ZSE_WORLD_DISPLAY_BLACK).
 DISPLAY_NITS_DEFAULT :: 100
 DISPLAY_CONTRAST :: 1000
 CURVE_NODES :: 24
@@ -42,15 +42,15 @@ Display_Curve :: struct {
 
 display_white :: proc() -> (white, black: f32) {
 	white = DISPLAY_NITS_DEFAULT
-	if v, ok := strconv.parse_f32(eng.env("NME_DISPLAY_NITS")); ok && v > 0 do white = v
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_DISPLAY_NITS")); ok && v > 0 do white = v
 	black = white / DISPLAY_CONTRAST
-	if v, ok := strconv.parse_f32(eng.env("NME_DISPLAY_BLACK")); ok && v > 0 do black = v
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_DISPLAY_BLACK")); ok && v > 0 do black = v
 	return
 }
 
 AGX_LUT_N :: 57
 // The user, 2026-12-15: AgX with contrast 1.25 and the white point 1.2 (the stops above mid grey
-// x1.2, the noon white card ~230). NME_AGX_LOOK names another: base (AgX Base, as NME_EYE=agx, the
+// x1.2, the noon white card ~230). ZSE_WORLD_AGX_LOOK names another: base (AgX Base, as ZSE_WORLD_EYE=agx, the
 // Cycles check, Blender's own view, has it), c<contrast x 100>, with _w<white point> (c125: contrast
 // 1.25 without the white point; c120 is Blender's "AgX - Medium High Contrast")
 AGX_LOOK_DEFAULT :: "c125_w1.2"
@@ -64,12 +64,12 @@ agx_lut: []f32 // r, g, b a node, red fastest (the .cube's order)
 
 agx_lut_load :: proc() -> []f32 {
 	if agx_lut != nil do return agx_lut
-	look := eng.env("NME_AGX_LOOK")
-	if look == "" do look = "base" if eng.env("NME_EYE") == "agx" else AGX_LOOK_DEFAULT
+	look := eng.env("ZSE_WORLD_AGX_LOOK")
+	if look == "" do look = "base" if eng.env("ZSE_WORLD_EYE") == "agx" else AGX_LOOK_DEFAULT
 	contrast, white, ok := agx_look_parse(look)
 	if !ok {
 		fmt.eprintfln(
-			"eye: NME_AGX_LOOK=%s is not base, c<contrast x 100> or c<contrast x 100>_w<white point>",
+			"eye: ZSE_WORLD_AGX_LOOK=%s is not base, c<contrast x 100> or c<contrast x 100>_w<white point>",
 			look,
 		)
 		os.exit(1)
@@ -79,7 +79,7 @@ agx_lut_load :: proc() -> []f32 {
 	return agx_lut
 }
 
-// NME_AGX_LOOK's names: base, c125 (contrast 1.25), c125_w1.2 (and the white point 1.2)
+// ZSE_WORLD_AGX_LOOK's names: base, c125 (contrast 1.25), c125_w1.2 (and the white point 1.2)
 agx_look_parse :: proc(name: string) -> (contrast, white: f64, ok: bool) {
 	if name == "base" do return 1, 1, true
 	if !strings.has_prefix(name, "c") do return
@@ -240,7 +240,7 @@ display_curve :: proc(la, white, black: f32) -> (c: Display_Curve) {
 		r = max(r, prev - la_) // kept rising
 		c.t[i] = r
 		prev = la_ + r
-		if eng.env("NME_CURVE_DEBUG") == "on" do fmt.printfln("wm %2d  scene %7.3f  night %7.3f  day %7.3f  AgX %7.3f  step %7.3f", i, l0 + f32(i) * d, tn[i], td[i], la_ + math.log10(white), r)
+		if eng.env("ZSE_WORLD_CURVE_DEBUG") == "on" do fmt.printfln("wm %2d  scene %7.3f  night %7.3f  day %7.3f  AgX %7.3f  step %7.3f", i, l0 + f32(i) * d, tn[i], td[i], la_ + math.log10(white), r)
 	}
 	return
 }

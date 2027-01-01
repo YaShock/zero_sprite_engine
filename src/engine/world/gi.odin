@@ -19,18 +19,18 @@ import "shaders"
 GI_BOUNCE :: 1.0 // physical (ZSE's default; Godot's is 0.5)
 GI_AO_STRENGTH :: 1.0 // scene_ao's hidden fraction as it is
 GI_CELLS :: 262144 // the cells' table (lib/gi_cells.slang's GC_CAP; 512 x 512 threads)
-GI_CELL_RAYS :: 1 // a seen cell's rays a frame once grown (NME_GI_CELL_RAYS; 2 cost 0.53 ms more and measured no better with the long mean)
+GI_CELL_RAYS :: 1 // a seen cell's rays a frame once grown (ZSE_WORLD_GI_CELL_RAYS; 2 cost 0.53 ms more and measured no better with the long mean)
 GI_CELL_YOUNG_RAYS :: 8 // while it holds fewer than 8 rays (gi_cells' GC_YOUNG)
 GI_CELL_KEPT :: 1024 // rays in a settled cell's mean at most (its short mean, 32 rays, restarts it on a change)
-GI_FILTER :: 2 // gi_filter's radius, texels each way (NME_GI_FILTER; 4 until 2026-12-22: 0.2 ms more, no nearer the traced reference, still or walking)
+GI_FILTER :: 2 // gi_filter's radius, texels each way (ZSE_WORLD_GI_FILTER; 4 until 2026-12-22: 0.2 ms more, no nearer the traced reference, still or walking)
 
 // lib/gi_common.slang's Gi
 Gi_Block :: struct {
 	gains:   [4]f32, // the bounce, the sky's light
-	ao:      [4]f32, // scene_ao (the day's) or sky_open (the night's): radius, strength; NME_GI_REF's rays; the night's gather (1)
+	ao:      [4]f32, // scene_ao (the day's) or sky_open (the night's): radius, strength; ZSE_WORLD_GI_REFERENCE's rays; the night's gather (1)
 	cells:   [4]f32, // rays a seen cell a frame, rays kept at most, this frame's number, rays while young
 	filter:  [4]f32, // gi_filter's radius
-	wake:    [4]f32, // the spheres, 1: every cell, 1: settled cells sleep (NME_GI_SLEEP=off: none does)
+	wake:    [4]f32, // the spheres, 1: every cell, 1: settled cells sleep (ZSE_WORLD_GI_SLEEP=off: none does)
 	spheres: [GI_WAKES][4]f32,
 }
 #assert(size_of(Gi_Block) == (5 + GI_WAKES) * 16)
@@ -74,20 +74,20 @@ gi_create :: proc(
 	sun: []eng.Binding,
 ) {
 	gi.block.gains = {bounce, sky, 0, 0}
-	ref: f32 = 0 // E3g: NME_GI_REF=<rays>: gi_gather traces the light itself (a check, slow)
-	if v, ok := strconv.parse_f32(eng.env("NME_GI_REF")); ok do ref = v
+	ref: f32 = 0 // E3g: ZSE_WORLD_GI_REFERENCE=<rays>: gi_gather traces the light itself (a check, slow)
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_GI_REFERENCE")); ok do ref = v
 	ao_strength: f32 = GI_AO_STRENGTH
-	if v, ok := strconv.parse_f32(eng.env("NME_AO_STRENGTH")); ok do ao_strength = v // fitting
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_AO_STRENGTH")); ok do ao_strength = v // fitting
 	gi.block.ao = {ao_radius, ao_strength, ref, 0}
 	rays, young, kept := f32(GI_CELL_RAYS), f32(GI_CELL_YOUNG_RAYS), f32(GI_CELL_KEPT)
-	if v, ok := strconv.parse_f32(eng.env("NME_GI_CELL_RAYS")); ok do rays = v // (tests)
-	if v, ok := strconv.parse_f32(eng.env("NME_GI_CELL_KEPT")); ok do kept = v
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_GI_CELL_RAYS")); ok do rays = v // (tests)
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_GI_CELL_KEPT")); ok do kept = v
 	gi.block.cells = {rays, kept, 0, max(young, rays)}
 	radius := f32(GI_FILTER)
-	if v, ok := strconv.parse_f32(eng.env("NME_GI_FILTER")); ok do radius = v
+	if v, ok := strconv.parse_f32(eng.env("ZSE_WORLD_GI_FILTER")); ok do radius = v
 	if ref > 0 do radius = 0 // (the check unsmoothed)
 	gi.block.filter = {radius, 0, 0, 0}
-	gi.block.wake.z = 0 if eng.env("NME_GI_SLEEP") == "off" else 1
+	gi.block.wake.z = 0 if eng.env("ZSE_WORLD_GI_SLEEP") == "off" else 1
 	gi.low = {(extent.x + 3) / 4, (extent.y + 3) / 4}
 	gi.ubo = eng.buffer_create(size_of(Gi_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	gi.gather = eng.buffer_create(
@@ -147,7 +147,7 @@ gi_create :: proc(
 		gi.block.cells.w,
 		kept,
 		ao_radius,
-		fmt.tprintf("; NME_GI_REF: %g rays a texel", ref) if ref > 0 else "",
+		fmt.tprintf("; ZSE_WORLD_GI_REFERENCE: %g rays a texel", ref) if ref > 0 else "",
 	)
 }
 
@@ -236,7 +236,7 @@ gi_wake_lights :: proc(w: ^World) {
 }
 
 // A frame: the cells' update (the cells seen and asked for lately), then the gather from them (or
-// the gather's check, NME_GI_REF, or the night's sky light). The first frame starts from nothing.
+// the gather's check, ZSE_WORLD_GI_REFERENCE, or the night's sky light). The first frame starts from nothing.
 gi_frame :: proc(gi: ^Gi, push: ^Push) {
 	b := &gi.block
 	low := [2]u32{(u32(push.size_time.x) + 3) / 4, (u32(push.size_time.y) + 3) / 4} // (gi.low or less: E5's smaller view)

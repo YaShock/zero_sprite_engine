@@ -6,7 +6,7 @@
 //   to white;
 // - Wanat & Mantiuk 2014's night step (world/display.odin, the user's option 1): their curve for the
 //   scene's real light against the same scene at a photopic 200 cd/m², the difference applied to
-//   AgX's picture on the display (NME_DISPLAY_NITS, 100), and their measured saturation s(Y) =
+//   AgX's picture on the display (ZSE_WORLD_DISPLAY_NITS, 100), and their measured saturation s(Y) =
 //   Y / (Y + 0.108) (eq. 25-26) by each pixel's real luminance; identity by day. (Their rods' hue shift, Cao et al. 2008, not yet: it needs the display primaries'
 //   spectra.)
 // - sRGB (IEC 61966-2-1), dithered.
@@ -95,7 +95,7 @@ void main(uint3 id: SV_DispatchThreadID, uint3 group: SV_GroupID, uint gi: SV_Gr
     if (any(float2(id.xy) >= p.size.xy)) return;
     float4 h = hdr[id.xy];
     float3 c = h.rgb; { float t = max(c.r, max(c.g, c.b)); if (!(t <= 65504.0)) c = t > 0.0 && t < 1e30 ? c * (65504.0 / t) : min(c, 65504.0); } // the hue kept past half floats' top (2026-12-16; was min per channel: an orange turned yellow) // linear light times the exposure (the moon's disc can be inf in the half floats: inf times the white balance's negative terms had made NaN, a black moon)
-    if (p.eye.w > 1.5) { frame_image[id.xy] = float4(c, 1.0); return; } // raw (NME_STATS)
+    if (p.eye.w > 1.5) { frame_image[id.xy] = float4(c, 1.0); return; } // raw (ZSE_WORLD_STATS)
     if (p.eye.w > 0.5) {
         float4 k = prm[0];
         bool moon = h.a <= -5.0 && h.a > -32.0, sky = h.a > -30000.0 && !moon; // 2026-12-17: the moon's pixels -10 - its face

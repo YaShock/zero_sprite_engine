@@ -38,7 +38,7 @@ FOREST_THIN :: 4096 // under a high eye, from half their twigs (forest.slang's M
 FOREST_LOW_STEP :: f32(0.8) // m (forest.slang's LOW_STEP)
 UNDER :: [7]int{3, 3, 3, 2, 2, 0, 3} // so many different of each (forest_low.slang): fern, low shrub, bush, young trees; the young fir takes two of the trees' places (FIR); dead wood
 FIR, FIR_KIND, FIR_K :: 6, 7, 5
-// It ends where it is so many pixels tall, half of it at half that distance: the low, the tall. NME_UNDER=low,tall: other numbers; off: none grows
+// It ends where it is so many pixels tall, half of it at half that distance: the low, the tall. ZSE_WORLD_FOREST_UNDERGROWTH=low,tall: other numbers; off: none grows
 FOREST_LOW_PX, FOREST_TALL_PX :: f32(8), f32(20)
 FOREST_CELL :: [2]u32{80, 208} // a picture's texels
 FOREST_FINE :: 4 // it is drawn so many times finer
@@ -51,17 +51,17 @@ FOREST_RAYS, FOREST_RAYS_FIRST :: 768, 16 // the far forest's mean light: rays a
 @(private = "file")
 UPS := [FOREST_UPS]f32{0, 0.25, 0.6, 1.05, math.PI / 2} // radians (forest.slang's UP_AT)
 
-// NME_FOREST=near,far: other numbers, for tests
+// ZSE_WORLD_FOREST=near,far: other numbers, for tests
 FOREST_GREEN :: [2]f32{0.72, 0.3} // what grows under the trees, as a colour of the floor: so much of its leaves' own; so much of the floor on the whole
-// Looked at from above the trees, the layer lies under their tops too, so high (share of its height): between them one sees crowns, not the ground (NME_FOREST_SEA=off: not)
+// Looked at from above the trees, the layer lies under their tops too, so high (share of its height): between them one sees crowns, not the ground (ZSE_WORLD_FOREST_SEA=off: not)
 FOREST_SEA :: f32(0.48)
 // In the wood one sees 15 to 25 m: young trees fill the room between the trunks, and right behind them the layer rises (from .. to m) to nearly the trees'
-// height, the more solid part of that wall: what lies beyond is hidden and not drawn (the user, 2026-12-28). NME_WALL=from,to,height
+// height, the more solid part of that wall: what lies beyond is hidden and not drawn (the user, 2026-12-28). ZSE_WORLD_FOREST_WALL=from,to,height
 FOREST_WALL :: [3]f32{38, 55, 0.85}
 // How large a tree is where it is drawn in another way: pixels a metre (at most: a picture's texel is about a pixel; at least: a tree 15 m tall has 16)
 FOREST_NEAR_PX :: f32(14)
 FOREST_FAR_PX :: f32(1.08)
-// Under the eye trees are drawn from their twigs further off, as far round as so many times the eye's height over them (NME_FOREST_BELOW)
+// Under the eye trees are drawn from their twigs further off, as far round as so many times the eye's height over them (ZSE_WORLD_FOREST_BELOW)
 FOREST_BELOW :: f32(0.7)
 
 Forest_Kind :: struct {
@@ -122,7 +122,7 @@ World_Forest :: struct {
 	shade_seen, shade_crowns, shade_trunks, shade_keep: eng.GpuProgram,
 	shade_made:                                         [SHADE_LEVELS]bool,
 	shade_sun:                                          [3]f32,
-	gale:                                               f32, // how strong the wind is, 1: a light one (NME_WIND=1), 0: none
+	gale:                                               f32, // how strong the wind is, 1: a light one (ZSE_WORLD_WIND=1), 0: none
 	px:                                                 [2]f32, // pixels a metre at the two changes
 	meadow:                                             Meadow, // on its open ground (grass.odin)
 	stand:                                              [dynamic][2][4]f32, // what stands on the ground (forest.slang's Bare)
@@ -150,8 +150,8 @@ forest_open :: proc(w: ^World) {
 	}
 	f.px = {FOREST_NEAR_PX, FOREST_FAR_PX}
 	f.below = FOREST_BELOW
-	if v, fine := strconv.parse_f32(eng.env("NME_FOREST_BELOW")); fine do f.below = v
-	for s, i in strings.split(eng.env("NME_FOREST"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 2 do f.px[i] = v
+	if v, fine := strconv.parse_f32(eng.env("ZSE_WORLD_FOREST_BELOW")); fine do f.below = v
+	for s, i in strings.split(eng.env("ZSE_WORLD_FOREST"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 2 do f.px[i] = v
 	twigs := make([dynamic]Twig, context.temp_allocator)
 	limbs := make([dynamic]gen.Pine_Limb, context.temp_allocator)
 	b := &f.b
@@ -254,7 +254,7 @@ forest_open :: proc(w: ^World) {
 	}
 	under := w.s.file.ground.forest_under
 	sheets := make([dynamic]gen.Pine_Params, context.temp_allocator)
-	if len(under) == len(UNDER) && eng.env("NME_UNDER") != "off" {
+	if len(under) == len(UNDER) && eng.env("ZSE_WORLD_FOREST_UNDERGROWTH") != "off" {
 		next := 8
 		green: [3]f32
 		for count, k in UNDER {
@@ -386,15 +386,15 @@ forest_open :: proc(w: ^World) {
 	}
 	sheet_high := u32(1024 * kinds + (1536 if f.under else 0))
 	b.low = {FOREST_LOW_PX, FOREST_TALL_PX, 0, f32(sheet_high)}
-	for s, i in strings.split(eng.env("NME_UNDER"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 2 do b.low[i] = v
+	for s, i in strings.split(eng.env("ZSE_WORLD_FOREST_UNDERGROWTH"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 2 do b.low[i] = v
 	assert(f.most_twigs < 2048 && f.most_limbs + f.most_trunk < 2048, "a tree of too many pieces")
 	four :: proc(v: [3]f32, w: f32) -> [4]f32 {return {v.x, v.y, v.z, w}}
 	f.gale = 0 // (off: branches in the middle and fallen trunks moved too, and it added little; to be tuned later, the user, 2026-12-29)
-	if v, fine := strconv.parse_f32(eng.env("NME_WIND")); fine do f.gale = max(v, 0)
+	if v, fine := strconv.parse_f32(eng.env("ZSE_WORLD_WIND")); fine do f.gale = max(v, 0)
 	b.wind.xy = linalg.normalize([2]f32{1, 0.35})
-	f.closed = 0 if eng.env("NME_FOREST_SEA") == "off" else 1
+	f.closed = 0 if eng.env("ZSE_WORLD_FOREST_SEA") == "off" else 1
 	f.wall = FOREST_WALL
-	for s, i in strings.split(eng.env("NME_WALL"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 3 do f.wall[i] = v
+	for s, i in strings.split(eng.env("ZSE_WORLD_FOREST_WALL"), ",", context.temp_allocator) do if v, fine := strconv.parse_f32(s); fine && i < 3 do f.wall[i] = v
 	b.frame = {0, f32(kinds - 1), 0, f32(f.most_twigs)}
 	if len(w.land.edits) > FOREST_CLEAR do fmt.printfln("forest: %d places to keep clear, only %d can be", len(w.land.edits), FOREST_CLEAR)
 
@@ -908,7 +908,7 @@ shade_moved :: proc(w: ^World, push: ^Push, all: bool) -> (again: [SHADE_LEVELS]
 		L.x / max(L.y, 0.01),
 		L.z / max(L.y, 0.01),
 		L.y,
-		1 if L.y > 0.12 && eng.env("NME_FOREST_SHADE") != "off" else 0,
+		1 if L.y > 0.12 && eng.env("ZSE_WORLD_FOREST_SHADE") != "off" else 0,
 	} // (lower: too long to follow)
 	if f.b.shaded.w == 0 do return
 	if all || linalg.length(L - f.shade_sun) > 1e-4 do f.shade_made = {}

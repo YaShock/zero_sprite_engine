@@ -42,7 +42,7 @@ RULES := [?]Rule {
 	{"grass_mean", "wood/map_mean.slang", {"HILLS"}},
 	{"grass_see", "wood/tile_draw.slang", {"HILLS", "PARTS=2"}},
 	{"grass_place", "forest/grass_pick.slang", {"PLACES"}},
-	// terrain's tests (NME_T)
+	// terrain's tests (TERRAIN_MODE)
 	{"terrain_march_a", "terrain/march.slang", {"LID"}},
 	{"terrain_march_b", "terrain/march.slang", nil},
 	{"terrain_count_a", "terrain/march.slang", {"LID", "COUNT"}},

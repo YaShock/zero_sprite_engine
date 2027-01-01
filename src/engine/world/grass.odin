@@ -1,5 +1,5 @@
 // The meadow on a forest's open ground (GRASS.md): one map of a piece of it, 6.4 m across, that every pixel follows its own ray down into (shaders/lib/meadow_map.slang,
-// in scene_shade), and real blades near the eye. The same grass as the wood's (NME_W_TREE=soft): the same shaders, the same recipe (assets/objects/meadow_soft.json)
+// in scene_shade), and real blades near the eye. The same grass as the wood's (WOOD_TREE=soft): the same shaders, the same recipe (assets/objects/meadow_soft.json)
 package world
 
 import eng ".."
@@ -42,7 +42,7 @@ grass_open :: proc(w: ^World) {
 	f := &w.forest
 	m := &f.meadow
 	name := w.s.file.ground.grass
-	if name != "" && eng.env("NME_GRASS") != "off" {
+	if name != "" && eng.env("ZSE_WORLD_GRASS") != "off" {
 		data, err := os.read_entire_file(name, context.temp_allocator)
 		if b, ok := gen.meadow_parse(data); err == nil && ok {
 			f.b.grass = b

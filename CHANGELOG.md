@@ -10,7 +10,57 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Move NME's documents into the history
+## Name the settings after what reads them
+
+Phase 6 of `docs/LAYOUT.md`, the last.
+
+- **No setting is called `NME_*` any more**, and the old names do nothing. The 126 that were left have the prefix of what reads them: `ZSE_WORLD_*` (the 3D world, in any program: `ZSE_WORLD_GI`, `ZSE_WORLD_FOV`), `TOWN_*` (`TOWN_SCENE`, `TOWN_VIEW`), `WOOD_*` (`WOOD_TREE`; `NME_W` is `WOOD_MODE`), `TERRAIN_*` (`NME_T` is `TERRAIN_MODE`) and `PREVIEW_*` (the surface preview).
+- **Clearer names** for those that needed their history to be understood, such as `ZSE_WORLD_NIGHT_STEP` (`NME_WM`), `ZSE_WORLD_GROUND_SURFACE` (`NME_SURFACE` in the world; in the preview it is `PREVIEW_SURFACE`) and `ZSE_WORLD_OBJECTS` (`NME_WORLD`). `docs/history/nme/README.md` lists all, old and new.
+- **Windows and profiler reports** are named without NME: "Town", "Pine wood", "Terrain walk", "Surface preview".
+- Touched `.odin` files are formatted.
+- Checked: with the names put back, the code is the old code but for the titles. Of 17 frames of the demos and presets, 10 are identical to the old build's; the other seven (AlgoGame, Light Room and town's street, bricks, column, sun and looks presets) differ as much between two runs of the old build. Five scripted plays take the same way, and four end in the same picture (the gyrocopter's varies in either build). The validation layers report as many messages as before, and town's debug shot writes a command that draws it again. Every demo and tool type-checks for Linux and Windows.
+- Performance: no change. The GPU's clock moves between runs of either build, which makes up the differences in GPU time below, in both directions. Breakout and Tower defense, higher in the table, were run again, four times with each build and the clock recorded: 0.76 million GPU cycles a frame old and 0.74 new, 0.17 and 0.18.
+
+Measured alternately with d6ac384 in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 89.1 | 10.97 / 16.21 / 24.46 | 4 | 0.72 | 95% | 40 | 0 (36 from manifest in 7–19 ms) |
+| Tower defense | 57.7 | 16.71 / 26.36 / 65.67 | 13 | 0.25 | 84% | 56 | 0 (42 from manifest in 10–19 ms) |
+| Galcon | 58.4 | 16.71 / 23.19 / 32.55 | 0 | 0.78 | 89% | 35 | 0 (29 from manifest in 4–12 ms) |
+| AlgoGame | 53.1 | 18.28 / 29.97 / 48.29 | 11 | 1.44 | 96% | 74 | 0 (24 from manifest in 4–9 ms) |
+| Light Room | 38.6 | 25.51 / 35.78 / 52.42 | 0 | 2.32 | 97% | 262 | 0 (37 from manifest in 45–47 ms) |
+| Town | 56.2 | 17.30 / 31.08 / 48.50 | 15 | 1.40 | 152% | 6160 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.38 ms, `brick_look` 0.27 ms; Tower defense: `terrain_look` 0.05 ms, `tree_look` 0.05 ms; Galcon: `space_look` 0.56 ms, `planet_look` 0.19 ms; AlgoGame: `unless_hidden` 0.31 ms, `light_splats_look` 0.29 ms, `jelly_look` 0.26 ms; Light Room: `surface_buffer_look` 0.50 ms, `room_look` 0.46 ms, `object_gbuffer_look` 0.31 ms; Town: `land` 0.38 ms, `scene_shade_land` 0.20 ms.
+
+Stress test, the average of two runs (p6-old-1, p6-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 14.1 | 22.1 (24.2) | 29.1 (43.3) |
+| 2. animated | 800 | 11.7 | 24.8 (26.7) | 34.3 (46.9) |
+| 3. movers and lights | 1,160 | 6.7 | 25.4 (25.5) | 33.0 (32.3) |
+| 4. spawn churn | 1,160 | 0 | 27.2 (26.9) | 35.9 (33.6) |
+| 5. double load | 1,860 | 19.7 | 28.0 (28.7) | 32.7 (35.4) |
+
+Over the whole run: draw calls per frame 610 → 607 on Vulkan; GPU 1.73 → 1.88 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 79.5 → 89.1 (+12%) | 0.58 → 0.72 (+24%) | 0.132 → 0.113 (-14%) | 0.171 → 0.150 (-12%) | 11.97 → 10.70 (-11%) | 45 → 40 (-11%) |
+| Tower defense | 58.6 → 57.7 (-2%) | 0.20 → 0.25 (+26%) | 0.054 → 0.052 (-5%) | 0.220 → 0.237 (+8%) | 14.88 → 14.67 (-1%) | 59 → 56 (-5%) |
+| Galcon | 57.8 → 58.4 (+1%) | 0.71 → 0.78 (+10%) | 0.145 → 0.125 (-14%) | 0.289 → 0.300 (+4%) | 15.57 → 15.28 (-2%) | 37 → 35 (-5%) |
+| Stress test | 37.6 → 39.2 (+4%) | 1.73 → 1.88 (+9%) | 0.329 → 0.306 (-7%) | 1.698 → 1.635 (-4%) | 24.22 → 23.31 (-4%) | 87 → 82 (-6%) |
+| AlgoGame | 51.6 → 53.1 (+3%) | 1.50 → 1.44 (-4%) | 1.949 → 1.904 (-2%) | 0.701 → 0.683 (-2%) | 16.45 → 15.91 (-3%) | 72 → 74 (+4%) |
+| Light Room | 39.5 → 38.6 (-2%) | 2.81 → 2.32 (-17%) | 0.653 → 0.657 (+1%) | 0.540 → 0.543 | 23.92 → 24.50 (+2%) | 252 → 262 (+4%) |
+| Town | 55.5 → 56.2 (+1%) | 2.20 → 1.40 (-36%) | 0.830 → 0.834 | 0.150 → 0.144 (-4%) | 16.82 → 16.46 (-2%) | 5914 → 6160 (+4%) |
+
+## d6ac384 — Move NME's documents into the history
 
 Phase 5 of `docs/LAYOUT.md`, documents only.
 

@@ -1,4 +1,4 @@
-// 2026-12-25: a flight along a path from a file (NME_FLY), the same every time: to look at a scene and to time it
+// 2026-12-25: a flight along a path from a file (TOWN_FLY), the same every time: to look at a scene and to time it
 // (first for the maze against ZSE's, ../courtyard/maze/flyby.txt). A row a moment: seconds, the eye, the way it looks.
 package main
 
@@ -10,7 +10,7 @@ import "core:strings"
 
 Flight :: struct {
 	rows: [dynamic][7]f32,
-	log:  strings.Builder, // NME_FLY_LOG: each frame's second and milliseconds
+	log:  strings.Builder, // TOWN_FLY_LOG: each frame's second and milliseconds
 }
 
 flight_load :: proc(f: ^Flight, path: string) -> bool {

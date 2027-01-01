@@ -42,7 +42,7 @@ bool in_room_walls(float3 x) {
 }
 static float g_open_sky = 1.0; // the open sky's light where there is no GI: 0 in the room
 static float g_sky_reflection = 1.0; // E6: 0 on glass (scene_glass's rays have its reflection)
-float ambient_spec() { return light.display.w * g_sky_reflection; } // E3g: checks (NME_AMBIENT_SPEC=off: 0)
+float ambient_spec() { return light.display.w * g_sky_reflection; } // E3g: checks (ZSE_WORLD_AMBIENT_SPEC=off: 0)
 #define PBR_AMBIENT_SPEC ambient_spec()
 #include "pbr.glsl"
 

@@ -389,13 +389,13 @@ world_main :: proc() {
 		return
 	}
 	// The eye adapts to the lamps' light, not held at the night sky's as outdoors by night
-	if os.get_env("NME_NIGHT", context.temp_allocator) == "" do os.set_env("NME_NIGHT", "off")
+	if os.get_env("ZSE_WORLD_NIGHT", context.temp_allocator) == "" do os.set_env("ZSE_WORLD_NIGHT", "off")
 	w := new(nw.World)
 	w.day = false
 	if !nw.open(w, WORLD_SCENE) do return
 	defer nw.close(w)
-	if eng.env("NME_UPSCALE") == "" do w.up.mode = .Temporal // (anti-aliased over time, as the looks' room)
-	if eng.env("NME_SCALE") == "" do w.scale = 1
+	if eng.env("ZSE_WORLD_UPSCALE") == "" do w.up.mode = .Temporal // (anti-aliased over time, as the looks' room)
+	if eng.env("ZSE_WORLD_SCALE") == "" do w.scale = 1
 
 	wr: World_Room
 	resize(&wr.objects, len(room.objects))

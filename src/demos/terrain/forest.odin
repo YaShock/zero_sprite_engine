@@ -1,10 +1,10 @@
 // FOREST.md, stage 1: where may a forest of single trees turn into a raised layer of the land? Plain cone trees at a real forest's
 // density, by one rule asked on the card (src/engine/world/shaders/terrain/forest.slang); nothing of them is kept but the layer's points.
-//   NME_T=forest odin run src/demos/terrain: the mouse looks, W A S D, Shift fast, F walk or fly, G a flight by itself (50 m/s), V the next view
+//   TERRAIN_MODE=forest odin run src/demos/terrain: the mouse looks, W A S D, Shift fast, F walk or fly, G a flight by itself (50 m/s), V the next view
 //   1 .. 5 the change begins at 200, 300, 500, 800, 1,200 m   B how wide it is   L trees and layer, trees alone, layer alone
 //   C the layer sharp (each pixel finds its crown by the rule) or soft (by its points)
 //   E trees at a forest's edges stay longer   X the layer in colours   H air   F12 a picture into debug/terrain   Esc
-//   NME_T=forest_test: the same views each way: pictures for the brightness, then what each costs
+//   TERRAIN_MODE=forest_test: the same views each way: pictures for the brightness, then what each costs
 package main
 
 import eng "../../engine"
@@ -46,13 +46,7 @@ forest_main :: proc(mode: string) {
 	a.samples = 4 if walking else 1
 	a.haze = 1
 	nw.init(
-		{
-			title = "NME forest test",
-			width = 1280,
-			height = 720,
-			fullscreen = walking,
-			vsync = walking,
-		},
+		{title = "Forest test", width = 1280, height = 720, fullscreen = walking, vsync = walking},
 	)
 	defer nw.shutdown()
 	l := &a.land
@@ -370,7 +364,7 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 	}
 	stand(spots[0], &eye, &yaw, &pitch)
 	last := time.tick_now()
-	auto, n := eng.env("NME_T_AUTO") != "", 0
+	auto, n := eng.env("TERRAIN_AUTO") != "", 0
 	eng.capture_mouse(true)
 	for nw.frame_begin(&a.frame) {
 		dt := min(f32(time.duration_seconds(time.tick_since(last))), 0.05)
@@ -500,7 +494,7 @@ forest_test :: proc(a: ^Live, spots: []View) {
 			forest_draw(a, v)
 			nw.frame_end(&a.frame)
 			eng.image_save(&a.frame, fmt.tprintf("debug/terrain/forest_%s_%s.png", v.name, t.name))
-			if eng.env("NME_T_SHORT") != "" do continue
+			if eng.env("TERRAIN_SHORT") != "" do continue
 			a.samples = 1
 			eng.pass_sums_clear(&sums)
 			for n in 0 ..< 200 {

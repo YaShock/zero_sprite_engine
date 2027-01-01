@@ -33,7 +33,7 @@ LIGHT_EDGE_LUX :: f32(1.0 / 3)
 // a torch of 73 cd 2.7, a candle 0.31
 FIRE_EDGE_LUX :: f32(10)
 LIGHT_RADIUS_MOST :: 30 // m
-light_radius_most: f32 = LIGHT_RADIUS_MOST // NME_LIGHT_RADIUS=<m> (tests: the lights cut back without changing the scene's level)
+light_radius_most: f32 = LIGHT_RADIUS_MOST // ZSE_WORLD_LIGHT_RADIUS=<m> (tests: the lights cut back without changing the scene's level)
 
 // A flame's strong light ends here (m)
 fire_radius :: proc(l: Light) -> f32 {return math.sqrt(l.fire_cd / FIRE_EDGE_LUX)}
@@ -455,7 +455,7 @@ lights_pack :: proc(w: ^World, t: f32, eye, forward: [3]f32, aspect: f32) -> (b:
 // surface LIGHT_FAINT_AT m from it would gain under LIGHT_FAINT_SHARE of the luminance the eye is
 // adapted to (the picture's meter), so under about a display level: by day the bonfire's 1.8 ms for
 // none. Back in at LIGHT_FAINT_BACK times that (no flicker as the meter moves). Its glowing
-// material stays. NME_LIGHT_SKIP=off: every light; =log: print each change and the share
+// material stays. ZSE_WORLD_LIGHT_SKIP=off: every light; =log: print each change and the share
 LIGHT_FAINT_AT :: 1.0
 LIGHT_FAINT_SHARE :: 0.005
 LIGHT_FAINT_BACK :: 1.5
@@ -465,7 +465,7 @@ faint_logs: int
 RADIANCE_CD :: 31830.989 // cd/m² a W/m²/sr (lib/eye.slang's)
 @(private)
 light_faint :: proc(w: ^World, l: ^Light) -> bool {
-	mode := eng.env("NME_LIGHT_SKIP")
+	mode := eng.env("ZSE_WORLD_LIGHT_SKIP")
 	faint_logs += 1
 	if mode == "off" do return false
 	la := math.pow(10, w.eye_push.adapt.x)

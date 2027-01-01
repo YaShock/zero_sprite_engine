@@ -1,6 +1,6 @@
 package main
 
-// NME_LOOKS=on (TOWN=<...> looks): the engine's looks in the world. The editor's shapes_3d look
+// TOWN_LOOKS=on (TOWN=<...> looks): the engine's looks in the world. The editor's shapes_3d look
 // (a twisted, perforated column with a ring melted onto it), sphere traced per pixel along the
 // rays of the world's camera, stands where three rays from the first view meet the world, its
 // center on the surface: the engine draws it over the world's picture (nw.LOOKS_LAYER), behind

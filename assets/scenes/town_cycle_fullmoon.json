@@ -1618,7 +1618,7 @@
 			0.37477
 		],
 		"off": true,
-		"note": "E3h: NME's sky; its phase from the angle to the sun (here full: 2 degrees, the least clear of the earth's shadow). off: not out until the F1 menu or NME_MOON=on brings it"
+		"note": "E3h: NME's sky; its phase from the angle to the sun (here full: 2 degrees, the least clear of the earth's shadow). off: not out until the F1 menu or ZSE_WORLD_MOON=on brings it"
 	},
 	"portals": [
 		{"params": "../objects/portal.json", "at": [-29.0, 0.0, -5.0], "yaw": 161.6, "to": "maze.json", "wide": 1.5}

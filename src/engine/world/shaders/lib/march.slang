@@ -8,7 +8,7 @@
 // brick the ray meets the brick's own shapes (those within a voxel of it, 1-2 on average)
 // exactly, as the check view meets all of them: exact hits, edges, normals and materials, thin
 // shapes (glass) kept. exact = false sphere-traces the brick's filtered samples instead
-// (NME_EXACT=off: what the samples alone show; later the soft effects' path).
+// (ZSE_WORLD_EXACT_SHAPES=off: what the samples alone show; later the soft effects' path).
 // Included after these globals:
 //   ConstantBuffer<Top> top; Buffer<uint2> cells; Sampler3D<float> field;
 //   uint tile_count(uint tile), tile_instance(uint tile, uint k): the camera's tile lists
@@ -21,7 +21,7 @@
 Shape list_shape(uint i) { return shape_read(list_shapes, i); }
 uint list_number(uint i) { return cells[i >> 1u][i & 1u]; } // the i-th entry of the cells' lists: a shape's number in its prototype
 
-// NME_STATS=clock (scene_march_clock.slang defines CLOCK): cycles per section, the warp's clock
+// ZSE_WORLD_STATS=clock (scene_march_clock.slang defines CLOCK): cycles per section, the warp's clock
 #ifdef CLOCK
 uint clk_now() { return clock2x32ARB().x; }
 #else
@@ -35,7 +35,7 @@ static const uint GLASS_CORE = 0xffffffffu; // scene/gpu.odin's: a pane's `core`
 static float2 g_glass_t = 1e30;
 uint glass_met(float t) { return (g_glass_t.x < t ? 1u : 0u) + (g_glass_t.y < t ? 1u : 0u); }
 
-// per-thread counts for NME_STATS (flags 8: the camera's rays, 16: the shadow rays)
+// per-thread counts for ZSE_WORLD_STATS (flags 8: the camera's rays, 16: the shadow rays)
 static uint stat_inst = 0, stat_cells = 0, stat_tests = 0;
 
 struct Hit {

@@ -1,8 +1,8 @@
 // FOREST.md, stage 2: a small pine wood, 30 x 30 m, close up, to judge the tree before anything is built on it, and what its twigs cost.
 // The tree is assets/objects/pine.json, grown by src/engine/world/gen/pine.odin; saved, it grows anew.
-//   odin run src/demos/wood (NME_W_TREE=under|birch|meadow|field|soft): the mouse looks, W A S D, Shift fast, F walk or fly, V the next view, T the sun's height, B the wood's size
+//   odin run src/demos/wood (WOOD_TREE=under|birch|meadow|field|soft): the mouse looks, W A S D, Shift fast, F walk or fly, V the next view, T the sun's height, B the wood's size
 //   1 twigs by formula, 2 twigs from the engine's picture of them   F12 a picture into debug/wood   Esc
-//   NME_W=test: the views both ways: pictures into debug/wood, then what each costs
+//   WOOD_MODE=test: the views both ways: pictures into debug/wood, then what each costs
 package main
 
 import eng "../../engine"
@@ -24,7 +24,7 @@ import "core:time"
 FULL :: [2]u32{2176, 1224} // 1440p at 85%
 FOCAL_UP :: f32(35.25) // half the view, up and down
 PLACE :: f32(5) // m (the forest's rule: shaders/terrain/forest.slang)
-RECIPES := []string{"assets/objects/pine.json"} // NME_W_TREE=birch: that one; under: pines and birches, and what grows under them
+RECIPES := []string{"assets/objects/pine.json"} // WOOD_TREE=birch: that one; under: pines and birches, and what grows under them
 UNDER := []string {
 	"assets/objects/pine.json",
 	"assets/objects/birch.json",
@@ -35,9 +35,9 @@ UNDER := []string {
 	"assets/objects/birch_young.json",
 }
 KINDS :: 8 // at most (wood.slang)
-GRASS := "assets/objects/grass.json" // (NME_W_GRASS: another file) NME_W_TREE=meadow: that, over the whole patch (M: the wood of `under` there instead)
+GRASS := "assets/objects/grass.json" // (WOOD_GRASS: another file) WOOD_TREE=meadow: that, over the whole patch (M: the wood of `under` there instead)
 MOST_BLADES := 1 << 18 // of either kind (wood.slang)
-MEADOWS := [2]string{"assets/objects/meadow.json", "assets/objects/meadow_soft.json"} // NME_W_TREE=field, soft
+MEADOWS := [2]string{"assets/objects/meadow.json", "assets/objects/meadow_soft.json"} // WOOD_TREE=field, soft
 MEADOW_SUN :: 8192
 MEADOW_CLOSE, MEADOW_ALL :: 1 << 20, 3 << 24 // blades (meadow.slang)
 TILE :: f32(6.4) // m, the piece that goes round (lib/meadow_tile.slang)
@@ -169,9 +169,9 @@ app: App
 
 main :: proc() {
 	a := &app
-	rising := eng.env("NME_W") == "rise"
-	test := eng.env("NME_W") == "test" || rising
-	if name := eng.env("NME_W_TREE"); name != "" {
+	rising := eng.env("WOOD_MODE") == "rise"
+	test := eng.env("WOOD_MODE") == "test" || rising
+	if name := eng.env("WOOD_TREE"); name != "" {
 		a.field = name == "meadow" || name == "whole" || name == "field" || name == "soft"
 		a.meadow = a.field
 		if name == "whole" do MOST_BLADES = 1 << 25
@@ -182,14 +182,12 @@ main :: proc() {
 		if name == "under" || a.field do RECIPES = UNDER
 		if name != "under" && !a.field do RECIPES = slice.clone([]string{fmt.aprintf("assets/objects/%s.json", name)})
 	}
-	if file := eng.env("NME_W_GRASS"); file != "" do GRASS = file
-	a.under = eng.env("NME_W_UNDER") != "off"
+	if file := eng.env("WOOD_GRASS"); file != "" do GRASS = file
+	a.under = eng.env("WOOD_UNDER") != "off"
 	a.size = FULL if test else {2560, 1440}
 	a.samples = 1 if test else 4
-	a.further, _ = strconv.parse_f32(eng.env("NME_W_FURTHER"))
-	nw.init(
-		{title = "NME pine wood", width = 1280, height = 720, fullscreen = !test, vsync = !test},
-	)
+	a.further, _ = strconv.parse_f32(eng.env("WOOD_FURTHER"))
+	nw.init({title = "Pine wood", width = 1280, height = 720, fullscreen = !test, vsync = !test})
 	defer nw.shutdown()
 	if data, err := os.read_entire_file(SCENE, context.allocator); err == nil do json.unmarshal(data, &a.air)
 	S := [2]u32{SHADOW, SHADOW}
@@ -368,7 +366,7 @@ main :: proc() {
 	}
 	if a.meadow_new {tile_create(a, pic, store); map_create(a, pic, store)}
 	a.side =
-		0 if eng.env("NME_W_SIDE") == "30" else 3 if eng.env("NME_W_TREE") == "whole" || a.meadow_new else 1
+		0 if eng.env("WOOD_SIDE") == "30" else 3 if eng.env("WOOD_TREE") == "whole" || a.meadow_new else 1
 	grass_read(a)
 	if !grow(a) do return
 	sun_set(a)
@@ -1151,7 +1149,7 @@ walk :: proc(a: ^App) {
 	stamp := newest()
 	last, looked := time.tick_now(), time.tick_now()
 	was: [4][3]f32
-	auto, n := eng.env("NME_W_AUTO") != "", 0
+	auto, n := eng.env("WOOD_AUTO") != "", 0
 	compared := a.soft == 1 // G: from the map, every blade of it, the grass of the hills
 	eng.capture_mouse(true)
 	for {
@@ -1254,16 +1252,16 @@ sun_due, wood_due: bool
 
 // Up from the edge of the patch, all of it in the picture: pictures, blades drawn, what each costs
 rise :: proc(a: ^App) {
-	into := strings.clone(eng.env("NME_W_INTO") if eng.env("NME_W_INTO") != "" else "debug/wood")
-	if film := eng.env("NME_W_FILM"); film != "" { 	// x, up, ahead cm a frame, from so high: 24 frames of four samples
+	into := strings.clone(eng.env("WOOD_INTO") if eng.env("WOOD_INTO") != "" else "debug/wood")
+	if film := eng.env("WOOD_FILM"); film != "" { 	// x, up, ahead cm a frame, from so high: 24 frames of four samples
 		n: [4]f32
 		for part, i in strings.split(film, ",", context.temp_allocator) do if i < 4 do n[i], _ = strconv.parse_f32(part)
 		v := rise_view(a, n.w)
-		if eng.env("NME_W_DOWN") != "" do v.eye.z, v.forward = 0, linalg.normalize([3]f32{0, -1, 0.01}) // a top-down game
-		if one := eng.env("NME_W_SUN");
+		if eng.env("WOOD_DOWN") != "" do v.eye.z, v.forward = 0, linalg.normalize([3]f32{0, -1, 0.01}) // a top-down game
+		if one := eng.env("WOOD_SUN");
 		   one != "" {a.sun = clamp(int(one[0]) - 48, 0, len(SUNS) - 1); sun_set(a)}
 		a.grass_way, a.samples =
-			.Meadow if eng.env("NME_W_WAY") == "Meadow" else .Map if eng.env("NME_W_WAY") == "Map" else .Tile,
+			.Meadow if eng.env("WOOD_WAY") == "Meadow" else .Map if eng.env("WOOD_WAY") == "Map" else .Tile,
 			4
 		ahead := linalg.normalize([3]f32{v.forward.x, 0, v.forward.z})
 		for k in 0 ..< 45 {
@@ -1277,7 +1275,7 @@ rise :: proc(a: ^App) {
 		return
 	}
 	for high in ([?]f32{0, 1.6, 4, 10, 25, 50, 100, 200}) do for way in Grass_Way { 	// 0: standing in the middle
-		if a.meadow_new != (way == .Map || way == .Tile || way == .Meadow) || eng.env("NME_W_WAY") != "" && eng.env("NME_W_WAY") != fmt.tprint(way) || a.meadow_new && high != 1.6 && high != 10 && high != 25 && high != 100 do continue
+		if a.meadow_new != (way == .Map || way == .Tile || way == .Meadow) || eng.env("WOOD_WAY") != "" && eng.env("WOOD_WAY") != fmt.tprint(way) || a.meadow_new && high != 1.6 && high != 10 && high != 25 && high != 100 do continue
 		if way == .Whole_Bent && high != 1.6 && high != 25 do continue
 		a.grass_way = way
 		v := rise_view(a, high)
@@ -1314,10 +1312,10 @@ rise :: proc(a: ^App) {
 
 measure :: proc(a: ^App) {
 	os.make_directory_all("debug/wood")
-	into := strings.clone(eng.env("NME_W_INTO") if eng.env("NME_W_INTO") != "" else "debug/wood") // (the frames below empty what eng.env gives)
+	into := strings.clone(eng.env("WOOD_INTO") if eng.env("WOOD_INTO") != "" else "debug/wood") // (the frames below empty what eng.env gives)
 	defer delete(into)
 	meadow := a.meadow
-	if film := eng.env("NME_W_FILM"); film != "" { 	// so many cm to the right, ahead a frame: 16 frames of the first view
+	if film := eng.env("WOOD_FILM"); film != "" { 	// so many cm to the right, ahead a frame: 16 frames of the first view
 		step: [2]f32
 		if k := strings.index(film, ",");
 		   k >
@@ -1351,7 +1349,7 @@ measure :: proc(a: ^App) {
 		draw(a, v)
 		nw.frame_end(&a.frame)
 		eng.image_save(&a.frame, fmt.tprintf("%s/%s_%s.png", into, v.name, ("wood" if formula else "meadow") if meadow else ("formula" if formula else "picture")))
-		if eng.env("NME_W_SHORT") != "" do continue
+		if eng.env("WOOD_SHORT") != "" do continue
 		a.samples = 1
 		sums: eng.PassSums
 		defer delete(sums.passes)

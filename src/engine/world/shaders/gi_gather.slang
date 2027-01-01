@@ -4,7 +4,7 @@
 // surface with three products, no ray rebuilt); scene_shade reads it back by depth
 // and normal. 2026-12-19 (the user, options 1 and 5 of the GI review): the surface cells' light
 // there (lib/gi_cells.slang: the 4 cells round it, blended), times scene_ao (the darkening finer
-// than the cells); or the check (NME_GI_REF) or the night's sky light (NME_NIGHT_AO).
+// than the cells); or the check (ZSE_WORLD_GI_REFERENCE) or the night's sky light (ZSE_WORLD_NIGHT_AO).
 #include "lib/halves.slang"
 #include "lib/gi_common.slang"
 [[vk::binding(19, 0)]] RWStructuredBuffer<uint4> gather_raw;
@@ -32,7 +32,7 @@ float3 room_fires_direct(float3 x, float3 n) {
     return now > 0.0 ? sum * (mean / now / 3.14159265) : 0.0;
 }
 
-// E3g: the light at P as it is, to check the cells against (NME_GI_REF=<rays>): n rays from the
+// E3g: the light at P as it is, to check the cells against (ZSE_WORLD_GI_REFERENCE=<rays>): n rays from the
 // surface, cosine-weighted, each shaded as the cells' rays are (gi_trace: sun, the cells' bounce,
 // lights, sky); their mean is the cosine-weighted mean radiance, pbr_sh's form.
 float3 gi_reference(float3 P, float3 N, uint n, uint2 px) {
@@ -76,7 +76,7 @@ void main(uint3 id: SV_DispatchThreadID) {
 #endif
     if (pixel_surface(px, P, N, t) && ((p.counts.z & 1024u) == 0u || in_room(P + N * 0.02))) { // (1024: the room alone, by night)
         float3 e;
-        if (gi.ao.z > 0.0) e = gi_reference(P, N, uint(gi.ao.z), id.xy); // E3g: the check (NME_GI_REF)
+        if (gi.ao.z > 0.0) e = gi_reference(P, N, uint(gi.ao.z), id.xy); // E3g: the check (ZSE_WORLD_GI_REFERENCE)
         else if (gi.ao.w > 0.5) e = pbr_sh(N, 0) * sky_open(P, N);    // E3j: the night's: the open sky's light, occluded
         else {
             gc_mode = 2u; // (the cells seen)

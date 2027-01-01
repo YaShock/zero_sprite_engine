@@ -67,7 +67,7 @@ Far_Row :: struct #packed {
 	lo, hi:                               [4]f32,
 }
 
-// The far pictures on or off, live (NME_PICTURES=off at the start; the town menu). The first time they are made, or read from the store
+// The far pictures on or off, live (ZSE_WORLD_PICTURES=off at the start; the town menu). The first time they are made, or read from the store
 pictures_set :: proc(w: ^World, on: bool) {
 	p := &w.pictures
 	p.on = on && w.raster && w.faces_pass.pipeline != 0

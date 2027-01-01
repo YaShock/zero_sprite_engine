@@ -67,7 +67,7 @@ land_open :: proc(w: ^World) {
 	from := time.tick_now()
 	a.recipe = w.s.file.ground.land
 	append(&a.edits, ..w.s.land_edits)
-	a.shades = eng.env("NME_SHADOW") != "off" && eng.env("NME_LAND_SHADOW") != "off"
+	a.shades = eng.env("ZSE_WORLD_SHADOW") != "off" && eng.env("ZSE_WORLD_LAND_SHADOW") != "off"
 	a.skies = true
 	land_sun(w)
 	land_valleys(w)

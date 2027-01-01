@@ -12,7 +12,7 @@ Phase 4 (the duplicate settings) is done, decision 8 as recommended. The window'
 
 Phase 5 (the documents) is done, decision 9 as recommended: NME's documents are in `docs/history/nme/`, and with them the courtyard's development log, which was `assets/scenes/README.md`. `docs/ARCHITECTURE.md` describes the packages as they are and the order they import each other in.
 
-Phase 6 (renaming the remaining `NME_*` settings) is next, and the last.
+Phase 6 (renaming the remaining `NME_*` settings) is done, and with it the plan. All 126 have the prefix of what reads them, 12 a clearer name besides (`NME_WM` is `ZSE_WORLD_NIGHT_STEP`); `docs/history/nme/README.md` lists them, old and new. `NME_EYE` only changed its prefix: its values (`agx`, `camera`) say what it does, and `world.odin`'s header explains it. The programs' windows and reports are named without NME ("Town", "Pine wood").
 
 ## What is wrong now
 

@@ -58,7 +58,7 @@ Bricks :: struct {
 Distances :: enum {
 	None,
 	Lit, // the GI's and AO's grids
-	All, // soft shadows, and the marches on the samples (NME_EXACT=off)
+	All, // soft shadows, and the marches on the samples (ZSE_WORLD_EXACT_SHAPES=off)
 }
 
 // pad (S2b, soft shadows): every point of an empty cell lies at least this far from any surface

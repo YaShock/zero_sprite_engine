@@ -70,9 +70,9 @@ device_request :: proc(physical: vk.PhysicalDevice, r: ^eng.DeviceRequest) {
 	r.features.fragmentStoresAndAtomics = has.fragmentStoresAndAtomics // (a fire's smoke marks its pixels for the upscaler; without it none is drawn)
 	r.features.samplerAnisotropy = has.samplerAnisotropy // (without it slanted grass is softer)
 	if eng.device_has(physical, vk.EXT_MEMORY_BUDGET_EXTENSION_NAME) do append(&r.extensions, vk.EXT_MEMORY_BUDGET_EXTENSION_NAME)
-	// NME_SHADER_STATS=on: the driver's statistics of each compute program (registers etc.)
-	r.statistics = eng.env("NME_SHADER_STATS") == "on"
-	// NME_STATS=clock: shaders may read the warp's clock (VK_KHR_shader_clock)
+	// ZSE_WORLD_SHADER_STATS=on: the driver's statistics of each compute program (registers etc.)
+	r.statistics = eng.env("ZSE_WORLD_SHADER_STATS") == "on"
+	// ZSE_WORLD_STATS=clock: shaders may read the warp's clock (VK_KHR_shader_clock)
 	@(static) fclk: vk.PhysicalDeviceShaderClockFeaturesKHR
 	if shader_clock() {
 		fclk = {
@@ -85,8 +85,8 @@ device_request :: proc(physical: vk.PhysicalDevice, r: ^eng.DeviceRequest) {
 	}
 }
 
-// NME_STATS=clock: what each pixel's march took on the GPU (scene_march_clock)
-shader_clock :: proc() -> bool {return eng.env("NME_STATS") == "clock"}
+// ZSE_WORLD_STATS=clock: what each pixel's march took on the GPU (scene_march_clock)
+shader_clock :: proc() -> bool {return eng.env("ZSE_WORLD_STATS") == "clock"}
 
 // Whether programs that draw may write images too
 fragment_writes :: proc() -> bool {

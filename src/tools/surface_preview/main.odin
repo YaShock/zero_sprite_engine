@@ -9,12 +9,13 @@
 // Keys: 1..4 one panel alone, 0 the four; F12 saves the frame as debug/preview/<n>.png.
 //
 //   odin run src/tools/surface_preview
-//   NME_SURFACE=<file>   the parameters (default assets/surfaces/setts.json)
-//   NME_SCENE=<file>     the sun, sky, tone mapper and base material (default assets/scenes/town_same.json)
-//   NME_MATERIAL=<name>  the scene's material the surface sits on (default: the ground's)
-//   NME_PANEL=1..4       start with one panel alone
+//   PREVIEW_SURFACE=<file>     the parameters (default assets/surfaces/setts.json)
+//   PREVIEW_SCENE=<file>       the sun, sky, tone mapper and base material (default
+//                              assets/scenes/town_same.json)
+//   PREVIEW_MATERIAL=<name>    the scene's material the surface sits on (default: the ground's)
+//   PREVIEW_PANEL=1..4         start with one panel alone
 //   ZSE_WORLD_SHOT=<png>       save after ZSE_WORLD_SHOT_FRAMES frames (default 30) and quit
-//   ZSE_SIZE=1600x900    window size, and the engine's other settings (src/engine/settings.odin)
+//   ZSE_SIZE=1600x900          window size, and the engine's other settings (src/engine/settings.odin)
 package main
 
 import eng "../../engine"
@@ -120,13 +121,13 @@ base_material :: proc(m: scene.Material, params: surface.Setts_Params) -> [2][4]
 }
 
 main :: proc() {
-	scene_path := eng.env("NME_SCENE")
+	scene_path := eng.env("PREVIEW_SCENE")
 	if scene_path == "" do scene_path = "assets/scenes/town_same.json"
-	params_path := eng.env("NME_SURFACE")
+	params_path := eng.env("PREVIEW_SURFACE")
 	if params_path == "" do params_path = "assets/surfaces/setts.json"
 	s, sok := scene.load(scene_path)
 	if !sok do return
-	mat_name := eng.env("NME_MATERIAL")
+	mat_name := eng.env("PREVIEW_MATERIAL")
 	if mat_name == "" do mat_name = s.file.ground.material
 	m, mok := s.file.materials[mat_name]
 	if !mok {
@@ -134,7 +135,7 @@ main :: proc() {
 		return
 	}
 
-	nw.init({title = "NME surface preview", width = 1600, height = 900, vsync = true})
+	nw.init({title = "Surface preview", width = 1600, height = 900, vsync = true})
 	defer nw.shutdown()
 
 	sky := new(shade.Sky_Map)
@@ -200,7 +201,7 @@ main :: proc() {
 	)
 
 	mode: u32 = 0
-	if v, vok := strconv.parse_int(eng.env("NME_PANEL")); vok && v >= 1 && v <= 4 do mode = u32(v)
+	if v, vok := strconv.parse_int(eng.env("PREVIEW_PANEL")); vok && v >= 1 && v <= 4 do mode = u32(v)
 	saved := 0
 	last_check := time.now()
 	for n := 0; nw.frame_begin(&frame); n += 1 {

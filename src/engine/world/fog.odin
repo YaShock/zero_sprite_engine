@@ -30,19 +30,19 @@ FOG_MIST_ON :: 0.98
 // shade, FOG_RAYS and FOG_SHADE, removed the day they were made: every light by the same model)
 FOG_DISC_WHITE :: 5.0 // where a light starts to be shown as white (of mid grey 0.18)
 // The near grid (fog_grid.slang; fog.glsl has its cells): the sun's rays, the houses' shadows and the
-// fires' and lamps' glow in the air. NME_FOG_GRID=off: the closed form alone
+// fires' and lamps' glow in the air. ZSE_WORLD_FOG_GRID=off: the closed form alone
 FOG_NX :: 128
 FOG_NY :: 72
 FOG_NZ :: 32
 FOG_GRID_REACH :: 100 // m
 FOG_LIGHT_N :: 64 // each way: a light's map (shaders/lib/light_map.slang), for its glow's shadows
 
-// NME_FOG=<haze visibility>,<haze height>,<mist visibility>,<mist height> (metres; 0: none, or the
+// ZSE_WORLD_FOG=<haze visibility>,<haze height>,<mist visibility>,<mist height> (metres; 0: none, or the
 // default height) in place of the file's
 @(private)
 fog_open :: proc(w: ^World) {
 	f := &w.s.file.fog
-	if e := eng.env("NME_FOG"); e != "" && !w.linked {
+	if e := eng.env("ZSE_WORLD_FOG"); e != "" && !w.linked {
 		v: [4]f32
 		for part, i in strings.split(e, ",", context.temp_allocator) do if i < 4 do v[i], _ = strconv.parse_f32(part)
 		f.haze_visibility, f.haze_height, f.mist_visibility, f.mist_height = v[0], v[1], v[2], v[3]
@@ -226,7 +226,7 @@ fog_update :: proc(w: ^World, lb: ^Light_Block) {
 			1.5 * (1 - FOG_MIST_ON * FOG_MIST_G),
 		}
 	}
-	if w.gi_built && eng.env("NME_SKY") != "off" do w.gi.block.gains.y = w.fog_sky // (the GI's rays that meet the sky)
+	if w.gi_built && eng.env("ZSE_WORLD_SKY") != "off" do w.gi.block.gains.y = w.fog_sky // (the GI's rays that meet the sky)
 }
 
 // The sky's light on level ground (pbr_sh straight up, luminance)

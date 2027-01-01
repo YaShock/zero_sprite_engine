@@ -216,7 +216,7 @@ File :: struct {
 	moon:                struct {
 		// E3h: towards the moon (none: no moon); its phase from its angle to the sun
 		to_moon: [3]f32,
-		off:     bool, // not out until it is switched on (NME_MOON=on, the menu)
+		off:     bool, // not out until it is switched on (ZSE_WORLD_MOON=on, the menu)
 	},
 	tonemap:             string, // filmic or linear
 	// E3f: the air (src/engine/world/shade/atmosphere.odin): NME's sky, the sun's colour and strength from it
@@ -483,7 +483,7 @@ load :: proc(path: string) -> (s: Scene, ok: bool) {
 	// the shape's own, so the sun lists, tile lists and AO lists pick it alone); no bricks (30
 	// boxes had taken 359 MB of them at 4 cm, and the rays walked their empty cells)
 	world.traced, world.lit = len(world.shapes), len(world.shapes)
-	world.exact = os.get_env("NME_WORLD", context.temp_allocator) != "bricks" // NME_WORLD=bricks: S0-S3's bricked world, one instance
+	world.exact = os.get_env("ZSE_WORLD_OBJECTS", context.temp_allocator) != "bricks" // ZSE_WORLD_OBJECTS=bricks: S0-S3's bricked world, one instance
 	// E1: each exact shape is kept about its own middle and its instance placed there, so moving an
 	// object (world.move) means the same for the file's boxes as for those a program adds
 	middles := make([][3]f32, len(world.shapes), context.temp_allocator)
@@ -860,7 +860,7 @@ onto_land :: proc(s: ^Scene) {
 // how many the shadow rays meet (all but fine) and the GI's and AO's: only the walls, roofs and panes
 // (E3b, 2026-12-12: the 1,121 fitted pieces had cost the dusk town's 6° sun 1 ms of GI rays; no
 // further from Cycles at dusk, the day's look 0.4-1.4 levels brighter on average).
-// NME_TRACE=all: every ray meets every shape; NME_TRACE_GI=all|pieces: the GI's and AO's rays meet
+// ZSE_WORLD_TRACED_PIECES=all: every ray meets every shape; ZSE_WORLD_TRACED_PIECES_GI=all|pieces: the GI's and AO's rays meet
 // every shape the shadow's do, or the pieces too but not relief or fine (before E3b).
 @(private)
 // Which shapes the bounce light and the lamps indoors must meet too: a post or a stone standing into a
@@ -884,8 +884,8 @@ trace_order :: proc(
 ) -> (
 	traced, lit, bold: int,
 ) {
-	if os.get_env("NME_TRACE", context.temp_allocator) == "all" do return len(shapes), len(shapes), len(shapes)
-	gi := os.get_env("NME_TRACE_GI", context.temp_allocator)
+	if os.get_env("ZSE_WORLD_TRACED_PIECES", context.temp_allocator) == "all" do return len(shapes), len(shapes), len(shapes)
+	gi := os.get_env("ZSE_WORLD_TRACED_PIECES_GI", context.temp_allocator)
 	groups: [4][dynamic]sh.Shape
 	for &g in groups do g = make([dynamic]sh.Shape, 0, len(shapes), context.temp_allocator)
 	for shape, i in shapes {

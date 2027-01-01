@@ -1,5 +1,5 @@
 # A flight through the basalt maze at eye height (2026-12-25), 5 m/s after 5 s of standing: start, passages, first camp, passages, second camp, passages.
-# seconds, the eye (x y z), the way it looks (fly.odin; NME_FLY). Made to time it against ZSE's maze.
+# seconds, the eye (x y z), the way it looks (fly.odin; TOWN_FLY). Made to time it against ZSE's maze.
 0.00 29.620 1.60 -32.786 -0.9850 -0.060 -0.1725
 5.00 29.620 1.60 -32.786 -0.9850 -0.060 -0.1725
 5.05 29.478 1.60 -32.829 -0.9883 -0.060 -0.1528

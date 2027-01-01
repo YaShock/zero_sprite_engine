@@ -4,8 +4,8 @@ package main
 // fracture.py has the definition): the wall made breakable; with `live` each hit lands at its
 // time in the walk's loop and its cells fly off as debris (the file's debris note gives their start
 // velocity and spin, the same numbers ZSE and Godot use), and the loop starting over mends the wall
-// and clears the pieces. Without `live` (or NME_DESTRUCTION=static) all hits land at the start and
-// nothing flies (rung 6a). NME_DEBRIS=off: the holes without pieces. NME_DESTRUCTION=off: none.
+// and clears the pieces. Without `live` (or TOWN_DESTRUCTION=static) all hits land at the start and
+// nothing flies (rung 6a). TOWN_DEBRIS=off: the holes without pieces. TOWN_DESTRUCTION=off: none.
 
 import eng "../../engine"
 import nw "../../engine/world"
@@ -30,7 +30,7 @@ Destruction :: struct {
 
 destruction_start :: proc(d: ^Destruction, w: ^nw.World) {
 	f := w.s.file.destruction
-	if f.wall == "" || eng.env("NME_DESTRUCTION") == "off" do return
+	if f.wall == "" || eng.env("TOWN_DESTRUCTION") == "off" do return
 	id := nw.find(w, f.wall)
 	if id == nw.NO_ID {
 		fmt.eprintfln("destruction: no box %q", f.wall)
@@ -39,8 +39,8 @@ destruction_start :: proc(d: ^Destruction, w: ^nw.World) {
 	d.b = nw.breakable(w, id, f.cell, f.layers, f.jitter, f.seed, f.core)
 	if d.b < 0 do return
 	d.on = true
-	d.live = f.live && eng.env("NME_DESTRUCTION") != "static"
-	d.debris = d.live && eng.env("NME_DEBRIS") != "off"
+	d.live = f.live && eng.env("TOWN_DESTRUCTION") != "static"
+	d.debris = d.live && eng.env("TOWN_DEBRIS") != "off"
 	d.core = w.breakables[d.b].core
 	if !d.live {
 		removed := make([dynamic]int, context.temp_allocator)

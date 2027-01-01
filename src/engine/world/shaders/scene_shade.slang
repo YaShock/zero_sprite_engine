@@ -17,7 +17,7 @@ struct Push {
     float4 right;
     float4 up;
     float4 sun;
-    uint4 counts;     // instances, ground material, flags (8, 16: NME_STATS views), atlas layers
+    uint4 counts;     // instances, ground material, flags (8, 16: ZSE_WORLD_STATS views), atlas layers
     float4 ground;    // half size x, z, voxel
 };
 [[vk::push_constant]] ConstantBuffer<Push> p;
@@ -268,7 +268,7 @@ float3 gi_read(uint2 px, float3 to, float3 n, float dist) {
 [numthreads(8, 8, 1)]
 void main(uint3 id: SV_DispatchThreadID, uint3 block: SV_GroupID, uint k: SV_GroupIndex) {
     float2 size = p.size_time.xy;
-    if ((p.counts.z & 16u) != 0u) return; // NME_STATS=shadow: scene_shadow drew the frame (the whole dispatch)
+    if ((p.counts.z & 16u) != 0u) return; // ZSE_WORLD_STATS=shadow: scene_shadow drew the frame (the whole dispatch)
     float y = all(float2(id.xy) < size) ? shade_pixel(id, size) : 0.0;
     // the eye's map: the block's mean, a wave at a time, then the group's few waves
     float w = WaveActiveSum(y);
@@ -310,7 +310,7 @@ float shade_pixel(uint3 id, float2 size) {
     float2 uv = (2.0 * (float2(id.xy) + 0.5) - size) / size.y;
     float3 d = normalize(p.forward.xyz * p.forward.w + p.right.xyz * uv.x - p.up.xyz * uv.y);
     uint4 v = vis[id.y * uint(size.x) + id.x];
-    if ((p.counts.z & 8u) != 0u) { // NME_STATS=camera: instances, cells, shape tests as red, green, blue
+    if ((p.counts.z & 8u) != 0u) { // ZSE_WORLD_STATS=camera: instances, cells, shape tests as red, green, blue
         frame_image[id.xy] = float4(float3(v.w & 255u, (v.w >> 8) & 255u, (v.w >> 16) & 255u) / 255.0, 1.0);
         return 0.0;
     }

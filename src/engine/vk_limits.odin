@@ -148,7 +148,7 @@ take_memory :: proc(
 	)
 	if r == .ERROR_OUT_OF_DEVICE_MEMORY || r == .ERROR_OUT_OF_HOST_MEMORY {
 		gpu_refuse(
-			"%s has no room for another %.0f MB (%.0f of the GPU's %.0f are taken). A smaller window or a smaller drawn size (NME_SCALE) needs less.",
+			"%s has no room for another %.0f MB (%.0f of the GPU's %.0f are taken). A smaller window or a smaller drawn size (ZSE_WORLD_SCALE) needs less.",
 			"the GPU" if own else "the computer's memory",
 			f64(size) / 1e6,
 			f64(gpu_memory.now) / 1e6,

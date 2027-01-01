@@ -4,12 +4,12 @@
 //   C  the ground as triangles: C1 every stored point in the nearest ring, every second one further out (the one taken); C2 every
 //      second everywhere; C4 every fourth
 //
-//   odin run src/demos/terrain      build and time all (NME_T=time)
-//   NME_T=holes                     50 random views about each place, against the exact search
-//   NME_T=check                     against the slow exact search, at half size
-//   NME_T=shots                     a picture of each view and way in debug/terrain
-//   NME_T=calm                      how much the picture flickers at a run, against a clean one of the same moment
-//   NME_T_VIEW=<name>  NME_T_WAY=<A, B, C1, C2, C4>  only these
+//   odin run src/demos/terrain      build and time all (TERRAIN_MODE=time)
+//   TERRAIN_MODE=holes               50 random views about each place, against the exact search
+//   TERRAIN_MODE=check               against the slow exact search, at half size
+//   TERRAIN_MODE=shots               a picture of each view and way in debug/terrain
+//   TERRAIN_MODE=calm                how much the picture flickers at a run, against a clean one of the same moment
+//   TERRAIN_VIEW=<name>  TERRAIN_WAY=<A, B, C1, C2, C4>  only these
 package main
 
 import eng "../../engine"
@@ -71,7 +71,7 @@ times: struct {
 
 main :: proc() {
 	a := &app
-	mode := strings.clone(eng.env("NME_T") if eng.env("NME_T") != "" else "time") // (the temporary store is emptied after each view)
+	mode := strings.clone(eng.env("TERRAIN_MODE") if eng.env("TERRAIN_MODE") != "" else "time") // (the temporary store is emptied after each view)
 	if mode == "walk" ||
 	   mode == "change" ||
 	   mode == "moving" ||
@@ -88,7 +88,7 @@ main :: proc() {
 	a.size = {1088, 612} if mode == "check" else {544, 306} if mode == "holes" else FULL
 	nw.init(
 		{
-			title = "NME terrain test",
+			title = "Terrain test",
 			width = 1280,
 			height = 720,
 			fullscreen = mode == "time",
@@ -100,7 +100,7 @@ main :: proc() {
 	a.rings = RINGS
 	os.make_directory_all("debug/terrain")
 	for v in views() {
-		if only := eng.env("NME_T_VIEW"); only != "" && only != v.name do continue
+		if only := eng.env("TERRAIN_VIEW"); only != "" && only != v.name do continue
 		ground_load(a, {v.eye.x, v.eye.z})
 		view := v
 		view.eye = view.eye - {a.ground.centre.x, 0, a.ground.centre.y}
@@ -126,7 +126,7 @@ main :: proc() {
 TILE :: 32 // way C's squares a tile's side (grid.slang); the lid's: 8
 
 wanted :: proc(w: Way) -> bool {
-	only := eng.env("NME_T_WAY")
+	only := eng.env("TERRAIN_WAY")
 	return only == "" || only == w.name
 }
 
@@ -394,7 +394,7 @@ counted :: proc(a: ^App) -> (n: [16]u32) {
 
 timing :: proc(a: ^App, v: View) {
 	for w in WAYS do if wanted(w) {
-		for rings in ([]int{7, 5, 3} if eng.env("NME_T_RINGS") == "on" else []int{7}) {
+		for rings in ([]int{7, 5, 3} if eng.env("TERRAIN_RINGS") == "on" else []int{7}) {
 			a.rings = rings
 			steps := ""
 			if w.step == 0 {

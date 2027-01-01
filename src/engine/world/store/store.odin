@@ -1,6 +1,6 @@
 // A store on the disk of what takes long to make (WORLD_IN_PIECES.md, 4.6): each thing kept under the hash of all it was made from, so
 // what changed is made again by itself and never found under its old name. It only saves time: without it, or with a broken file in
-// it, everything is made as before, and deleting the folder does no harm. NME_STORE=off: neither read nor written; NME_STORE=<MB>:
+// it, everything is made as before, and deleting the folder does no harm. ZSE_WORLD_STORE=off: neither read nor written; ZSE_WORLD_STORE=<MB>:
 // how much it may hold (512); what was used longest ago goes first.
 package store
 
@@ -34,7 +34,7 @@ key_of :: proc(made_from: []byte) -> u128 {
 
 @(private = "file")
 room :: proc() -> int { 	// bytes; 0: off
-	v := eng.env("NME_STORE")
+	v := eng.env("ZSE_WORLD_STORE")
 	if v == "off" do return 0
 	return (strconv.parse_int(v) or_else MOST) * 1_000_000
 }

@@ -11,8 +11,8 @@
 // And what turns with the steering (a joint's `steers`): its bar, the hands on it and the head after it (goblins.odin).
 //
 //   rotors_only(w, object): what follows is for that object alone (several in a scene: the one flown)
-//   steer(w, -1 .. 1): to the left, to the right, eased;   NME_STEER=<-1..1>: held there
-//   rotors_run(w, 1), (w, 0): speed up, slow down;   NME_ROTORS=<0..1>: held at that share of the full speed (shots); =run: started at once
+//   steer(w, -1 .. 1): to the left, to the right, eased;   TOWN_STEER=<-1..1>: held there
+//   rotors_run(w, 1), (w, 0): speed up, slow down;   TOWN_ROTORS=<0..1>: held at that share of the full speed (shots); =run: started at once
 package main
 
 import eng "../../engine"
@@ -44,7 +44,7 @@ Rotors :: struct {
 	at:             []Rotor, // the scene's, in its order
 	only:           Maybe(nw.Id), // the object whose rotors and steering these are (nil: every one)
 	throttle:       f32, // what they speed up or slow down to
-	held:           f32, // NME_ROTORS (-1: not)
+	held:           f32, // TOWN_ROTORS (-1: not)
 	last:           f32, // the clock, the last frame's
 	steer, steered: f32, // where the steering is to be, and is
 	rested:         bool, // they stand, and the shadows know
@@ -91,11 +91,11 @@ rotors_open :: proc(w: ^nw.World) {
 	r.held, r.last = -1, -1
 	if len(w.s.rotors) == 0 do return
 	r.at = make([]Rotor, len(w.s.rotors))
-	if v := eng.env("NME_STEER"); v != "" {
+	if v := eng.env("TOWN_STEER"); v != "" {
 		steer(w, strconv.parse_f32(v) or_else 0)
 		r.steered = r.steer
 	}
-	if v := eng.env("NME_ROTORS"); v == "run" do r.throttle = 1
+	if v := eng.env("TOWN_ROTORS"); v == "run" do r.throttle = 1
 	else if v != "" do r.held = clamp(strconv.parse_f32(v) or_else 0, 0, 1)
 	for k in w.s.rotors do nw.solid(w, nw.Id(k.part), false)
 	if !nw.fragment_writes() || w.hdr.image == 0 do return // (then the real ones turn at any speed)

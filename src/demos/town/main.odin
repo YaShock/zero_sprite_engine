@@ -10,61 +10,73 @@
 //         levers, the moon, stats, moving boxes, next view, back to the walk; the mouse is the menu's
 //         while it is open; 2026-12-18, it replaced F2-F5); F12 a debug shot (debug/town-<time>.png and
 //         .txt: what was seen, the menu's values, and the command that draws it again); Esc quits
-//   NME_SCENE=<file>     another scene file
-//   NME_VIEW=<name>      stand at one of the file's views (else walk the file's loop)
-//   ZSE_WORLD_SHOTS=<dir>      save every view of the file as <dir>/<name>.png and quit
+//   TOWN_SCENE=<file>              another scene file
+//   TOWN_VIEW=<name>               stand at one of the file's views (else walk the file's loop)
+//   ZSE_WORLD_SHOTS=<dir>          save every view of the file as <dir>/<name>.png and quit
 //   the engine's settings (src/engine/settings.odin) work here too:
 //   ZSE_SIZE=1600x900, ZSE_FULLSCREEN=on, ZSE_MONITOR, ZSE_VSYNC=on, ZSE_KEYS, ZSE_FIXED_DT, ...
-//   NME_WALK=on          start on foot (F); ahead: walking straight on (scripts)
-//   NME_AUTO=on          start in G's flight by itself (over a land); up, down: with W or S held (scripts)
-//   ZSE_KEYS=W@100-200,x3@50-80  these keys and mouse moves instead of the real ones, by frame (src/engine/input.odin; with ZSE_WORLD_SHOT too)
-//   NME_FLY=<file>       fly along the file's path, round and round (fly.odin); NME_FLY_LOG=<file.csv>: each frame's
-//                        second and milliseconds (with ZSE_WORLD_PROFILE_SECONDS: ZSE_PROFILE_SECONDS without playing by itself)
-//   NME_WAY_LOG=<file.csv>  each frame's eye, where it looks (degrees), and the gyrocopter's place, heading, speed, height, state, the real second
-//   NME_DEMO=boxes       start with the moving boxes (E1: boxes added and moved every frame)
-//   NME_FOV=<deg>        the view up and down, instead of the file's (70.53, 103 across): 27.97 (47.8 across)
-//                        is true to life on a 32 inch 16:9 screen seen from 80 cm, full screen
-//   NME_CAMERA=ex,ey,ez,fx,fy,fz  stand at e looking along f;  NME_TIME=<s>  the clock held there
-//   ZSE_FIXED_DT=<s>     the clock advances this much a frame (repeatable runs:
-//                        0.016667, as Godot's --fixed-fps 60)
-//   NME_DESTRUCTION=off|static, NME_DEBRIS=off  the file's breakable wall (E2, destruction.odin)
-//   ZSE_WORLD_SHOT=<file.png>  save one frame (after ZSE_WORLD_SHOT_FRAMES, 150 with GI) and quit (F12's repro)
-//   ZSE_WORLD_SHOT_COUNT=<n>   with it: that many frames one after another, as <file>_0001.bmp and on
-//   ZSE_WORLD_SHOT_EVERY=<n>   and only every nth of them
-//   NME_TEXT=off|on      the stats (default on, off for benchmarks and shots)
-//   NME_RENDER=exact     the S0b check view instead of the bricks
-//   NME_VOXEL=0.04       the bricks' voxel (metres)
-//   NME_SHADOW=off       no sun shadow (the camera's rays alone); NME_LAND_SHADOW=off: none from the hills alone
-//   NME_SOFT=on          a soft sun shadow if the file's sun has a size (S2b, parked: 0.4% of the
-//                        pixels for 2-5 ms; the hard shadow is the default)
-//   NME_FOG=2000,60,80,1.2  haze and mist (2026-12-22): how far one sees in the haze, its height, the
-//                        same for the mist (metres; 0: none), instead of the file's "fog"
-//   NME_FOG_GRID=off     the closed form alone: no sun rays, shadows or fire glow in the mist
-//   NME_PICTURES=off     far houses are drawn from all their shapes, not from the engine's pictures of them (world/pictures.odin)
-//   NME_UNSEEN=off       shapes outside the view or behind others are drawn too (world/unseen.odin; always: skipped in small scenes too)
-//   NME_UPSCALE=off|fsr|stretch  E5: the scene drawn smaller (NME_SCALE=0.667 of the frame's width) and built up
-//                        (without it: fsr at 0.85, the town's default since 2026-12-23)
-//                        over the frames, or stretched; NME_SHARPNESS=0..1; the F1 menu has all three
-//   NME_GI=off           no global illumination (on when the file's global_illumination is enabled;
-//                        its light replaces the open sky's; 2026-12-19: surface probes and a world
-//                        cache, the probe grid removed; NME_GI_CHECKER=off every surface probe every
-//                        frame), NME_GI_BOUNCE=<x>
-//   NME_SURFACE=off      the ground flat in its surface's mean colour (S3: a material's "surface", e.g.
-//                        assets/surfaces/setts.json, drawn per pixel by scene_shade)
-//   NME_TONEMAP=linear   instead of the file's tone mapper (for comparing with Cycles)
-//   NME_SUN=off, NME_SKY=off  the sun or the sky lights nothing (as ZSE's COURTYARD_SUN, _SKY)
-//   NME_EXACT=off        march the bricks' samples alone (no exact shapes in brick cells)
-//   NME_STATS=camera|shadow  per pixel: instances entered, cells visited, shapes met (R, G, B)
-//   NME_PRIMARY=march   the camera's rays marched through the bricks (instance_tiles + scene_march)
-//                       instead of the default: the shapes' box faces drawn, each met exactly per
-//                       fragment (raster/outline.slang + scene_resolve)
-//   NME_STATS=clock      with ZSE_WORLD_SHOTS: the march's cycles per warp by section (VK_KHR_shader_clock)
-//   NME_WORLD=bricks     the file's boxes and props through bricks, one instance (S0-S3; since E0 each
-//                        is an exact instance without bricks)
-//   NME_TRACE=all, NME_TRACE_GI=all|core  which house pieces the traced passes meet (README, traced versions)
-//   NME_SHADER_STATS=on  print the driver's statistics of each program (registers)
+//   TOWN_WALK=on                   start on foot (F); ahead: walking straight on (scripts)
+//   TOWN_AUTO=on                   start in G's flight by itself (over a land); up, down: with W or S held
+//                                  (scripts)
+//   ZSE_KEYS=W@100-200,x3@50-80    these keys and mouse moves instead of the real ones, by frame
+//                                  (src/engine/input.odin; with ZSE_WORLD_SHOT too)
+//   TOWN_FLY=<file>                fly along the file's path, round and round (fly.odin);
+//                                  TOWN_FLY_LOG=<file.csv>: each frame's second and milliseconds (with
+//                                  ZSE_WORLD_PROFILE_SECONDS: ZSE_PROFILE_SECONDS without playing by itself)
+//   TOWN_WAY_LOG=<file.csv>        each frame's eye, where it looks (degrees), and the gyrocopter's place,
+//                                  heading, speed, height, state, the real second
+//   TOWN_DEMO=boxes                start with the moving boxes (E1: boxes added and moved every frame)
+//   ZSE_WORLD_FOV=<deg>            the view up and down, instead of the file's (70.53, 103 across): 27.97
+//                                  (47.8 across) is true to life on a 32 inch 16:9 screen seen from 80 cm,
+//                                  full screen
+//   TOWN_CAMERA=ex,ey,ez,fx,fy,fz  stand at e looking along f;  TOWN_TIME=<s>  the clock held there
+//   ZSE_FIXED_DT=<s>               the clock advances this much a frame (repeatable runs: 0.016667, as
+//                                  Godot's --fixed-fps 60)
+//   TOWN_DESTRUCTION=off|static, TOWN_DEBRIS=off  the file's breakable wall (E2, destruction.odin)
+//   ZSE_WORLD_SHOT=<file.png>      save one frame (after ZSE_WORLD_SHOT_FRAMES, 150 with GI) and quit (F12's
+//                                  repro)
+//   ZSE_WORLD_SHOT_COUNT=<n>       with it: that many frames one after another, as <file>_0001.bmp and on
+//   ZSE_WORLD_SHOT_EVERY=<n>       and only every nth of them
+//   TOWN_TEXT=off|on               the stats (default on, off for benchmarks and shots)
+//   ZSE_WORLD_RENDER=exact         the S0b check view instead of the bricks
+//   ZSE_WORLD_VOXEL=0.04           the bricks' voxel (metres)
+//   ZSE_WORLD_SHADOW=off           no sun shadow (the camera's rays alone); ZSE_WORLD_LAND_SHADOW=off: none
+//                                  from the hills alone
+//   ZSE_WORLD_SOFT_SHADOW=on       a soft sun shadow if the file's sun has a size (S2b, parked: 0.4% of the
+//                                  pixels for 2-5 ms; the hard shadow is the default)
+//   ZSE_WORLD_FOG=2000,60,80,1.2   haze and mist (2026-12-22): how far one sees in the haze, its height, the
+//                                  same for the mist (metres; 0: none), instead of the file's "fog"
+//   ZSE_WORLD_FOG_GRID=off         the closed form alone: no sun rays, shadows or fire glow in the mist
+//   ZSE_WORLD_PICTURES=off         far houses are drawn from all their shapes, not from the engine's pictures
+//                                  of them (world/pictures.odin)
+//   ZSE_WORLD_UNSEEN=off           shapes outside the view or behind others are drawn too (world/unseen.odin;
+//                                  always: skipped in small scenes too)
+//   ZSE_WORLD_UPSCALE=off|fsr|stretch  E5: the scene drawn smaller (ZSE_WORLD_SCALE=0.667 of the frame's
+//                                  width) and built up (without it: fsr at 0.85, the town's default since
+//                                  2026-12-23) over the frames, or stretched; ZSE_WORLD_SHARPNESS=0..1; the
+//                                  F1 menu has all three
+//   ZSE_WORLD_GI=off               no global illumination (on when the file's global_illumination is enabled;
+//                                  its light replaces the open sky's; 2026-12-19: surface probes and a world
+//                                  cache, the probe grid removed), ZSE_WORLD_GI_BOUNCE=<x>
+//   ZSE_WORLD_GROUND_SURFACE=off   the ground flat in its surface's mean colour (S3: a material's "surface",
+//                                  e.g. assets/surfaces/setts.json, drawn per pixel by scene_shade)
+//   ZSE_WORLD_TONEMAP=linear       instead of the file's tone mapper (for comparing with Cycles)
+//   ZSE_WORLD_SUN=off, ZSE_WORLD_SKY=off  the sun or the sky lights nothing
+//   ZSE_WORLD_EXACT_SHAPES=off     march the bricks' samples alone (no exact shapes in brick cells)
+//   ZSE_WORLD_STATS=camera|shadow  per pixel: instances entered, cells visited, shapes met (R, G, B)
+//   ZSE_WORLD_PRIMARY=march        the camera's rays marched through the bricks (instance_tiles +
+//                                  scene_march) instead of the default: the shapes' box faces drawn, each met
+//                                  exactly per fragment (raster/outline.slang + scene_resolve)
+//   ZSE_WORLD_STATS=clock          with ZSE_WORLD_SHOTS: the march's cycles per warp by section
+//                                  (VK_KHR_shader_clock)
+//   ZSE_WORLD_OBJECTS=bricks       the file's boxes and props through bricks, one instance (S0-S3; since E0
+//                                  each is an exact instance without bricks)
+//   ZSE_WORLD_TRACED_PIECES=all, ZSE_WORLD_TRACED_PIECES_GI=all|core  which house pieces the
+//                                  traced passes meet
+//   ZSE_WORLD_SHADER_STATS=on      print the driver's statistics of each program (registers)
 //   the scene file's "look" is read again while running when the file changes (E3k)
-//   NME_MENU=open        with ZSE_WORLD_SHOT: the settings menu drawn in the shot (NME_MENU_STEP=<lever>,<step>: one set)
+//   TOWN_MENU=open                 with ZSE_WORLD_SHOT: the settings menu drawn in the shot
+//                                  (TOWN_MENU_STEP=<lever>,<step>: one set)
 package main
 
 import eng "../../engine"
@@ -82,14 +94,14 @@ import "core:time"
 
 main :: proc() {
 	town_presets() // TOWN=<words> (presets.odin): NME's run_town.bat
-	path := eng.env("NME_SCENE")
+	path := eng.env("TOWN_SCENE")
 	if path == "" do path = "assets/scenes/town.json"
-	nw.init({title = "NME town", width = 1280, height = 720})
+	nw.init({title = "Town", width = 1280, height = 720})
 	defer nw.shutdown()
 
 	wd := new(nw.World) // the world drawn
-	hour: Maybe(bool) // NME_DAY=on|off: by day or by night, whatever the file's hour (N)
-	switch eng.env("NME_DAY") {
+	hour: Maybe(bool) // TOWN_DAY=on|off: by day or by night, whatever the file's hour (N)
+	switch eng.env("TOWN_DAY") {
 	case "on":
 		hour = true
 	case "off":
@@ -101,15 +113,15 @@ main :: proc() {
 	append(&worlds, wd)
 	defer for o in worlds do nw.close(o)
 	// 2026-12-23 (the user): anti-aliased over the frames, drawn at 85% (E5)
-	if eng.env("NME_UPSCALE") == "" {
+	if eng.env("ZSE_WORLD_UPSCALE") == "" {
 		wd.up.mode = .Temporal
-		if eng.env("NME_SCALE") == "" do wd.scale = 0.85
+		if eng.env("ZSE_WORLD_SCALE") == "" do wd.scale = 0.85
 	}
 	s := &wd.s
 	frame := &wd.frame
 
 	shots_dir := eng.env("ZSE_WORLD_SHOTS")
-	view_name := eng.env("NME_VIEW")
+	view_name := eng.env("TOWN_VIEW")
 	// shots: frames drawn at each view before saving it (GI's probes settle over ~100 frames)
 	per_shot := 150 if wd.gi_on else 40 if wd.up.mode == .Temporal else 4 // (the upscaler builds its picture over ~20)
 	if v, vok := strconv.parse_int(eng.env("ZSE_WORLD_SHOT_FRAMES")); vok && v > 0 do per_shot = v
@@ -135,29 +147,29 @@ main :: proc() {
 		}
 		nw.resume(wd)
 	}
-	cam, has_cam := parse_floats(eng.env("NME_CAMERA"), 6)
+	cam, has_cam := parse_floats(eng.env("TOWN_CAMERA"), 6)
 	flight: Flight
-	flying := eng.env("NME_FLY") != ""
-	if flying && !flight_load(&flight, eng.env("NME_FLY")) {
-		fmt.eprintln("cannot read the flight", eng.env("NME_FLY"))
+	flying := eng.env("TOWN_FLY") != ""
+	if flying && !flight_load(&flight, eng.env("TOWN_FLY")) {
+		fmt.eprintln("cannot read the flight", eng.env("TOWN_FLY"))
 		return
 	}
-	defer flight_end(&flight, eng.env("NME_FLY_LOG"))
-	throw, has_throw := parse_floats(eng.env("NME_THROW"), 6) // NME_THROW=<eye>,<forward>: a fireball thrown at NME_THROW_AT s, and each NME_THROW_EVERY s after (scripts)
-	throw_every, _ := strconv.parse_f32(eng.env("NME_THROW_EVERY"))
-	throw_at, _ := strconv.parse_f32(eng.env("NME_THROW_AT"))
-	held_t, has_t := strconv.parse_f32(eng.env("NME_TIME"))
-	f12_at := -1 // NME_F12_AT=<frame>: F12 pressed at that frame (scripts testing the debug shot)
-	if v, vok := strconv.parse_int(eng.env("NME_F12_AT")); vok do f12_at = v
-	n_at := -1 // NME_N_AT=<frame>: N (day or night) pressed at that frame (scripts)
-	if v, vok := strconv.parse_int(eng.env("NME_N_AT")); vok do n_at = v
-	f4_at := -1 // NME_F4_AT=<frame>: F4 (the moon off/on) pressed at that frame (scripts)
-	if v, vok := strconv.parse_int(eng.env("NME_F4_AT")); vok do f4_at = v
-	crater: [4]f32 // NME_CRATER_AT=<frame>,<x>,<z>,<rim's radius>: on a land, at that frame (scripts)
-	for v, i in strings.split(eng.env("NME_CRATER_AT"), ",", context.temp_allocator) do if x, vok := strconv.parse_f32(v); vok && i < 4 do crater[i] = x
+	defer flight_end(&flight, eng.env("TOWN_FLY_LOG"))
+	throw, has_throw := parse_floats(eng.env("TOWN_THROW"), 6) // TOWN_THROW=<eye>,<forward>: a fireball thrown at TOWN_THROW_AT s, and each TOWN_THROW_EVERY s after (scripts)
+	throw_every, _ := strconv.parse_f32(eng.env("TOWN_THROW_EVERY"))
+	throw_at, _ := strconv.parse_f32(eng.env("TOWN_THROW_AT"))
+	held_t, has_t := strconv.parse_f32(eng.env("TOWN_TIME"))
+	f12_at := -1 // TOWN_F12_AT=<frame>: F12 pressed at that frame (scripts testing the debug shot)
+	if v, vok := strconv.parse_int(eng.env("TOWN_F12_AT")); vok do f12_at = v
+	n_at := -1 // TOWN_N_AT=<frame>: N (day or night) pressed at that frame (scripts)
+	if v, vok := strconv.parse_int(eng.env("TOWN_N_AT")); vok do n_at = v
+	f4_at := -1 // TOWN_F4_AT=<frame>: F4 (the moon off/on) pressed at that frame (scripts)
+	if v, vok := strconv.parse_int(eng.env("TOWN_F4_AT")); vok do f4_at = v
+	crater: [4]f32 // TOWN_CRATER_AT=<frame>,<x>,<z>,<rim's radius>: on a land, at that frame (scripts)
+	for v, i in strings.split(eng.env("TOWN_CRATER_AT"), ",", context.temp_allocator) do if x, vok := strconv.parse_f32(v); vok && i < 4 do crater[i] = x
 	message: string // after F12: where the shot went, for a few seconds
 	message_until: f64
-	text_on := interactive && eng.env("NME_TEXT") != "off" || eng.env("NME_TEXT") == "on"
+	text_on := interactive && eng.env("TOWN_TEXT") != "off" || eng.env("TOWN_TEXT") == "on"
 	text := eng.add_text_grid(nw.TEXT_LAYER)
 	defer eng.remove_text_grid(&text)
 	said := eng.add_text_grid(nw.TEXT_LAYER, SAID_COLS, 1, SAID_SCALE) // the gyrocopter's line (ride.odin)
@@ -167,29 +179,29 @@ main :: proc() {
 	defer menu_destroy(&menu)
 	view_label := view_name
 	demo: Demo
-	if eng.env("NME_DEMO") == "boxes" do demo_start(&demo, wd)
+	if eng.env("TOWN_DEMO") == "boxes" do demo_start(&demo, wd)
 	defer delete(demo.boxes)
 	ruin: Destruction
 	destruction_start(&ruin, wd)
 
 	free: Free_Camera
-	foot: On_Foot // E8: walking (F, or NME_WALK=on)
+	foot: On_Foot // E8: walking (F, or TOWN_WALK=on)
 	ride: Ride // aboard the gyrocopter (ride.odin: E, near it)
-	way: strings.Builder // NME_WAY_LOG
-	way_log := eng.env("NME_WAY_LOG")
+	way: strings.Builder // TOWN_WAY_LOG
+	way_log := eng.env("TOWN_WAY_LOG")
 	defer if way_log != "" do _ = os.write_entire_file(way_log, way.buf[:])
 	sounds := new(Sounds) // (its thread reads it: it stays in its place)
 	if interactive && !eng.autoplay() do sounds_open(sounds) // (benchmarks play silent)
 	defer eng.close_sound()
-	if eng.env("NME_WALK") != "" do foot.wanted = true
-	auto_wanted := eng.env("NME_AUTO") != ""
+	if eng.env("TOWN_WALK") != "" do foot.wanted = true
+	auto_wanted := eng.env("TOWN_AUTO") != ""
 	view_at := -1 // F5: the file's view the free camera was last put at
 	live: nw.Watch // E8: the scene's files, taken over when they are saved (E3k: at first its look alone)
 	if interactive do nw.watch_start(wd, &live)
 	reload_problem: string // on screen until the file is right again
 	defer delete(reload_problem)
-	reload_at := -1 // NME_RELOAD_AT=<frames>: reloaded each so many frames (scripts)
-	if v, vok := strconv.parse_int(eng.env("NME_RELOAD_AT")); vok && v > 0 do reload_at = v
+	reload_at := -1 // TOWN_RELOAD_AT=<frames>: reloaded each so many frames (scripts)
+	if v, vok := strconv.parse_int(eng.env("TOWN_RELOAD_AT")); vok && v > 0 do reload_at = v
 	defer if eng.filming() do fmt.println(eng.stop_film()) // (R; before the worlds' pictures go)
 	last_t: f32
 	cpu_ms: f32
@@ -231,8 +243,8 @@ main :: proc() {
 		t := eng.time()
 		dt := t - last_t
 		last_t = t
-		if flying && eng.env("NME_FLY_LOG") != "" do fmt.sbprintfln(&flight.log, "%.4f,%.4f", t, dt * 1000)
-		if has_t do t = held_t // NME_TIME: the clock held (the free camera still moves)
+		if flying && eng.env("TOWN_FLY_LOG") != "" do fmt.sbprintfln(&flight.log, "%.4f,%.4f", t, dt * 1000)
+		if has_t do t = held_t // TOWN_TIME: the clock held (the free camera still moves)
 		eye, forward: [3]f32
 		shot_view := ""
 		if shots_dir != "" {
@@ -392,7 +404,7 @@ main :: proc() {
 			has_throw = throw_every > 0
 			fireball_throw(wd, {throw[0], throw[1], throw[2]}, {throw[3], throw[4], throw[5]})
 		}
-		if n == 0 && eng.env("NME_LOOKS") == "on" do looks_place(wd, eye, forward)
+		if n == 0 && eng.env("TOWN_LOOKS") == "on" do looks_place(wd, eye, forward)
 		fireballs_frame(wd, t)
 		nw.draw(wd, eye, forward, t)
 		if y := &ride.y; way_log != "" do fmt.sbprintfln(&way, "%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.5f", n + 1, eye.x, eye.y, eye.z, math.to_degrees(math.atan2(forward.x, -forward.z)), math.to_degrees(math.asin(clamp(forward.y, -1, 1))), y.at.x, y.at.y, y.at.z, y.yaw, y.speed, y.high, int(y.state) if y.on else -1, eng.get_time())
@@ -408,7 +420,7 @@ main :: proc() {
 				&text,
 				0,
 				fmt.tprintf(
-					"NME  %.0f fps   frame %.2f ms   GPU %.2f ms   %dx%d",
+					"Town  %.0f fps   frame %.2f ms   GPU %.2f ms   %dx%d",
 					fps,
 					cpu_ms,
 					eng.passes_ms(),
@@ -467,11 +479,11 @@ main :: proc() {
 		if !snap && eng.filming() do eng.text_grid_line(&text, 7, fmt.tprintf("REC %.1f s   R: stop", eng.film_seconds()))
 		if !snap && reload_problem != "" do eng.text_grid_line(&text, 6, fmt.tprintf("NOT RELOADED: %s", reload_problem))
 		if !snap && message != "" && eng.get_time() < message_until do eng.text_grid_line(&text, 5, message)
-		if !interactive && eng.env("NME_MENU") == "open" { 	// the menu drawn in a scripted shot (its look checked)
+		if !interactive && eng.env("TOWN_MENU") == "open" { 	// the menu drawn in a scripted shot (its look checked)
 			menu.open = true
-			if n == 0 { 	// NME_MENU_STEP=<lever number>,<step>: one lever set (checks its relight)
-				if eng.env("NME_MENU_GI") == "on" do nw.gi_set(wd, true) // (the menu's GI switch, for a check)
-				if ms, mok := parse_floats(eng.env("NME_MENU_STEP"), 2); mok && int(ms[0]) >= 0 && int(ms[0]) < len(Lever_Id) do lever_set(&menu, wd, Lever_Id(int(ms[0])), int(ms[1]))
+			if n == 0 { 	// TOWN_MENU_STEP=<lever number>,<step>: one lever set (checks its relight)
+				if eng.env("TOWN_MENU_GI") == "on" do nw.gi_set(wd, true) // (the menu's GI switch, for a check)
+				if ms, mok := parse_floats(eng.env("TOWN_MENU_STEP"), 2); mok && int(ms[0]) >= 0 && int(ms[0]) < len(Lever_Id) do lever_set(&menu, wd, Lever_Id(int(ms[0])), int(ms[1]))
 			}
 			menu_frame(&menu, wd, frame, text_on, len(demo.boxes) > 0, view_label)
 		}
@@ -535,7 +547,7 @@ main :: proc() {
 // ---------------------------------------------------------------- debug shots
 
 // F12: saves the frame just drawn as debug/town-<UTC time>.png and, beside it, a .txt with what was seen
-// and a command that draws the same view again (NME_CAMERA, NME_TIME, NME_DEMO, ZSE_WORLD_SHOT). Returns the
+// and a command that draws the same view again (TOWN_CAMERA, TOWN_TIME, TOWN_DEMO, ZSE_WORLD_SHOT). Returns the
 // line to show on screen.
 debug_shot :: proc(
 	w: ^nw.World,
@@ -566,7 +578,7 @@ debug_shot :: proc(
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintfln(
 		&b,
-		"NME town debug shot, %04d-%02d-%02d %02d:%02d:%02d UTC",
+		"Town debug shot, %04d-%02d-%02d %02d:%02d:%02d UTC",
 		y,
 		int(mo),
 		d,
@@ -597,15 +609,15 @@ debug_shot :: proc(
 	vars := make([dynamic][2]string, context.temp_allocator)
 	append(
 		&vars,
-		[2]string{"NME_SCENE", scene_path},
+		[2]string{"TOWN_SCENE", scene_path},
 		[2]string{"ZSE_SIZE", size},
-		[2]string{"NME_CAMERA", camera},
+		[2]string{"TOWN_CAMERA", camera},
 	)
-	append(&vars, [2]string{"NME_TIME", fmt.tprintf("%.3f", t)})
-	if fov := eng.env("NME_FOV"); fov != "" do append(&vars, [2]string{"NME_FOV", fov})
-	if boxes do append(&vars, [2]string{"NME_DEMO", "boxes"})
-	append(&vars, [2]string{"NME_DAY", "on" if nw.is_day(w) else "off"})
-	if w.s.file.moon.to_moon != {} do append(&vars, [2]string{"NME_MOON", "off" if w.moon_off else "on"})
+	append(&vars, [2]string{"TOWN_TIME", fmt.tprintf("%.3f", t)})
+	if fov := eng.env("ZSE_WORLD_FOV"); fov != "" do append(&vars, [2]string{"ZSE_WORLD_FOV", fov})
+	if boxes do append(&vars, [2]string{"TOWN_DEMO", "boxes"})
+	append(&vars, [2]string{"TOWN_DAY", "on" if nw.is_day(w) else "off"})
+	if w.s.file.moon.to_moon != {} do append(&vars, [2]string{"ZSE_WORLD_MOON", "off" if w.moon_off else "on"})
 	append(&vars, [2]string{"ZSE_WORLD_SHOT", fmt.tprintf("%s-repro.png", name)})
 	when ODIN_OS == .Windows {
 		fmt.sbprintln(&b, "draw it again (PowerShell):")
@@ -753,7 +765,7 @@ auto_frame :: proc(c: ^Free_Camera, w: ^nw.World, dt: f32) -> ([3]f32, [3]f32) {
 	y, p := math.to_radians(c.yaw), math.to_radians(c.pitch)
 	way, side := [2]f32{math.sin(y), -math.cos(y)}, [2]f32{math.cos(y), math.sin(y)}
 	climb, aside: f32
-	test := eng.env("NME_AUTO")
+	test := eng.env("TOWN_AUTO")
 	if eng.key_down(.W) || test == "up" do climb += AUTO_CLIMB
 	if eng.key_down(.S) || test == "down" do climb -= AUTO_CLIMB
 	if eng.key_down(.D) do aside += 1
@@ -778,7 +790,7 @@ auto_frame :: proc(c: ^Free_Camera, w: ^nw.World, dt: f32) -> ([3]f32, [3]f32) {
 	a.base += a.base_v * dt
 
 	c.eye.y = max(a.base + a.high, nw.ground_height(w, c.eye.xz) + 1.5)
-	if eng.env("NME_AUTO_LOG") != "" do fmt.eprintfln("AF %.4f %.2f %.2f %.2f", dt, c.eye.y, c.eye.y - nw.ground_height(w, c.eye.xz), linalg.length(a.flow))
+	if eng.env("TOWN_AUTO_LOG") != "" do fmt.eprintfln("AF %.4f %.2f %.2f %.2f", dt, c.eye.y, c.eye.y - nw.ground_height(w, c.eye.xz), linalg.length(a.flow))
 	return c.eye, {math.sin(y) * math.cos(p), math.sin(p), -math.cos(y) * math.cos(p)}
 }
 
@@ -787,7 +799,7 @@ auto_frame :: proc(c: ^Free_Camera, w: ^nw.World, dt: f32) -> ([3]f32, [3]f32) {
 // E8 (2026-12-24): the walker (walker.odin) with the keys and the mouse
 On_Foot :: struct {
 	on:     bool,
-	wanted: bool, // from the first frame (NME_WALK=on)
+	wanted: bool, // from the first frame (TOWN_WALK=on)
 	k:      Walker,
 }
 
@@ -821,7 +833,7 @@ foot_switch :: proc(
 foot_frame :: proc(f: ^On_Foot, w: ^nw.World, dt: f32, playing: bool) -> (eye, forward: [3]f32) {
 	ahead, right: f32
 	run := false
-	if eng.env("NME_WALK") == "ahead" do ahead = 1 // (scripts: straight on)
+	if eng.env("TOWN_WALK") == "ahead" do ahead = 1 // (scripts: straight on)
 	if playing {
 		eng.capture_mouse(true)
 		m, p := look_moved(dt), eng.gamepad()
