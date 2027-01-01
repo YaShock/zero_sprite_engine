@@ -29,6 +29,7 @@ ShadercResult :: distinct rawptr
 ShadercKind :: enum c.int {
 	Vertex   = 0,
 	Fragment = 1,
+	Compute  = 2,
 }
 
 @(private)
@@ -109,13 +110,17 @@ compile_spirv :: proc(source: string, kind: ShadercKind) -> (spirv: []u32, err: 
 			return ([^]u32)(raw_data(data))[:len(data) / 4], "", true
 		}
 	}
-	name: cstring = "look.vert" if kind == .Vertex else "look.frag"
+	names := [ShadercKind]cstring {
+		.Vertex   = "look.vert",
+		.Fragment = "look.frag",
+		.Compute  = "engine.comp",
+	}
 	result := shaderc_compile_into_spv(
 		shaderc.compiler,
 		raw_data(source),
 		len(source),
 		kind,
-		name,
+		names[kind],
 		"main",
 		shaderc.options,
 	)

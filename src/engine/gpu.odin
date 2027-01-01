@@ -45,7 +45,9 @@ check_glsl_library :: proc() -> (ok: bool, log: string) {
 			return
 		}
 	}
-	return true, ""
+	// Compiled only once a film is made
+	_, log, ok = compile_spirv(FILM_SHADER, .Compute)
+	return
 }
 
 // Writes RGBA pixels as an opaque PNG; `bottom_up` rows (GL's) are flipped

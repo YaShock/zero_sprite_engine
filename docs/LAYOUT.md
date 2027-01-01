@@ -2,11 +2,11 @@
 
 Merging NME (`docs/3D_TRANSITION.md`, "Merging NME") moved its code into this repository mostly as it was. The 3D world renderer is now a second engine beside the first one: `src/world`, its own engine layer `src/world/gpu`, and the code and data it shared with its demos in `src/shared`. This document describes a layout in which the world is part of the engine again, lists what has to change to get there, and the decisions to make first.
 
-**Progress.** Phase 1 (moving the files) is done, with the recommended options of the decisions it depends on (1, 2, 4 and 5). Until phase 3, the world's engine layer stays a package, `src/engine/world/gpu`, and the sound generators are `src/engine/world/sound`. "Now" below is the layout before phase 1.
+**Progress.** Phase 1 (moving the files) is done, with the recommended options of the decisions it depends on (1, 2, 4 and 5). Until phase 3, the world's engine layer stays a package, `src/engine/world/gpu`. "Now" below is the layout before phase 1.
 
 Phase 2 (the game parts out of the world) is done too: decision 7 as recommended, and of decision 6 debris and the breakable wall stay while the goblins and rotors went to town behind hooks (`src/engine/world/hooks.odin`). Three parts turned out to belong to the world: drawing the fireballs (`flying_fires.odin`; town throws and flies them), `park` and `resume` for several open worlds (`park.odin`), and the rotors' shader (`shaders/raster/rotor.slang`, as every shader is found there). Placing a scene file's goblins, rotors and portals stays in `world/scene`, which reads the file.
 
-Phase 3 (`world/gpu` into the engine) has begun: images, buffers, compute and raster programs, their timestamps and the GPU's limits are the engine's (`vk_resources.odin`, `vk_compute.odin`, `vk_raster.odin`, `vk_limits.odin`), without the `^Gpu` argument, and the world imports the engine as `eng`. So are its frames: the picture's copy (`show_picture`), the clock (`eng.time`, `set_fixed_step`, `skip_time`), the passes' times, saving images, and the report, which took over what `usage*.odin` read; `pace.odin` was dropped. Input and text are the engine's as well: controllers and scripted input (`input.odin`; `ZSE_KEYS`, with `NME_KEYS` another name for it), the captured mouse (`window.odin`), and lines of text (`text_grid.odin`). What is left of `world/gpu` is imported as `gpu`: `card.odin` (what the world needs of a GPU), `frame.odin` (`frame_begin` and `frame_end`, thin over the engine's), `gpu.odin`, `record*.odin`, `sound.odin`, `store.odin`, `pack.odin`, `shaders.odin` and `usage.odin` (the report's `disk` row).
+Phase 3 (`world/gpu` into the engine) has begun: images, buffers, compute and raster programs, their timestamps and the GPU's limits are the engine's (`vk_resources.odin`, `vk_compute.odin`, `vk_raster.odin`, `vk_limits.odin`), without the `^Gpu` argument, and the world imports the engine as `eng`. So are its frames: the picture's copy (`show_picture`), the clock (`eng.time`, `set_fixed_step`, `skip_time`), the passes' times, saving images, and the report, which took over what `usage*.odin` read; `pace.odin` was dropped. Input and text are the engine's as well: controllers and scripted input (`input.odin`; `ZSE_KEYS`, with `NME_KEYS` another name for it), the captured mouse (`window.odin`), and lines of text (`text_grid.odin`). Sound and films came next: `sound.odin` and `film.odin` (not `record.odin`, as the engine's records are something else), and the sound generators stay a package of their own, `src/engine/sound`, since their names (`noise`, `pass`, `Frame`) would mean little among the engine's. What is left of `world/gpu` is imported as `gpu`: `card.odin` (what the world needs of a GPU), `frame.odin` (`frame_begin` and `frame_end`, thin over the engine's), `gpu.odin`, `store.odin`, `pack.odin`, `shaders.odin` and `usage.odin` (the report's `disk` row).
 
 ## What is wrong now
 
@@ -25,6 +25,7 @@ src/
                          recording, profiler, Vulkan, layers, looks' drawing, and the
                          images, buffers and compute programs the world records
     vfx/                 the look language (fx), as now
+    sound/               building blocks for sounds from formulas
     surface/             face surfaces: their Odin and GLSL (vfx draws them, the world too)
     world/               package world: open, draw, lights, GI, fog, the eye, the upscaler,
                          far pictures, forest, grass, queries, debris
@@ -54,8 +55,8 @@ A game imports `eng` and `fx`, and `world` if it draws the 3D world. Tools that 
 
 Odin makes each folder a package and does not allow import cycles, which fixes the order:
 
-1. Leaves, importing nothing of the engine: `vfx`, `surface`, `shape`, `shade`, `effect`. `gen` imports only `shape` and `surface`.
-2. `engine` imports `vfx`. It reaches `surface` only through `#load` of its GLSL (`vfx/glsl.odin`), as now.
+1. Leaves, importing nothing of the engine: `vfx`, `sound`, `surface`, `shape`, `shade`, `effect`. `gen` imports only `shape` and `surface`.
+2. `engine` imports `vfx` and `sound`. It reaches `surface` only through `#load` of its GLSL (`vfx/glsl.odin`), as now.
 3. `world` and its subpackages import `engine` and the leaves. So the engine can't import the world: the engine's root package can't call `world.draw`, and the world stays a package a program opens, like `vfx` is a library a program builds looks with.
 4. Demos and tools import any of them.
 
@@ -74,7 +75,7 @@ Imports stay relative paths (`"../../engine/world"`). Collections would need a `
 | `src/shared/gen` | `src/engine/world/gen/` | |
 | `src/shared/effect/*.odin`, `*.glsl` | `src/engine/world/effect/` | its JSON to `assets/effects` |
 | `src/shared/shape` | `src/engine/world/shape/` | or into `gen`, see the decisions |
-| `src/shared/sound/*.odin` | `src/engine/sound.odin` | with `world/gpu/sound.odin` |
+| `src/shared/sound/*.odin` | `src/engine/sound/` | beside `world/gpu/sound.odin`, `src/engine/sound.odin` |
 | `src/world/walker.odin`, `gyro.odin`, `fireball.odin`, `portal.odin`, `sounds.odin` | `src/demos/town/` | nothing in `world.odin` calls them |
 | `src/world/goblins.odin`, `rotors.odin`, `debris.odin`, `breakable.odin` | stay in the world, or go to town | `world.draw` calls them: see the decisions |
 
@@ -90,7 +91,7 @@ Imports stay relative paths (`"../../engine/world"`). Collections would need a `
 | `card.odin` (limits, `NME_CARD`, `card_lacks`, `device_request`) | 226 | `vk_device.odin` and `DeviceHooks` |
 | `input.odin` (gamepad, cursor capture, `NME_KEYS`) | 180 | `window.odin` |
 | `text.odin` (lines of text as engine texts) | 112 | the engine's `add_text` |
-| `record*.odin` (films through ffmpeg) | 321 | `record.odin` in the engine |
+| `record*.odin` (films through ffmpeg) | 321 | `film.odin` in the engine |
 | `sound.odin` (miniaudio) | 112 | `sound.odin` in the engine |
 | `store.odin` (the disk store of houses and far pictures) | 121 | the world |
 | `pack.odin` (packing structs for the GPU) | 111 | the world, or the engine if looks can use it |

@@ -1,5 +1,5 @@
 // Sounds from formulas (2026-12-31; the user: "a sound shader"): no recordings. A sound is a few numbers in a JSON file and a
-// procedure that fills stereo frames from what the game says just then. No device and no files here (nme/src/engine/sound.odin plays).
+// procedure that fills stereo frames from what the game says just then. No device and no files here (src/engine/sound.odin plays).
 // Found by ear in SuperCollider first (nme/tools/sound), then written anew here from the usual formulas.
 // This file: the building blocks.
 package sound

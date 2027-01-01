@@ -62,6 +62,8 @@ init :: proc(g: ^Gpu, s: Settings) {
 	}
 	if v := env("NME_PROFILE_WARMUP"); v != "" do os.set_env("ZSE_PROFILE_WARMUP", v)
 	if v := env("NME_KEYS"); v != "" do os.set_env("ZSE_KEYS", v)
+	if v := env("NME_SOUND"); v != "" do os.set_env("ZSE_SOUND", v)
+	if v := env("NME_FFMPEG"); v != "" do os.set_env("ZSE_FFMPEG", v)
 	if env("NME_VALIDATE") == "on" do os.set_env("ZSE_VALIDATE", "on") // (the engine makes the device)
 	g.shader_clock = env("NME_STATS") == "clock"
 	made.stats, made.clock = env("NME_SHADER_STATS") == "on", g.shader_clock

@@ -1,10 +1,10 @@
-// What one hears of a world (2026-12-31): so far the gyrocopter's blades (src/engine/world/sound/flit.odin), from the rotors' own speed, so
+// What one hears of a world (2026-12-31): so far the gyrocopter's blades (src/engine/sound/flit.odin), from the rotors' own speed, so
 // they start, slow down and stop with those one sees. sounds_frame says once a frame what goes on; the sound's thread plays it.
 package main
 
+import eng "../../engine"
+import "../../engine/sound"
 import nw "../../engine/world"
-import "../../engine/world/gpu"
-import "../../engine/world/sound"
 import "core:encoding/json"
 import "core:fmt"
 import "core:math"
@@ -17,13 +17,12 @@ SOUND_FLIT :: "assets/sounds/flit.json"
 SOUND_NEAR :: f32(4.5) // m: as loud as aboard up to here, then by the distance
 
 Sounds :: struct {
-	out:    gpu.Sound,
 	lock:   sync.Mutex, // over `now` and `params`: a copy each
 	now:    sound.Flit_Now,
 	params: sound.Flit_Params,
 	flit:   sound.Flit, // the thread's own
 	film:   sound.Flit, // and a film's: by its clock, not by the loudspeakers'
-	off:    bool, // NME_SOUND=off
+	off:    bool, // ZSE_SOUND=off
 	w:      ^nw.World, // the machine last flown, heard till its rotors stand
 	body:   nw.Id,
 	speed:  f32,
@@ -35,11 +34,10 @@ Sounds :: struct {
 // `s` stays where it is from here on
 sounds_open :: proc(s: ^Sounds) {
 	s.body = nw.NO_ID
-	s.off = gpu.env("NME_SOUND") == "off"
+	s.off = eng.sound_off()
 	sounds_read(s)
-	gpu.sound_open(&s.out, sounds_fill, s)
+	eng.open_sound(sounds_fill, s)
 }
-sounds_close :: proc(s: ^Sounds) {gpu.sound_close(&s.out)}
 
 @(private = "file")
 sounds_fill :: proc(user: rawptr, out: [][2]f32) {
@@ -51,7 +49,7 @@ sounds_fill :: proc(user: rawptr, out: [][2]f32) {
 }
 
 // The next 1/60 s of a film's sound, after sounds_frame
-sounds_film :: proc(s: ^Sounds) -> (part: [gpu.RECORD_SOUND][2]f32) {
+sounds_film :: proc(s: ^Sounds) -> (part: [eng.FILM_SOUND][2]f32) {
 	sound.flit(&s.film, &s.params, s.now, part[:])
 	return
 }
@@ -115,5 +113,4 @@ sounds_frame :: proc(s: ^Sounds, w: ^nw.World, y: ^Gyro, eye, forward: [3]f32, d
 	sync.lock(&s.lock)
 	s.now = now
 	sync.unlock(&s.lock)
-	gpu.sound_frame(&s.out, dt)
 }

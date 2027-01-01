@@ -10,7 +10,58 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Move the world's input and text into the engine
+## Move the world's sound and films into the engine
+
+The fourth part of phase 3 of `docs/LAYOUT.md`.
+
+- **Sound is the engine's** (`sound.odin`): `eng.open_sound` plays what a program's procedure computes, in any game, and `ZSE_SOUND=off` or `ZSE_SOUND=<file.wav>` turns it off or writes it into a file (`NME_SOUND` is another name for it). The building blocks for sounds from formulas are the package `src/engine/sound`.
+- **Films are the engine's** (`film.odin`): `start_film`, `film_frame`, `film_sound` and `stop_film` film a picture a program's passes write. `begin_frame` paces the frames and `close_context` finishes the file, so a program doesn't have to. ffmpeg's path is `ZSE_FFMPEG` (or `NME_FFMPEG`). The shader that turns the picture into NV12 is GLSL compiled with the engine's others, not one of the world's Slang shaders. The engine's screen of looks can't be filmed yet.
+- **Fixed:** on Linux, a game was killed when ffmpeg ended in the middle of a film. Now the film is stopped and the game says so, as was meant.
+- `world/gpu` went from 1,500 lines to 1,060. Every game's binary grew by 0.7 MB, miniaudio, without a new library to load.
+- Checked against the old build: films with and without sound, two films in one run and a film cut off by quitting are identical byte for byte, and so is a WAV file of a flight with the gyrocopter. An ffmpeg that ends at once or halfway is reported and leaves no files behind. A small 2D game writes its sound into a file through `run` alone. Not heard: the sound from loudspeakers, which the code opens as before. Not tested: running on Windows.
+- Frames: of 17 frames of the demos and presets, 10 are identical; the other seven (AlgoGame, Light Room and town's street, bricks, column, sun and looks presets) vary between runs of either build. Eight scripted plays have identical positions, and seven of them identical last pictures (the eighth, `gyro`, varies between runs). The validation layers report as many messages as before. Every demo and tool type-checks, also for Windows; `editor --check` passes.
+- Performance: no change that can be told from noise. In some runs the GPU stays slow for the whole run, with either build, which makes up the differences below. Light Room's loss in the tables didn't hold over three more runs of each build: with the GPU slow it ran at 34.9 and 35.6 FPS old and at 34.2, 34.8 and 34.8 new, with it fast at 37.7, 37.7 and 38.7 old and at 35.2 and 39.2 new. Town ran twice more with each build and takes 4.31 ms of GPU time a frame old (2.68 to 6.00) and 3.58 ms new (2.70 to 6.04), its `update` 0.86 and 0.87 ms.
+
+Measured alternately with 1438cef in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 72.4 | 13.92 / 19.07 / 34.92 | 3 | 1.64 | 95% | 40 | 0 (36 from manifest in 6–7 ms) |
+| Tower defense | 58.0 | 16.99 / 21.58 / 30.14 | 0 | 0.84 | 92% | 45 | 0 (42 from manifest in 8 ms) |
+| Galcon | 53.7 | 18.78 / 24.04 / 30.70 | 0 | 2.32 | 93% | 32 | 0 (29 from manifest in 4–5 ms) |
+| AlgoGame | 47.5 | 21.22 / 29.83 / 41.31 | 0 | 3.03 | 96% | 60 | 0 (24 from manifest in 4 ms) |
+| Light Room | 34.7 | 28.32 / 43.09 / 83.38 | 4 | 5.01 | 98% | 211 | 0 (37 from manifest in 18–19 ms) |
+| Town | 49.6 | 19.34 / 32.10 / 53.73 | 4 | 4.37 | 147% | 5708 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.85 ms, `brick_look` 0.63 ms; Tower defense: `terrain_look` 0.20 ms, `enemy_look` 0.16 ms; Galcon: `space_look` 1.64 ms, `planet_look` 0.56 ms; AlgoGame: `unless_hidden` 0.61 ms, `jelly_look` 0.58 ms, `light_splats_look` 0.57 ms; Light Room: `surface_buffer_look` 1.10 ms, `room_look` 0.72 ms, `object_gbuffer_look` 0.64 ms; Town: `land` 1.06 ms, `scene_shade_land` 0.63 ms, `upscale_blend` 0.45 ms.
+
+Stress test, the average of two runs (film-old-1, film-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.0 | 21.4 (20.8) | 26.1 (25.1) |
+| 2. animated | 800 | 11.8 | 28.2 (28.4) | 37.2 (31.6) |
+| 3. movers and lights | 1,160 | 7.7 | 30.4 (32.1) | 41.9 (39.4) |
+| 4. spawn churn | 1,160 | 0 | 31.0 (35.1) | 48.5 (41.0) |
+| 5. double load | 1,860 | 18.3 | 33.3 (36.8) | 40.9 (41.4) |
+
+Over the whole run: draw calls per frame 589 → 595 on Vulkan; GPU 5.04 → 3.50 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 70.5 → 72.4 (+3%) | 2.20 → 1.64 (-25%) | 0.118 → 0.119 | 0.290 → 0.279 (-4%) | 13.50 → 13.12 (-3%) | 51 → 40 (-21%) |
+| Tower defense | 58.2 → 58.0 | 0.84 → 0.84 (-1%) | 0.049 → 0.052 (+7%) | 0.356 → 0.342 (-4%) | 15.81 → 15.84 | 65 → 45 (-30%) |
+| Galcon | 53.1 → 53.7 (+1%) | 2.45 → 2.32 (-5%) | 0.133 → 0.132 (-1%) | 0.420 → 0.408 (-3%) | 17.41 → 17.19 (-1%) | 46 → 32 (-30%) |
+| Stress test | 33.5 → 35.0 (+4%) | 5.04 → 3.50 (-30%) | 0.307 → 0.327 (+6%) | 1.880 → 1.841 (-2%) | 27.25 → 26.09 (-4%) | 91 → 66 (-27%) |
+| AlgoGame | 48.0 → 47.5 (-1%) | 3.03 → 3.03 | 1.861 → 1.942 (+4%) | 0.976 → 0.987 (+1%) | 17.65 → 17.83 (+1%) | 71 → 60 (-16%) |
+| Light Room | 36.8 → 34.7 (-6%) | 4.90 → 5.01 (+2%) | 0.647 → 0.682 (+5%) | 0.619 → 0.665 (+7%) | 25.66 → 27.11 (+6%) | 206 → 211 (+2%) |
+| Town | 49.9 → 49.6 (-1%) | 4.34 → 4.37 (+1%) | 0.857 → 0.887 (+4%) | 0.158 → 0.154 (-3%) | 18.76 → 18.89 (+1%) | 5739 → 5708 (-1%) |
+
+## 1438cef — Move the world's input and text into the engine
 
 The third part of phase 3 of `docs/LAYOUT.md`.
 

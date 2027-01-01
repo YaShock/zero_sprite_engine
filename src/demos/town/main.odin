@@ -118,7 +118,6 @@ main :: proc() {
 	worlds := make([dynamic]^nw.World) // and those its portals lead to (below)
 	append(&worlds, wd)
 	defer for o in worlds do nw.close(o)
-	rec: gpu.Record // R: a film (engine/record.odin)
 	// 2026-12-23 (the user): anti-aliased over the frames, drawn at 85% (E5)
 	if gpu.env("NME_UPSCALE") == "" {
 		wd.up.mode = .Temporal
@@ -199,7 +198,7 @@ main :: proc() {
 	defer if way_log != "" do _ = os.write_entire_file(way_log, way.buf[:])
 	sounds := new(Sounds) // (its thread reads it: it stays in its place)
 	if interactive && !eng.autoplay() do sounds_open(sounds) // (benchmarks play silent)
-	defer sounds_close(sounds)
+	defer eng.close_sound()
 	if gpu.env("NME_WALK") != "" do foot.wanted = true
 	auto_wanted := gpu.env("NME_AUTO") != ""
 	view_at := -1 // F5: the file's view the free camera was last put at
@@ -209,8 +208,7 @@ main :: proc() {
 	defer delete(reload_problem)
 	reload_at := -1 // NME_RELOAD_AT=<frames>: reloaded each so many frames (scripts)
 	if v, vok := strconv.parse_int(gpu.env("NME_RELOAD_AT")); vok && v > 0 do reload_at = v
-	defer gpu.record_close(&rec)
-	defer if rec.on do fmt.println(gpu.record_stop(&rec))
+	defer if eng.filming() do fmt.println(eng.stop_film()) // (R; before the worlds' pictures go)
 	last_t: f32
 	cpu_ms: f32
 	for n := 0;; n += 1 {
@@ -247,7 +245,6 @@ main :: proc() {
 			}
 		}
 		if n > 0 && n == int(crater[0]) do nw.land_change(wd, {kind = .Crater, at = crater.yz, r = crater.w})
-		gpu.record_pace(&rec)
 		if !gpu.frame_begin(&g, frame) do break
 		t := eng.time()
 		dt := t - last_t
@@ -287,8 +284,8 @@ main :: proc() {
 		snap := false
 		if interactive {
 			snap = eng.key_pressed(.F12) || n == f12_at
-			if eng.key_pressed(.R) || (.START in eng.gamepad().pressed) || rec.failed && rec.on {
-				said := gpu.record_stop(&rec) if rec.on else gpu.record_start(&rec, frame, "town")
+			if eng.key_pressed(.R) || (.START in eng.gamepad().pressed) || eng.film_failed() {
+				said := eng.stop_film() if eng.filming() else eng.start_film(frame, "town")
 				if said != "" {
 					fmt.println(said)
 					delete(message)
@@ -418,11 +415,11 @@ main :: proc() {
 		nw.draw(wd, eye, forward, t)
 		if y := &ride.y; way_log != "" do fmt.sbprintfln(&way, "%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.5f", n + 1, eye.x, eye.y, eye.z, math.to_degrees(math.atan2(forward.x, -forward.z)), math.to_degrees(math.asin(clamp(forward.y, -1, 1))), y.at.x, y.at.y, y.at.z, y.yaw, y.speed, y.high, int(y.state) if y.on else -1, eng.get_time())
 		sounds_frame(sounds, wd, &ride.y, eye, forward, dt)
-		if rec.on {
+		if eng.filming() {
 			part := sounds_film(sounds)
-			gpu.record_sound(&rec, &part)
+			eng.film_sound(part[:])
 		}
-		gpu.record_frame(&rec, frame) // (before the text: none in the film)
+		eng.film_frame(frame) // (before the text: none in the film)
 		if text_on && !snap { 	// the debug shot without the text
 			fps := 1000 / max(cpu_ms, 0.001)
 			eng.text_grid_line(
@@ -485,7 +482,7 @@ main :: proc() {
 				},
 			) // (aboard: on the shield before the hands)
 		}
-		if !snap && rec.on do eng.text_grid_line(&text, 7, fmt.tprintf("REC %.1f s   R: stop", f32(rec.frames) / gpu.RECORD_RATE))
+		if !snap && eng.filming() do eng.text_grid_line(&text, 7, fmt.tprintf("REC %.1f s   R: stop", eng.film_seconds()))
 		if !snap && reload_problem != "" do eng.text_grid_line(&text, 6, fmt.tprintf("NOT RELOADED: %s", reload_problem))
 		if !snap && message != "" && eng.get_time() < message_until do eng.text_grid_line(&text, 5, message)
 		if !interactive && gpu.env("NME_MENU") == "open" { 	// the menu drawn in a scripted shot (its look checked)

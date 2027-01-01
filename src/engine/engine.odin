@@ -64,6 +64,7 @@ Engine :: struct {
 	show_fps:       bool,
 	time:           f64, // scene time, advances with time_scale
 	frame_dt:       f32, // this frame's step of scene time
+	frame_seconds:  f32, // the same before time_scale
 	time_scale:     f32,
 	frame_budget:   f64, // seconds per frame at the target FPS; 0 = unlimited
 	vsync:          VSync,
@@ -365,12 +366,14 @@ begin_frame :: proc() -> (delta_time: f32, ok: bool) {
 	if gfx_window_should_close() || engine.quitting || profiler_should_quit() {
 		return 0, false
 	}
+	pace_film()
 	engine.frame += 1
 	profiler_begin_frame()
 	// Raylib times the first frame from InitWindow, so the second frame's delta would be the
 	// whole startup (seconds with shaders to compile) and the scene would leap ahead at once
 	frame_time := gfx_frame_time() if engine.frame > 2 else 0
-	dt := (engine.fixed_dt if engine.fixed_dt > 0 else frame_time) * engine.time_scale
+	engine.frame_seconds = engine.fixed_dt if engine.fixed_dt > 0 else frame_time
+	dt := engine.frame_seconds * engine.time_scale
 	engine.time += f64(dt)
 	engine.frame_dt = dt
 	update_viewport()
@@ -380,6 +383,7 @@ begin_frame :: proc() -> (delta_time: f32, ok: bool) {
 
 // Draws the frame begun by begin_frame and shows it (see begin_frame)
 end_frame :: proc() {
+	keep_sound(engine.frame_seconds)
 	vp := engine.viewport
 	jitter: Vector2
 	if engine.shake > 0.01 {
@@ -455,9 +459,14 @@ end_frame :: proc() {
 	check_vsync(limit_frame_rate(), present_seconds)
 }
 
-// Writes the profiler's report (if asked for) and the shader manifest, and closes the window
-// and the device: after run, or after the last end_frame
+// Ends the sound and a film being made, writes the profiler's report (if asked for) and the
+// shader manifest, and closes the window and the device: after run, or after the last end_frame
 close_context :: proc() {
+	close_sound()
+	if film.on {
+		fmt.println(stop_film())
+	}
+	finish_film()
 	if profiler.report_on_exit {
 		write_report()
 	}
