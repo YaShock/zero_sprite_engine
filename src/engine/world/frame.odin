@@ -3,7 +3,7 @@
 //
 // The clock is the engine's scene time (eng.time), the passes' times are eng.pass_times and
 // eng.passes_ms. Settings come from env vars:
-//   NME_SHOT=file.png NME_SHOT_FRAMES=30   save one frame and quit
+//   ZSE_WORLD_SHOT=file.png ZSE_WORLD_SHOT_FRAMES=30   save one frame and quit
 package world
 
 import eng ".."
@@ -69,12 +69,12 @@ set_looks_camera :: proc(eye, forward, right, up: [3]f32, focal: f32) {
 	)
 }
 
-// Shot settings from NME_SHOT / NME_SHOT_FRAMES: returns the path once the frame
+// Shot settings from ZSE_WORLD_SHOT / ZSE_WORLD_SHOT_FRAMES: returns the path once the frame
 // count is reached, else "".
 shot_due :: proc(frame: int) -> string {
-	path := eng.env("NME_SHOT")
+	path := eng.env("ZSE_WORLD_SHOT")
 	if path == "" do return ""
 	n := 30
-	if v, ok := strconv.parse_int(eng.env("NME_SHOT_FRAMES")); ok do n = v
+	if v, ok := strconv.parse_int(eng.env("ZSE_WORLD_SHOT_FRAMES")); ok do n = v
 	return path if frame + 1 >= n else ""
 }

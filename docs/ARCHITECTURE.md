@@ -196,7 +196,7 @@ The world draws with the engine's own programs (`eng` in its code, as everywhere
 
 - images, buffers and samplers (`vk_resources.odin`): made and destroyed by the code that uses them, kept in GENERAL layout between passes; what is written during a frame goes through the frame's ring (`buffer_write`, `image_write`, at most `FRAME_WRITES`, 16 MB, a frame);
 - compute programs (`vk_compute.odin`: a `GpuProgram` from SPIR-V, one descriptor set and push constants) and raster programs (`vk_raster.odin`, reversed depth, for the shapes' boxes). Each run is a pass: a barrier after it and a timestamp under its name, read back with `pass_times` and shown in the profiler as `<pass> (gpu pass)`;
-- the GPU's limits and memory (`vk_limits.odin`): what the programs take is checked as they are made, with the reason in words when it doesn't fit, and `NME_CARD` lowers the limits for tests.
+- the GPU's limits and memory (`vk_limits.odin`): what the programs take is checked as they are made, with the reason in words when it doesn't fit, and `ZSE_CARD` lowers the limits for tests.
 
 What is the world's own:
 
@@ -225,6 +225,7 @@ NME's own documents in [`world/`](world/) give each part's design, the alternati
 
 | Step | Code | What to look for |
 |---|---|---|
+| Window and settings | `settings.odin`, `engine.odin`, `vk_window.odin` | `with_settings` puts `ZSE_SIZE`, `ZSE_FULLSCREEN` and `ZSE_VSYNC` in place of what the program asked for; `init_context`, `fill_monitor` |
 | Building looks | `vfx/node.odin`, `vfx/script.odin` | One constructor per node; look scripts map onto them through `BUILTINS` |
 | Key and slots | `vfx/codegen.odin` | `walk` hashes the tree and assigns slots; `emit_local` writes the straight-line `main`, `emit_shape` each 3D shape's function, `emit_look` the looks of `at` and `surface` |
 | Shader cache | `material.odin` | `try_make_material`, `load_look_shader`, `call_program` |

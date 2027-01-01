@@ -50,7 +50,7 @@ forest_main :: proc(mode: string) {
 			title = "NME forest test",
 			width = 1280,
 			height = 720,
-			borderless = walking,
+			fullscreen = walking,
 			vsync = walking,
 		},
 	)

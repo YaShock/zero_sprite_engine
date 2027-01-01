@@ -1,5 +1,5 @@
 // E3: point and spot lights. The file's (scene.Light_Ref, orbiting ones moved by draw's clock) and
-// a program's (light_point, light_spot), any number of them; at every draw the MAX_LIGHTS that
+// a program's (add_point_light, add_spot_light), any number of them; at every draw the MAX_LIGHTS that
 // matter most for the view go to the shaders' Lights block (shaders/lib/lights.slang): lights_pack.
 // Their shadows: scene_lights*.slang.
 package world
@@ -107,7 +107,7 @@ Lights_Block :: struct {
 }
 
 // A point light at `at`, colour sRGB, power in watts (as Blender's)
-light_point :: proc(
+add_point_light :: proc(
 	w: ^World,
 	at: [3]f32,
 	color: [3]f32 = {1, 1, 1},
@@ -128,7 +128,7 @@ light_point :: proc(
 }
 
 // A spot at `at` shining along `axis`, its cone `size` degrees across, softened by `blend` (Blender's)
-light_spot :: proc(
+add_spot_light :: proc(
 	w: ^World,
 	at, axis: [3]f32,
 	size: f32 = 45,
@@ -153,14 +153,14 @@ light_spot :: proc(
 	)
 }
 
-light_move :: proc(w: ^World, id: Light_Id, at: [3]f32, axis: Maybe([3]f32) = nil) {
+move_light :: proc(w: ^World, id: Light_Id, at: [3]f32, axis: Maybe([3]f32) = nil) {
 	if !light_ok(w, id) do return
 	l := &w.lights[id]
 	l.at = at
 	if a, ok := axis.?; ok do l.axis = linalg.normalize(a)
 }
 
-light_remove :: proc(w: ^World, id: Light_Id) {
+remove_light :: proc(w: ^World, id: Light_Id) {
 	if light_ok(w, id) do w.lights[id].alive = false
 }
 
@@ -203,7 +203,7 @@ lamps_in :: proc(w: ^World) -> []scene.Lamp_In {
 }
 
 // The light's power (W) and colour (sRGB) changed, e.g. switched off with 0
-light_set :: proc(w: ^World, id: Light_Id, power: f32, color: Maybe([3]f32) = nil) {
+set_light :: proc(w: ^World, id: Light_Id, power: f32, color: Maybe([3]f32) = nil) {
 	if !light_ok(w, id) do return
 	w.lights[id].power = power
 	if c, ok := color.?; ok do w.lights[id].color = shade.linear(c)
@@ -230,7 +230,7 @@ lights_from_file :: proc(w: ^World) {
 		at := r.at if r.orbit.radius == 0 else scene.orbit_at(r.orbit, 0)
 		id: Light_Id
 		if r.kind == "spot" {
-			id = light_spot(
+			id = add_spot_light(
 				w,
 				at,
 				r.aim - at,
@@ -241,7 +241,7 @@ lights_from_file :: proc(w: ^World) {
 				r.range,
 			)
 		} else {
-			id = light_point(w, at, color, r.power, r.range)
+			id = add_point_light(w, at, color, r.power, r.range)
 		}
 		if id == NO_LIGHT do continue
 		w.lights[id].orbit = r.orbit

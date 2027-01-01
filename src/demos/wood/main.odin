@@ -188,7 +188,7 @@ main :: proc() {
 	a.samples = 1 if test else 4
 	a.further, _ = strconv.parse_f32(eng.env("NME_W_FURTHER"))
 	nw.init(
-		{title = "NME pine wood", width = 1280, height = 720, borderless = !test, vsync = !test},
+		{title = "NME pine wood", width = 1280, height = 720, fullscreen = !test, vsync = !test},
 	)
 	defer nw.shutdown()
 	if data, err := os.read_entire_file(SCENE, context.allocator); err == nil do json.unmarshal(data, &a.air)

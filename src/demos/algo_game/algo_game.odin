@@ -7,13 +7,13 @@ package main
 //
 //   odin run src/demos/algo_game                       random cave
 //   ALGO_SEED=123 odin run src/demos/algo_game         a given cave
-//   ALGO_SIZE=1600x900 odin run src/demos/algo_game    window size (default 1280x720)
-//   ALGO_FULLSCREEN=on odin run src/demos/algo_game     borderless window over the whole screen
+//   ZSE_SIZE=1600x900 odin run src/demos/algo_game     window size (default 1280x720)
+//   ZSE_FULLSCREEN=on odin run src/demos/algo_game     borderless window over the whole screen
 //   Escape opens the quit menu (Yes / No; Enter or Y quits, Escape or N plays on)
 //   ZSE_PROFILE_SECONDS=20 odin run src/demos/algo_game
 //       benchmark: seed 12345 on autopilot (as index-pixi.html?bench=20), then a report
 //   ZSE_AUTOPLAY=on odin run src/demos/algo_game         the same autopilot and seed, no report
-//   ALGO_VSYNC=off ...                                  frames as fast as possible (no display pacing)
+//   ZSE_VSYNC=off ...                                   frames as fast as possible (no display pacing)
 //   ALGO_STAGE=2 ...                                    only the features of port stage 1, 2 or 3
 //   ALGO_SHOT=8 ZSE_FIXED_DT=0.016667 ...               save algo_game.png at game time 8 s and quit
 //                                                       (fixed frame steps: the same frame in every build)
@@ -368,22 +368,7 @@ sync_sparks :: proc(state: ^State, distance, s: f64) {
 	e.size = hi - lo + 2 * margin
 }
 
-// "1280x720" → 1280, 720
-parse_size :: proc(s: string) -> (w, h: i32, ok: bool) {
-	parts := strings.split(s, "x", context.temp_allocator)
-	if len(parts) != 2 {
-		return
-	}
-	pw, okw := strconv.parse_int(parts[0])
-	ph, okh := strconv.parse_int(parts[1])
-	return i32(pw), i32(ph), okw && okh && pw > 0 && ph > 0
-}
-
 main :: proc() {
-	width, height: i32 = 1280, 720
-	if w, h, ok := parse_size(os.get_env("ALGO_SIZE", context.temp_allocator)); ok {
-		width, height = w, h
-	}
 	benchmark := eng.autoplay()
 	seed := i64(time.now()._nsec % 1_000_000_000)
 	if benchmark {
@@ -395,9 +380,9 @@ main :: proc() {
 
 	eng.init_context(
 		eng.InitOptions {
-			width          = width,
-			height         = height,
-			vsync          = .Off if os.get_env("ALGO_VSYNC", context.temp_allocator) == "off" else .On, // On: like the browser
+			width          = 1280,
+			height         = 720,
+			vsync          = .On, // like the browser
 			title          = "AlgoGame",
 			num_layers     = LAYER_COUNT,
 			bg_color       = BACKGROUND,
@@ -406,9 +391,6 @@ main :: proc() {
 			bake_constants = true, // every look here is made the same way for all its entities
 		},
 	)
-	if os.get_env("ALGO_FULLSCREEN", context.temp_allocator) == "on" {
-		eng.toggle_borderless() // the game follows the window (match_window)
-	}
 	game.state = create_state(seed)
 	if s, ok := strconv.parse_int(os.get_env("ALGO_STAGE", context.temp_allocator)); ok {
 		stage = s

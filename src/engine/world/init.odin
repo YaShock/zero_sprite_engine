@@ -8,7 +8,6 @@
 package world
 
 import eng ".."
-import "core:fmt"
 import "core:os"
 import "shaders"
 import vk "vendor:vulkan"
@@ -28,31 +27,25 @@ Settings :: struct {
 	title:      cstring,
 	width:      i32,
 	height:     i32,
-	fullscreen: bool, // the whole of a monitor (NME_MONITOR: which, by number or name; else the one the window is on)
-	borderless: bool, // the same (the engine's windows fill a monitor without a frame either way)
+	fullscreen: bool, // a whole monitor (ZSE_MONITOR: which; else the one the window is on)
 	vsync:      bool,
 }
 
 // Opens the engine's window and device for the world (eng.init_context) and readies the
 // world's own part of it: its shaders.
 init :: proc(s: Settings) {
-	// NME's names of the engine's settings
-	if v := eng.env("NME_FIXED_DT"); v != "" do os.set_env("ZSE_FIXED_DT", v)
-	if v := eng.env("NME_PROFILE_SECONDS"); v != "" { 	// (the scene as it is set up, measured without the overlay)
+	// ZSE_WORLD_PROFILE_SECONDS=<s>: ZSE_PROFILE_SECONDS for the scene as it is set up, which doesn't
+	// play by itself then, and without the overlay
+	if v := eng.env("ZSE_WORLD_PROFILE_SECONDS"); v != "" {
 		os.set_env("ZSE_PROFILE_SECONDS", v)
 		if eng.env("ZSE_PROFILE_OVERLAY") == "" do os.set_env("ZSE_PROFILE_OVERLAY", "off")
 	}
-	if v := eng.env("NME_PROFILE_WARMUP"); v != "" do os.set_env("ZSE_PROFILE_WARMUP", v)
-	if v := eng.env("NME_KEYS"); v != "" do os.set_env("ZSE_KEYS", v)
-	if v := eng.env("NME_SOUND"); v != "" do os.set_env("ZSE_SOUND", v)
-	if v := eng.env("NME_FFMPEG"); v != "" do os.set_env("ZSE_FFMPEG", v)
-	if v := eng.env("NME_SHADER_LOG"); v != "" do os.set_env("ZSE_SHADER_LOG", v)
-	if eng.env("NME_VALIDATE") == "on" do os.set_env("ZSE_VALIDATE", "on") // (the engine makes the device)
 	eng.init_context(
 		{
 			title = string(s.title),
 			width = s.width,
 			height = s.height,
+			fullscreen = s.fullscreen,
 			vsync = .On if s.vsync else .Off,
 			match_window = true, // the virtual screen is the window's pixels
 			num_layers = TEXT_LAYER + 1,
@@ -63,14 +56,6 @@ init :: proc(s: Settings) {
 	eng.set_layer_picture(PICTURE_LAYER)
 	eng.set_layer_depth(PICTURE_LAYER, true) // (its depth when the world shares its distances)
 	eng.set_layer_depth(LOOKS_LAYER, true)
-	if s.fullscreen || s.borderless {
-		monitor := -1
-		if name := eng.env("NME_MONITOR"); name != "" {
-			monitor = eng.find_monitor(name)
-			if monitor < 0 do fmt.eprintfln("NME_MONITOR=%s: no such monitor", name)
-		}
-		eng.fill_monitor(monitor, wait = true) // (the world's images take the window's size when it opens)
-	}
 	card_print()
 	size := eng.window_pixels()
 	window = {u32(size.x), u32(size.y)}

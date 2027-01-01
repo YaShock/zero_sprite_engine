@@ -54,11 +54,11 @@ package main
 //   ROOM_MOTION=off ...                                   the temporal anti-aliasing without the
 //                                                         objects' motion (as if they stood still)
 //   ROOM_CAMERA=still ...                                 the camera stays put
-//   ROOM_FULLSCREEN=off ROOM_SIZE=1600x900 ...            in a window (default 1280x720) instead of
+//   ZSE_FULLSCREEN=off ZSE_SIZE=1600x900 ...              in a window (default 1280x720) instead of
 //                                                         a borderless one over the whole screen
-//   ROOM_MONITOR=1 or ROOM_MONITOR=HDMI-A-1 ...           the screen to fill, by number or name
+//   ZSE_MONITOR=1 or ZSE_MONITOR=HDMI-A-1 ...             the screen to fill, by number or name
 //                                                         (on Wayland the first one otherwise)
-//   ROOM_VSYNC=off ...                                    frames as fast as possible
+//   ZSE_VSYNC=off ...                                     frames as fast as possible
 //   ROOM_SHOT=4 ZSE_FIXED_DT=0.016667 ...                 save light_room.png at time 4 s and quit
 //   ZSE_PROFILE_SECONDS=20 ...                            benchmark (seed 12345), then a report
 //   ZSE_AUTOPLAY=on ...                                   the benchmark's seed and autoplay, no report
@@ -2119,16 +2119,6 @@ take_shot :: proc() {
 	}
 }
 
-parse_size :: proc(s: string) -> (w, h: i32, ok: bool) {
-	parts := strings.split(s, "x", context.temp_allocator)
-	if len(parts) != 2 {
-		return
-	}
-	pw, okw := strconv.parse_int(parts[0])
-	ph, okh := strconv.parse_int(parts[1])
-	return i32(pw), i32(ph), okw && okh && pw > 0 && ph > 0
-}
-
 env_int :: proc(name: string, default, lo, hi: int) -> int {
 	if v, ok := strconv.parse_int(os.get_env(name, context.temp_allocator)); ok {
 		return clamp(v, lo, hi)
@@ -2136,11 +2126,11 @@ env_int :: proc(name: string, default, lo, hi: int) -> int {
 	return default
 }
 
+// The window when it doesn't fill the screen
+WINDOW_WIDTH :: 1280
+WINDOW_HEIGHT :: 720
+
 main :: proc() {
-	width, height: i32 = 1280, 720
-	if w, h, ok := parse_size(os.get_env("ROOM_SIZE", context.temp_allocator)); ok {
-		width, height = w, h
-	}
 	room.seed = u64(time.now()._nsec % 1_000_000_000)
 	if eng.autoplay() {
 		room.seed = BENCH_SEED
@@ -2174,20 +2164,16 @@ main :: proc() {
 	room.effects.buffered_occlusion = os.get_env("ROOM_AO", context.temp_allocator) != "full"
 	if os.get_env("ROOM_RENDERER", context.temp_allocator) == "world" {
 		// Scene 1 on the 3D world renderer instead (world.odin)
-		world_main(
-			width,
-			height,
-			os.get_env("ROOM_FULLSCREEN", context.temp_allocator) != "off",
-			os.get_env("ROOM_VSYNC", context.temp_allocator) != "off",
-		)
+		world_main()
 		return
 	}
 
 	eng.init_context(
 		eng.InitOptions {
-			width          = width,
-			height         = height,
-			vsync          = .Off if os.get_env("ROOM_VSYNC", context.temp_allocator) == "off" else .On,
+			width          = WINDOW_WIDTH,
+			height         = WINDOW_HEIGHT,
+			fullscreen     = true,
+			vsync          = .On,
 			title          = "Light Room",
 			num_layers     = LAYER_COUNT,
 			bg_color       = BACKGROUND,
@@ -2196,19 +2182,6 @@ main :: proc() {
 			bake_constants = true, // looks differ by params, never by constants
 		},
 	)
-	if os.get_env("ROOM_FULLSCREEN", context.temp_allocator) != "off" {
-		monitor := -1 // the one the window is on (on Wayland raylib can't tell: the first)
-		if name := os.get_env("ROOM_MONITOR", context.temp_allocator); name != "" {
-			if monitor = eng.find_monitor(name); monitor < 0 {
-				fmt.eprintfln("ROOM_MONITOR=%s: no such monitor; there are:", name)
-				for i in 0 ..< eng.monitor_count() {
-					size := eng.monitor_size(i)
-					fmt.eprintfln("  %d  %s  %dx%d", i, eng.monitor_name(i), size.x, size.y)
-				}
-			}
-		}
-		eng.fill_monitor(monitor)
-	}
 	eng.set_layer_tone_map(LAYER_TONE_MAP)
 	// Depth, so that what crosses (the jet and the objects, the plants and the letters) is
 	// cut where it meets; the sorting still orders the blended edges

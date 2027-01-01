@@ -12,25 +12,25 @@
 //         .txt: what was seen, the menu's values, and the command that draws it again); Esc quits
 //   NME_SCENE=<file>     another scene file
 //   NME_VIEW=<name>      stand at one of the file's views (else walk the file's loop)
-//   NME_SHOTS=<dir>      save every view of the file as <dir>/<name>.png and quit
-//   NME_SIZE=1600x900    window size (shots: the same size as ZSE's and Godot's)
-//   NME_FULLSCREEN=on|window  the whole screen (window: a frameless window the screen's size)
+//   ZSE_WORLD_SHOTS=<dir>      save every view of the file as <dir>/<name>.png and quit
+//   the engine's settings (src/engine/settings.odin) work here too:
+//   ZSE_SIZE=1600x900, ZSE_FULLSCREEN=on, ZSE_MONITOR, ZSE_VSYNC=on, ZSE_KEYS, ZSE_FIXED_DT, ...
 //   NME_WALK=on          start on foot (F); ahead: walking straight on (scripts)
 //   NME_AUTO=on          start in G's flight by itself (over a land); up, down: with W or S held (scripts)
-//   NME_KEYS=W@100-200,x3@50-80  these keys and mouse moves instead of the real ones, by frame (src/engine/input.odin, ZSE_KEYS; with NME_SHOT too)
+//   ZSE_KEYS=W@100-200,x3@50-80  these keys and mouse moves instead of the real ones, by frame (src/engine/input.odin; with ZSE_WORLD_SHOT too)
 //   NME_FLY=<file>       fly along the file's path, round and round (fly.odin); NME_FLY_LOG=<file.csv>: each frame's
-//                        second and milliseconds (with NME_PROFILE_SECONDS: ZSE_PROFILE_SECONDS without playing by itself)
+//                        second and milliseconds (with ZSE_WORLD_PROFILE_SECONDS: ZSE_PROFILE_SECONDS without playing by itself)
 //   NME_WAY_LOG=<file.csv>  each frame's eye, where it looks (degrees), and the gyrocopter's place, heading, speed, height, state, the real second
 //   NME_DEMO=boxes       start with the moving boxes (E1: boxes added and moved every frame)
 //   NME_FOV=<deg>        the view up and down, instead of the file's (70.53, 103 across): 27.97 (47.8 across)
 //                        is true to life on a 32 inch 16:9 screen seen from 80 cm, full screen
 //   NME_CAMERA=ex,ey,ez,fx,fy,fz  stand at e looking along f;  NME_TIME=<s>  the clock held there
-//   ZSE_FIXED_DT=<s>     (or NME_FIXED_DT) the clock advances this much a frame (repeatable runs:
+//   ZSE_FIXED_DT=<s>     the clock advances this much a frame (repeatable runs:
 //                        0.016667, as Godot's --fixed-fps 60)
 //   NME_DESTRUCTION=off|static, NME_DEBRIS=off  the file's breakable wall (E2, destruction.odin)
-//   NME_SHOT=<file.png>  save one frame (after NME_SHOT_FRAMES, 150 with GI) and quit (F12's repro)
-//   NME_SHOT_COUNT=<n>   with it: that many frames one after another, as <file>_0001.bmp and on
-//   NME_SHOT_EVERY=<n>   and only every nth of them
+//   ZSE_WORLD_SHOT=<file.png>  save one frame (after ZSE_WORLD_SHOT_FRAMES, 150 with GI) and quit (F12's repro)
+//   ZSE_WORLD_SHOT_COUNT=<n>   with it: that many frames one after another, as <file>_0001.bmp and on
+//   ZSE_WORLD_SHOT_EVERY=<n>   and only every nth of them
 //   NME_TEXT=off|on      the stats (default on, off for benchmarks and shots)
 //   NME_RENDER=exact     the S0b check view instead of the bricks
 //   NME_VOXEL=0.04       the bricks' voxel (metres)
@@ -58,13 +58,13 @@
 //   NME_PRIMARY=march   the camera's rays marched through the bricks (instance_tiles + scene_march)
 //                       instead of the default: the shapes' box faces drawn, each met exactly per
 //                       fragment (raster/outline.slang + scene_resolve)
-//   NME_STATS=clock      with NME_SHOTS: the march's cycles per warp by section (VK_KHR_shader_clock)
+//   NME_STATS=clock      with ZSE_WORLD_SHOTS: the march's cycles per warp by section (VK_KHR_shader_clock)
 //   NME_WORLD=bricks     the file's boxes and props through bricks, one instance (S0-S3; since E0 each
 //                        is an exact instance without bricks)
 //   NME_TRACE=all, NME_TRACE_GI=all|core  which house pieces the traced passes meet (README, traced versions)
 //   NME_SHADER_STATS=on  print the driver's statistics of each program (registers)
 //   the scene file's "look" is read again while running when the file changes (E3k)
-//   NME_MENU=open        with NME_SHOT: the settings menu drawn in the shot (NME_MENU_STEP=<lever>,<step>: one set)
+//   NME_MENU=open        with ZSE_WORLD_SHOT: the settings menu drawn in the shot (NME_MENU_STEP=<lever>,<step>: one set)
 package main
 
 import eng "../../engine"
@@ -84,22 +84,7 @@ main :: proc() {
 	town_presets() // TOWN=<words> (presets.odin): NME's run_town.bat
 	path := eng.env("NME_SCENE")
 	if path == "" do path = "assets/scenes/town.json"
-	w, h: i32 = 1280, 720
-	if parts := strings.split(eng.env("NME_SIZE"), "x", context.temp_allocator); len(parts) == 2 {
-		a, _ := strconv.parse_int(parts[0])
-		b, _ := strconv.parse_int(parts[1])
-		w, h = i32(a), i32(b)
-	}
-	nw.init(
-		{
-			title = "NME town",
-			width = w,
-			height = h,
-			fullscreen = eng.env("NME_FULLSCREEN") == "on",
-			borderless = eng.env("NME_FULLSCREEN") == "window",
-			vsync = eng.env("NME_VSYNC") == "on",
-		},
-	)
+	nw.init({title = "NME town", width = 1280, height = 720})
 	defer nw.shutdown()
 
 	wd := new(nw.World) // the world drawn
@@ -123,17 +108,17 @@ main :: proc() {
 	s := &wd.s
 	frame := &wd.frame
 
-	shots_dir := eng.env("NME_SHOTS")
+	shots_dir := eng.env("ZSE_WORLD_SHOTS")
 	view_name := eng.env("NME_VIEW")
 	// shots: frames drawn at each view before saving it (GI's probes settle over ~100 frames)
 	per_shot := 150 if wd.gi_on else 40 if wd.up.mode == .Temporal else 4 // (the upscaler builds its picture over ~20)
-	if v, vok := strconv.parse_int(eng.env("NME_SHOT_FRAMES")); vok && v > 0 do per_shot = v
-	shot_one := eng.env("NME_SHOT")
-	shot_count := strconv.parse_int(eng.env("NME_SHOT_COUNT")) or_else 0
-	shot_every := max(strconv.parse_int(eng.env("NME_SHOT_EVERY")) or_else 1, 1)
+	if v, vok := strconv.parse_int(eng.env("ZSE_WORLD_SHOT_FRAMES")); vok && v > 0 do per_shot = v
+	shot_one := eng.env("ZSE_WORLD_SHOT")
+	shot_count := strconv.parse_int(eng.env("ZSE_WORLD_SHOT_COUNT")) or_else 0
+	shot_every := max(strconv.parse_int(eng.env("ZSE_WORLD_SHOT_EVERY")) or_else 1, 1)
 	interactive :=
 		shots_dir == "" &&
-		(shot_one == "" && eng.env("NME_PROFILE_SECONDS") == "" || eng.env("NME_KEYS") != "")
+		(shot_one == "" && eng.env("ZSE_WORLD_PROFILE_SECONDS") == "" || eng.env("ZSE_KEYS") != "")
 	if interactive { 	// every world a portal leads to, open from the start: stepping through takes no loading
 		nw.park(wd)
 		for k := 0; k < len(worlds); k += 1 do next: for _, i in worlds[k].s.file.portals {
@@ -550,7 +535,7 @@ main :: proc() {
 // ---------------------------------------------------------------- debug shots
 
 // F12: saves the frame just drawn as debug/town-<UTC time>.png and, beside it, a .txt with what was seen
-// and a command that draws the same view again (NME_CAMERA, NME_TIME, NME_DEMO, NME_SHOT). Returns the
+// and a command that draws the same view again (NME_CAMERA, NME_TIME, NME_DEMO, ZSE_WORLD_SHOT). Returns the
 // line to show on screen.
 debug_shot :: proc(
 	w: ^nw.World,
@@ -613,7 +598,7 @@ debug_shot :: proc(
 	append(
 		&vars,
 		[2]string{"NME_SCENE", scene_path},
-		[2]string{"NME_SIZE", size},
+		[2]string{"ZSE_SIZE", size},
 		[2]string{"NME_CAMERA", camera},
 	)
 	append(&vars, [2]string{"NME_TIME", fmt.tprintf("%.3f", t)})
@@ -621,7 +606,7 @@ debug_shot :: proc(
 	if boxes do append(&vars, [2]string{"NME_DEMO", "boxes"})
 	append(&vars, [2]string{"NME_DAY", "on" if nw.is_day(w) else "off"})
 	if w.s.file.moon.to_moon != {} do append(&vars, [2]string{"NME_MOON", "off" if w.moon_off else "on"})
-	append(&vars, [2]string{"NME_SHOT", fmt.tprintf("%s-repro.png", name)})
+	append(&vars, [2]string{"ZSE_WORLD_SHOT", fmt.tprintf("%s-repro.png", name)})
 	when ODIN_OS == .Windows {
 		fmt.sbprintln(&b, "draw it again (PowerShell):")
 		fmt.sbprintf(&b, "cd \"%s\"; ", cwd)
@@ -632,7 +617,7 @@ debug_shot :: proc(
 		for v in vars do fmt.sbprintf(&b, "%s='%s' ", v[0], v[1])
 	}
 	fmt.sbprintln(&b, "odin run src/demos/town")
-	fmt.sbprintln(&b, "(leave out NME_SHOT to look around from there; the clock stays held)")
+	fmt.sbprintln(&b, "(leave out ZSE_WORLD_SHOT to look around from there; the clock stays held)")
 	text := strings.to_string(b)
 	if err := os.write_entire_file(fmt.tprintf("%s.txt", name), transmute([]byte)text); err != nil do ok = false
 	fmt.print(text)

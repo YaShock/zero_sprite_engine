@@ -13,8 +13,8 @@
 //   NME_SCENE=<file>     the sun, sky, tone mapper and base material (default assets/scenes/town_same.json)
 //   NME_MATERIAL=<name>  the scene's material the surface sits on (default: the ground's)
 //   NME_PANEL=1..4       start with one panel alone
-//   NME_SHOT=<png>       save after NME_SHOT_FRAMES frames (default 30) and quit
-//   NME_SIZE=1600x900    window size
+//   ZSE_WORLD_SHOT=<png>       save after ZSE_WORLD_SHOT_FRAMES frames (default 30) and quit
+//   ZSE_SIZE=1600x900    window size, and the engine's other settings (src/engine/settings.odin)
 package main
 
 import eng "../../engine"
@@ -134,13 +134,7 @@ main :: proc() {
 		return
 	}
 
-	w, h: i32 = 1600, 900
-	if parts := strings.split(eng.env("NME_SIZE"), "x", context.temp_allocator); len(parts) == 2 {
-		a, _ := strconv.parse_int(parts[0])
-		b, _ := strconv.parse_int(parts[1])
-		w, h = i32(a), i32(b)
-	}
-	nw.init({title = "NME surface preview", width = w, height = h, vsync = true})
+	nw.init({title = "NME surface preview", width = 1600, height = 900, vsync = true})
 	defer nw.shutdown()
 
 	sky := new(shade.Sky_Map)

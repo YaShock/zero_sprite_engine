@@ -6,7 +6,7 @@ import "core:os"
 import "core:strings"
 
 // NME's run_town.bat, as TOWN=<words> (any of them, in any order, e.g. TOWN="hills forest"): it
-// sets the NME_* variables the batch file set, those not set already. With neither TOWN nor
+// sets the variables the batch file set, those not set already. With neither TOWN nor
 // NME_SCENE: the game as the batch file started it, on foot, by night, in the candle-lit room
 // (N: day or night), in a window (TOWN=full: a frameless window the screen's size).
 //
@@ -51,11 +51,11 @@ town_presets :: proc() {
 		"NME_AUTO"       = "",
 		"NME_DAY"        = "",
 		"NME_FOG"        = "",
-		"NME_VSYNC"      = "",
-		"NME_FULLSCREEN" = "window" if has(words, "full") else "",
+		"ZSE_VSYNC"      = "",
+		"ZSE_FULLSCREEN" = "on" if has(words, "full") else "",
 	}
 	defer delete(v)
-	if has(words, "tv") do v["NME_VSYNC"] = "on"
+	if has(words, "tv") do v["ZSE_VSYNC"] = "on"
 	for a in words {
 		switch a {
 		case "fire":

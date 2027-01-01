@@ -26,6 +26,7 @@ GpuPreference :: enum {
 
 InitOptions :: struct {
 	width, height:      i32, // virtual resolution; the window letterboxes it at any size
+	fullscreen:         bool, // start filling a whole monitor (fill_monitor; ZSE_MONITOR: which)
 	fps:                i32, // target frame rate; 0 = unlimited
 	vsync:              VSync,
 	title:              string,
@@ -80,6 +81,7 @@ Engine :: struct {
 	quitting:       bool, // quit() was called: run() ends after this frame
 	fixed_dt:       f32, // every frame advances this many seconds (ZSE_FIXED_DT: repeatable frames for comparing builds; set_fixed_step); 0 = real time
 	shot_at:        f64, // ZSE_SHOT: scene time at which to save a screenshot and quit; 0 = none
+	shot_frames:    int, // ZSE_SHOT_FRAMES: or after how many frames; 0 = none
 	shot_file:      string, // where (ZSE_SHOT_FILE, default <title>.png)
 	cameras:        [MAX_CAMERAS]Camera3D, // 3D cameras for ray-casting looks (camera3d.odin)
 	previous:       [MAX_CAMERAS * 4][4]f32, // the cameras' values as the last frame drew them (camera_uniforms), for vfx.previous_screen
@@ -102,10 +104,11 @@ Pacing :: struct {
 @(private)
 engine: Engine
 
-init_context :: proc(init: InitOptions) {
+init_context :: proc(options: InitOptions) {
+	init := with_settings(options)
 	engine = Engine {
-		width          = f32(init.width),
-		height         = f32(init.height),
+		width          = f32(options.width),
+		height         = f32(options.height),
 		bg_color       = init.bg_color,
 		show_fps       = init.show_fps,
 		time_scale     = 1,
@@ -120,6 +123,10 @@ init_context :: proc(init: InitOptions) {
 	engine.vsync = init.vsync
 	engine.vsync_on = init.vsync == .On || (init.vsync == .Auto && init.fps > 0)
 	gfx_open_window(init)
+	if init.fullscreen {
+		// Waited for, so that what the program makes next is made for the size it fills
+		fill_monitor(monitor_setting(), wait = true)
+	}
 	load_input_script()
 	init_profiler(init.title)
 	if !init.no_shader_manifest {
@@ -129,8 +136,9 @@ init_context :: proc(init: InitOptions) {
 	   ok && s > 0 {
 		engine.fixed_dt = s
 	}
-	if s, ok := strconv.parse_f64(os.get_env("ZSE_SHOT", context.temp_allocator)); ok && s > 0 {
-		engine.shot_at = s
+	engine.shot_at = strconv.parse_f64(env("ZSE_SHOT")) or_else 0
+	engine.shot_frames = strconv.parse_int(env("ZSE_SHOT_FRAMES")) or_else 0
+	if engine.shot_at > 0 || engine.shot_frames > 0 {
 		engine.shot_file = strings.clone(os.get_env("ZSE_SHOT_FILE", context.temp_allocator))
 		if engine.shot_file == "" {
 			title, _ := strings.replace_all(init.title, " ", "_", context.temp_allocator)
@@ -433,11 +441,12 @@ end_frame :: proc() {
 			{0, 228, 48, 255},
 		)
 	}
-	// ZSE_SHOT: the frame without the profiler's overlay; with ZSE_FIXED_DT the same frame in
-	// every build and backend, for comparing them
-	if engine.shot_at > 0 && engine.time >= engine.shot_at {
+	// ZSE_SHOT, ZSE_SHOT_FRAMES: the frame without the profiler's overlay; with ZSE_FIXED_DT the
+	// same frame in every build and backend, for comparing them
+	if engine.shot_at > 0 && engine.time >= engine.shot_at ||
+	   engine.shot_frames > 0 && engine.frame >= engine.shot_frames {
 		save_screenshot(engine.shot_file)
-		engine.shot_at, engine.quitting = 0, true
+		engine.shot_at, engine.shot_frames, engine.quitting = 0, 0, true
 	}
 	gpu_end_frame()
 	profile_end()

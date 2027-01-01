@@ -4,7 +4,7 @@ package engine
 // vk_resources.odin and vk_compute.odin may take. One that can't do what is asked of it ends the
 // program with the reason in plain words (gpu_refuse), instead of a crash in the driver.
 //
-//   NME_CARD="memory=800 uniform=16384 texels=65536"   a smaller GPU than the one there, for
+//   ZSE_CARD="memory=800 uniform=16384 texels=65536"   a smaller GPU than the one there, for
 //       tests (it can only lower): megabytes that may be taken, bytes in a uniform block,
 //       entries in a texel buffer
 
@@ -28,7 +28,7 @@ GpuMemory :: struct {
 	heap:      int, // bytes of the heap it is taken from
 	heap_at:   u32,
 	budget:    bool, // the driver says how much of it is free (VK_EXT_memory_budget)
-	pretend:   int, // NME_CARD's memory; 0: none
+	pretend:   int, // ZSE_CARD's memory; 0: none
 }
 
 @(private)
@@ -82,7 +82,7 @@ device_has :: proc(physical: vk.PhysicalDevice, extension: string) -> bool {
 	return false
 }
 
-// A GPU's limits, lowered by NME_CARD
+// A GPU's limits, lowered by ZSE_CARD
 device_limits :: proc(physical: vk.PhysicalDevice) -> vk.PhysicalDeviceLimits {
 	props: vk.PhysicalDeviceProperties
 	vk.GetPhysicalDeviceProperties(physical, &props)
@@ -98,7 +98,7 @@ device_limits :: proc(physical: vk.PhysicalDevice) -> vk.PhysicalDeviceLimits {
 
 @(private = "file")
 pretended :: proc(key: string) -> int {
-	setting := os.get_env("NME_CARD", context.temp_allocator)
+	setting := os.get_env("ZSE_CARD", context.temp_allocator)
 	for part in strings.fields(setting, context.temp_allocator) {
 		if at := strings.index_byte(part, '='); at > 0 && part[:at] == key {
 			return strconv.parse_int(part[at + 1:]) or_else 0

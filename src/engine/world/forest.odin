@@ -877,7 +877,7 @@ mean_frame :: proc(w: ^World, push: ^Push) {
 		}
 		if f.rays == 0 do add = 1 if f.taken else FOREST_RAYS_FIRST // (another sun: the old light stays for the first few frames)
 	} else if f.rays < FOREST_RAYS {
-		add = 1 if eng.env("NME_SHOT") == "" else FOREST_RAYS_FIRST // (a picture for a check: soon finished)
+		add = 1 if eng.env("ZSE_WORLD_SHOT") == "" else FOREST_RAYS_FIRST // (a picture for a check: soon finished)
 	} else do return
 	add = min(add, FOREST_RAYS - f.rays)
 	q.counts = {u32(f.rays), u32(add), 1 if f.rays + add >= FOREST_RAYS_FIRST else 0, 0}

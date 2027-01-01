@@ -70,7 +70,7 @@ live_main :: proc(mode: string) {
 			title = "NME terrain walk",
 			width = 1280,
 			height = 720,
-			borderless = walking || mode == "moving",
+			fullscreen = walking || mode == "moving",
 			vsync = walking,
 		},
 	)

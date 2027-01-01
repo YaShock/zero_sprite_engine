@@ -83,14 +83,14 @@ On X11, use `__GLX_VENDOR_LIBRARY_NAME=nvidia` in place of the EGL variable.
 - AlgoGame (`src/demos/algo_game`)
     - Underwater cave flyer: hold Space, W, Up or a mouse button to thrust; Escape opens the quit menu
     - Cave, corals, sea fans, tentacles, jellyfish and goo with its own physics, lit by glowing spores
-    - `ALGO_FULLSCREEN=on` for a borderless full-screen window, `ALGO_SEED=N` for a given cave
+    - `ZSE_FULLSCREEN=on` for a borderless full-screen window, `ALGO_SEED=N` for a given cave
 
 ![AlgoGame](screenshots/algo-game.png)
 
 - Light Room (`src/demos/light_room`)
     - 3D tech demo on the 2D engine: each object's look casts a ray through its pixels (sphere-traced solids, capsule letters and cables), lit by point lights with soft shadows, ambient occlusion, haze and bloom
     - Space starts scene 1, then the flood, then the underwater scene 2, and finally exits
-    - Full screen by default (`ROOM_MONITOR=1` or `ROOM_MONITOR=HDMI-A-1` picks the screen; on Wayland it is otherwise the first one); `ROOM_FULLSCREEN=off` runs it in a 1280x720 window, `ROOM_PART=deep` jumps to the underwater scene
+    - Full screen by default (`ZSE_MONITOR=1` or `ZSE_MONITOR=HDMI-A-1` picks the screen; on Wayland it is otherwise the first one); `ZSE_FULLSCREEN=off` runs it in a 1280x720 window, `ROOM_PART=deep` jumps to the underwater scene
 
 ![LightRoom](screenshots/light-room.png)
 

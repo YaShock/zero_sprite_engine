@@ -91,7 +91,7 @@ main :: proc() {
 			title = "NME terrain test",
 			width = 1280,
 			height = 720,
-			borderless = mode == "time",
+			fullscreen = mode == "time",
 			vsync = false,
 		},
 	)

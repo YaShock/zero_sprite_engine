@@ -344,19 +344,19 @@ world_update :: proc(w: ^nw.World, wr: ^World_Room, t: f32) {
 		nw.move_turned(w, wr.letters[k], mx(at), mirrored_turn(turn))
 	}
 	for l, i in room.lights[:room.lit] {
-		nw.light_move(w, wr.lights[i], mx(l.pos))
+		nw.move_light(w, wr.lights[i], mx(l.pos))
 	}
 }
 
 // Light Room's scene 1 on the world renderer, until the window closes or Escape
-world_main :: proc(width, height: i32, fullscreen, vsync: bool) {
+world_main :: proc() {
 	nw.init(
 		{
 			title = "Light Room (world)",
-			width = width,
-			height = height,
-			borderless = fullscreen,
-			vsync = vsync,
+			width = WINDOW_WIDTH,
+			height = WINDOW_HEIGHT,
+			fullscreen = true,
+			vsync = true,
 		},
 	)
 	defer nw.shutdown()
@@ -408,7 +408,7 @@ world_main :: proc(width, height: i32, fullscreen, vsync: bool) {
 	}
 	for l, i in room.lights[:room.lit] {
 		c := Vec3{l.color.r, l.color.g, l.color.b}
-		wr.lights[i] = nw.light_point(w, mx(l.pos), srgb3(c), l.color.a * WORLD_LIGHT_POWER)
+		wr.lights[i] = nw.add_point_light(w, mx(l.pos), srgb3(c), l.color.a * WORLD_LIGHT_POWER)
 		// ROOM_SHADOWS=off: they cast none (the world's fireballs' way: no shape map, no rays)
 		if !room.effects.shadows do w.lights[wr.lights[i]].moving = true
 	}

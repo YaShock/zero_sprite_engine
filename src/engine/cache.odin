@@ -6,11 +6,6 @@ import "core:fmt"
 import "core:hash/xxhash"
 import "core:os"
 
-// A variable of the environment, "" if it isn't set (temporary memory)
-env :: proc(name: string) -> string {
-	return os.get_env(name, context.temp_allocator)
-}
-
 // The folder `sub` of the engine's cache, made if it isn't there: $XDG_CACHE_HOME (or ~/.cache;
 // %LOCALAPPDATA% on Windows) /zero_sprite_engine/<sub>
 cache_path :: proc(sub: string, allocator := context.temp_allocator) -> string {

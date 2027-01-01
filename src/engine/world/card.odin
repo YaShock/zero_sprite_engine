@@ -1,7 +1,7 @@
 // What the world needs of a GPU beside what the engine does (eng.DeviceHooks). Everything asked for
 // here is used by a program or a table; a GPU without it is not taken, and if none is left the
 // reason is said in plain words. Nothing is asked of one maker's GPUs alone. The engine checks the
-// rest as images and programs are made (vk_limits.odin, with NME_CARD for a smaller GPU).
+// rest as images and programs are made (vk_limits.odin, with ZSE_CARD for a smaller GPU).
 package world
 
 import eng ".."
@@ -100,6 +100,6 @@ card_print :: proc() {
 		eng.vulkan_context().name,
 		f64(eng.gpu_memory_size()) / 1e6,
 		f64(eng.gpu_memory_left()) / 1e6,
-		" (NME_CARD: a smaller one)" if eng.env("NME_CARD") != "" else "",
+		" (ZSE_CARD: a smaller one)" if eng.env("ZSE_CARD") != "" else "",
 	)
 }
