@@ -7,7 +7,8 @@
 //   NME_T=forest_test: the same views each way: pictures for the brightness, then what each costs
 package main
 
-import eng "../../engine/world/gpu"
+import eng "../../engine"
+import "../../engine/world/gpu"
 import "../../engine/world/land"
 import "core:fmt"
 import "core:math"
@@ -28,7 +29,7 @@ F_ALL :: f32(3000) // trees alone: so far
 Forest :: struct {
 	canopy, mean, places:                 eng.Image,
 	list:                                 eng.Buffer,
-	make_, seen, trees, mean_pass, place: eng.Compute,
+	make_, seen, trees, mean_pass, place: eng.GpuProgram,
 	made:                                 [land.RINGS][2]int, // the rings' middles the layer was made for
 	places_at:                            [2]int, // the middle of the places kept
 	ready:                                bool,
@@ -49,7 +50,7 @@ forest_main :: proc(mode: string) {
 	a.size = {2560, 1440} if walking else FULL
 	a.samples = 4 if walking else 1
 	a.haze = 1
-	eng.init(
+	gpu.init(
 		&a.g,
 		{
 			title = "NME forest test",
@@ -59,73 +60,68 @@ forest_main :: proc(mode: string) {
 			vsync = walking,
 		},
 	)
-	defer eng.shutdown(&a.g)
+	defer gpu.shutdown(&a.g)
 	g, l := &a.g, &a.land
-	image :: proc(g: ^eng.Gpu, w, h: u32) -> (i: eng.Image) {
-		i = eng.image_create(g, w, h, .R32_SFLOAT, {.STORAGE, .COLOR_ATTACHMENT})
-		eng.image_general(g, &i)
+	image :: proc(g: ^gpu.Gpu, w, h: u32) -> (i: eng.Image) {
+		i = eng.image_create(w, h, .R32_SFLOAT, {.STORAGE, .COLOR_ATTACHMENT})
+		eng.image_general(&i)
 		return
 	}
 	a.found = image(g, a.size.x, a.size.y)
 	a.hides = image(g, (a.size.x + 7) / 8, (a.size.y + 7) / 8)
-	a.depth = eng.image_create(g, a.size.x, a.size.y, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT})
-	a.frame = eng.image_create(g, a.size.x, a.size.y, .R8G8B8A8_UNORM, {.STORAGE, .TRANSFER_SRC})
-	a.tiles = eng.buffer_create(g, 1 << 21, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
-	a.sums = eng.buffer_create(g, int(a.size.x * a.size.y) * 16, {.STORAGE_BUFFER})
+	a.depth = eng.image_create(a.size.x, a.size.y, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT})
+	a.frame = eng.image_create(a.size.x, a.size.y, .R8G8B8A8_UNORM, {.STORAGE, .TRANSFER_SRC})
+	a.tiles = eng.buffer_create(1 << 21, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+	a.sums = eng.buffer_create(int(a.size.x * a.size.y) * 16, {.STORAGE_BUFFER})
 	a.args = eng.buffer_create(
-		g,
 		32,
 		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC},
 	)
-	a.text = eng.text_create(g, &a.frame, rows = 4)
-	fo.canopy = eng.image_create(g, land.N, land.RINGS * land.N, .R32_UINT, {.STORAGE, .SAMPLED})
-	eng.image_general(g, &fo.canopy)
-	fo.mean = eng.image_create(g, 64, 8, .R32G32B32A32_SFLOAT, {.STORAGE})
-	eng.image_general(g, &fo.mean)
-	fo.places = eng.image_create(g, F_PLACES, F_PLACES, .R32_UINT, {.STORAGE})
-	eng.image_general(g, &fo.places)
-	fo.list = eng.buffer_create(g, 16 << 20, {.STORAGE_BUFFER})
+	a.text = gpu.text_create(g, &a.frame, rows = 4)
+	fo.canopy = eng.image_create(land.N, land.RINGS * land.N, .R32_UINT, {.STORAGE, .SAMPLED})
+	eng.image_general(&fo.canopy)
+	fo.mean = eng.image_create(64, 8, .R32G32B32A32_SFLOAT, {.STORAGE})
+	eng.image_general(&fo.mean)
+	fo.places = eng.image_create(F_PLACES, F_PLACES, .R32_UINT, {.STORAGE})
+	eng.image_general(&fo.places)
+	fo.list = eng.buffer_create(16 << 20, {.STORAGE_BUFFER})
 	l.over = F_TOP
 	spots := forest_views()
 	land_make(g, l, {spots[0].eye.x, spots[0].eye.z})
 	S :: size_of(Live_Push)
-	h := eng.Sampled{&l.image, eng.sampler_create(g)}
+	h := eng.Sampled{&l.image, eng.sampler_create()}
 	c := eng.Sampled{&fo.canopy, h.sampler}
-	a.grid = eng.raster_create(
-		g,
+	a.grid = gpu.raster_create(
 		"terrain_forest_grid",
 		[]eng.Binding{h, c, eng.Texels{&a.tiles, .R32G32B32A32_SINT}},
 		S,
 		.R32_SFLOAT,
 		.D32_SFLOAT,
 	)
-	a.hide = eng.compute_create(g, "terrain_live_hide", []eng.Binding{h, &a.found, &a.hides}, S)
-	a.shade = eng.compute_create(
-		g,
+	a.hide = gpu.compute_create("terrain_live_hide", []eng.Binding{h, &a.found, &a.hides}, S)
+	a.shade = gpu.compute_create(
 		"terrain_forest_shade",
 		[]eng.Binding{h, c, &a.found, &a.frame, &a.sums, &fo.mean, &fo.places},
 		S,
 	)
-	fo.place = eng.compute_create(g, "terrain_forest_place", []eng.Binding{h, &fo.places}, S)
-	fo.make_ = eng.compute_create(g, "terrain_forest_make", []eng.Binding{h, &fo.canopy}, S)
-	fo.seen = eng.compute_create(
-		g,
+	fo.place = gpu.compute_create("terrain_forest_place", []eng.Binding{h, &fo.places}, S)
+	fo.make_ = gpu.compute_create("terrain_forest_make", []eng.Binding{h, &fo.canopy}, S)
+	fo.seen = gpu.compute_create(
 		"terrain_forest_seen",
 		[]eng.Binding{h, &a.hides, &a.args, &fo.list},
 		S,
 	)
-	fo.trees = eng.raster_create(
-		g,
+	fo.trees = gpu.raster_create(
 		"terrain_forest_trees",
 		[]eng.Binding{h, &fo.list},
 		S,
 		.R32_SFLOAT,
 		.D32_SFLOAT,
 	)
-	fo.mean_pass = eng.compute_create(g, "terrain_forest_mean", []eng.Binding{h, &fo.mean}, S)
+	fo.mean_pass = gpu.compute_create("terrain_forest_mean", []eng.Binding{h, &fo.mean}, S)
 	fo.begins, fo.wide, fo.edges = 2, 1, true
 	f_n = -1
-	g.on_timings = proc(g: ^eng.Gpu, names: []string, ms: []f64) {
+	g.on_timings = proc(g: ^gpu.Gpu, names: []string, ms: []f64) {
 		if f_n < 0 do return
 		for name, i in names {
 			k, found := slice.linear_search(f_names[:], name)
@@ -139,11 +135,11 @@ forest_main :: proc(mode: string) {
 		f_n += 1
 	}
 	for k in 0 ..< 40 { 	// how deep one sees into the forest
-		if !eng.frame_begin(g, &a.frame) do return
+		if !gpu.frame_begin(g, &a.frame) do return
 		p := live_push(a, spots[0])
 		p.more.x = i32(k)
-		eng.compute_run(g, &fo.mean_pass, 64, 8, &p)
-		eng.frame_end(g, &a.frame)
+		eng.compute_run(&fo.mean_pass, 64, 8, &p)
+		gpu.frame_end(g, &a.frame)
 	}
 	land_settle(a, spots[0].eye)
 	if walking do forest_walk(a, spots[:])
@@ -252,7 +248,7 @@ layer_make :: proc(a: ^Live, v: View) {
 		p := push_of(a, v)
 		p.size_time.x, p.size_time.y = f32(lo.x), f32(lo.y)
 		p.more.x = i32(r | (hi.x - lo.x) << 8)
-		eng.compute_run(&a.g, &forest.make_, u32(hi.x - lo.x), u32(hi.y - lo.y), &p)
+		eng.compute_run(&forest.make_, u32(hi.x - lo.x), u32(hi.y - lo.y), &p)
 	}
 	some := false
 	for r in 0 ..< land.RINGS {
@@ -275,7 +271,7 @@ layer_make :: proc(a: ^Live, v: View) {
 		some_places :: proc(a: ^Live, v: View, lo, hi: [2]int) {
 			p := push_of(a, v)
 			p.more.x, p.more.y, p.samples = i32(lo.x), i32(lo.y), f32(hi.x - lo.x)
-			eng.compute_run(&a.g, &forest.place, u32(hi.x - lo.x), u32(hi.y - lo.y), &p)
+			eng.compute_run(&forest.place, u32(hi.x - lo.x), u32(hi.y - lo.y), &p)
 		}
 		H :: F_PLACES / 2
 		o := fo.places_at
@@ -306,15 +302,12 @@ forest_draw :: proc(a: ^Live, v: View) {
 	}
 	land.tiles_into(&a.land, v.eye, planes[:], {0, p.size_time.w}, &tiles)
 	a.n_tiles = len(tiles)
-	eng.writes_begin(g)
-	assert(
-		eng.buffer_write(g, &a.tiles, 0, slice.to_bytes(tiles[:])),
-		"too many tiles for a frame",
-	)
+	eng.writes_begin()
+	assert(eng.buffer_write(&a.tiles, 0, slice.to_bytes(tiles[:])), "too many tiles for a frame")
 	START := [8]u32{30, 0, 0, 0, 42, 0, 0, 0}
-	eng.buffer_write(g, &a.args, 0, slice.bytes_from_ptr(&START, size_of(START)))
-	eng.writes_end(g)
-	eng.stamp(g, "(tiles)")
+	eng.buffer_write(&a.args, 0, slice.bytes_from_ptr(&START, size_of(START)))
+	eng.writes_end()
+	eng.gpu_pass("(tiles)")
 	layer_make(a, v)
 	// the places that may be in the picture: a box round the part of the circle looked at
 	most := p.wave_at.y * (2 if int(p.wave_t) & 1 != 0 else 1) + 2 * F_STEP
@@ -342,7 +335,6 @@ forest_draw :: proc(a: ^Live, v: View) {
 		}
 		p.more.x, p.more.y = 0, i32(k)
 		eng.raster_draw(
-			g,
 			&a.grid,
 			&a.found,
 			&a.depth,
@@ -354,16 +346,15 @@ forest_draw :: proc(a: ^Live, v: View) {
 		)
 		if most > 2 * F_STEP + 1 {
 			if k == 0 {
-				eng.compute_run(g, &a.hide, a.size.x, a.size.y, &p)
+				eng.compute_run(&a.hide, a.size.x, a.size.y, &p)
 				q := p
 				q.more.x, q.more.y, q.samples = first.x, first.y, f32(n.x)
-				eng.compute_run(g, &fo.seen, n.x, n.y, &q)
+				eng.compute_run(&fo.seen, n.x, n.y, &q)
 			}
 			for which in 0 ..= 1 {
 				p.more.x = i32(which)
-				eng.depth_to_read(g, &a.depth)
+				eng.depth_to_read(&a.depth)
 				eng.raster_draw(
-					g,
 					&fo.trees,
 					&a.found,
 					&a.depth,
@@ -379,7 +370,7 @@ forest_draw :: proc(a: ^Live, v: View) {
 			}
 		}
 		p.more.x = 0
-		eng.compute_run(g, &a.shade, a.size.x, a.size.y, &p)
+		eng.compute_run(&a.shade, a.size.x, a.size.y, &p)
 	}
 }
 
@@ -399,28 +390,28 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 	}
 	stand(spots[0], &eye, &yaw, &pitch)
 	last := time.tick_now()
-	auto, n := eng.env("NME_T_AUTO") != "", 0
-	eng.mouse_capture(g, true)
-	for eng.frame_begin(g, &a.frame) {
+	auto, n := gpu.env("NME_T_AUTO") != "", 0
+	gpu.mouse_capture(g, true)
+	for gpu.frame_begin(g, &a.frame) {
 		dt := min(f32(time.duration_seconds(time.tick_since(last))), 0.05)
 		last = time.tick_now()
 		n += 1
-		m := eng.mouse_moved(g)
+		m := gpu.mouse_moved(g)
 		if !auto {
 			yaw += m.x * 0.06
 			pitch = clamp(pitch - m.y * 0.06, -89, 89)
 		}
-		for key, i in ([5]i32{glfw.KEY_1, glfw.KEY_2, glfw.KEY_3, glfw.KEY_4, glfw.KEY_5}) do if eng.key_pressed(g, key) do fo.begins, fo.way = i, 0
-		if eng.key_pressed(g, glfw.KEY_B) do fo.wide = (fo.wide + 1) % 3
-		if eng.key_pressed(g, glfw.KEY_L) do fo.way = (fo.way + 1) % 3
-		if eng.key_pressed(g, glfw.KEY_E) do fo.edges = !fo.edges
-		if eng.key_pressed(g, glfw.KEY_X) do fo.tint = !fo.tint
-		if eng.key_pressed(g, glfw.KEY_C) do fo.soft = !fo.soft
-		if eng.key_pressed(g, glfw.KEY_H) do a.haze = 3 if a.haze == 1 else 0.3 if a.haze == 3 else 1
-		if eng.key_pressed(g, glfw.KEY_F) do fly, by_itself = !fly, false
-		if eng.key_pressed(g, glfw.KEY_G) || auto && n == 60 do by_itself = !by_itself
+		for key, i in ([5]i32{glfw.KEY_1, glfw.KEY_2, glfw.KEY_3, glfw.KEY_4, glfw.KEY_5}) do if gpu.key_pressed(g, key) do fo.begins, fo.way = i, 0
+		if gpu.key_pressed(g, glfw.KEY_B) do fo.wide = (fo.wide + 1) % 3
+		if gpu.key_pressed(g, glfw.KEY_L) do fo.way = (fo.way + 1) % 3
+		if gpu.key_pressed(g, glfw.KEY_E) do fo.edges = !fo.edges
+		if gpu.key_pressed(g, glfw.KEY_X) do fo.tint = !fo.tint
+		if gpu.key_pressed(g, glfw.KEY_C) do fo.soft = !fo.soft
+		if gpu.key_pressed(g, glfw.KEY_H) do a.haze = 3 if a.haze == 1 else 0.3 if a.haze == 3 else 1
+		if gpu.key_pressed(g, glfw.KEY_F) do fly, by_itself = !fly, false
+		if gpu.key_pressed(g, glfw.KEY_G) || auto && n == 60 do by_itself = !by_itself
 		if by_itself do fly = true
-		if eng.key_pressed(g, glfw.KEY_V) {
+		if gpu.key_pressed(g, glfw.KEY_V) {
 			spot = (spot + 1) % len(spots)
 			stand(spots[spot], &eye, &yaw, &pitch)
 			fly, by_itself = spot == 2, false
@@ -431,11 +422,11 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 		level := [3]f32{math.sin(y), 0, -math.cos(y)}
 		ahead := f if fly else level
 		move: [3]f32
-		if eng.key_down(g, glfw.KEY_W) do move += ahead
-		if eng.key_down(g, glfw.KEY_S) do move -= ahead
-		if eng.key_down(g, glfw.KEY_D) do move += right
-		if eng.key_down(g, glfw.KEY_A) do move -= right
-		fast := eng.key_down(g, glfw.KEY_LEFT_SHIFT)
+		if gpu.key_down(g, glfw.KEY_W) do move += ahead
+		if gpu.key_down(g, glfw.KEY_S) do move -= ahead
+		if gpu.key_down(g, glfw.KEY_D) do move += right
+		if gpu.key_down(g, glfw.KEY_A) do move -= right
+		fast := gpu.key_down(g, glfw.KEY_LEFT_SHIFT)
 		if move != {} do eye += linalg.normalize(move) * ((f32(100) if fast else 25) if fly else (f32(6) if fast else 3)) * dt
 		if by_itself do eye += level * 50 * dt
 		eye.x, eye.z = clamp(eye.x, -12000, 12000), clamp(eye.z, -12000, 12000)
@@ -452,8 +443,8 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 		px := 10 * live_push(a, {"", eye, f}).forward.w * f32(a.size.y) / 2
 		way :=
 			fmt.tprintf("trees turn into the layer from %.0f m (a 10 m crown: %.0f pixels) to %.0f m (%.0f)", from, px / from, to, px / to) if fo.way == 0 else "trees alone, to 3 km" if fo.way == 1 else "the layer alone"
-		eng.text_line(&a.text, 0, fmt.tprintf("%s   (1 2 3 4 5, L)", way))
-		eng.text_line(
+		gpu.text_line(&a.text, 0, fmt.tprintf("%s   (1 2 3 4 5, L)", way))
+		gpu.text_line(
 			&a.text,
 			1,
 			fmt.tprintf(
@@ -465,22 +456,22 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 				"hazy" if a.haze > 1 else "very clear" if a.haze < 1 else "clear",
 			),
 		)
-		eng.text_line(
+		gpu.text_line(
 			&a.text,
 			2,
 			"W A S D, Shift fast, F walk/fly, G flight by itself, V next view, F12 picture, Esc",
 		)
-		eng.text_line(
+		gpu.text_line(
 			&a.text,
 			3,
 			fmt.tprintf("GPU %.1f ms (4 samples a pixel; no upscaler here)", g.gpu_ms),
 		)
-		eng.text_draw(g, &a.text)
-		eng.frame_end(g, &a.frame)
-		if eng.key_pressed(g, glfw.KEY_F12) || auto && n % 240 == 0 {
+		gpu.text_draw(g, &a.text)
+		gpu.frame_end(g, &a.frame)
+		if gpu.key_pressed(g, glfw.KEY_F12) || auto && n % 240 == 0 {
 			os.make_directory_all("debug/terrain")
 			shot += 1
-			eng.image_save_png(
+			gpu.image_save_png(
 				g,
 				&a.frame,
 				fmt.tprintf(
@@ -524,22 +515,22 @@ forest_test :: proc(a: ^Live, spots: []View) {
 		for t in tries {
 			fo.way, fo.begins, fo.wide, fo.soft = t.way, t.begins, t.wide, t.soft
 			a.samples = 4
-			if !eng.frame_begin(g, &a.frame) do return
+			if !gpu.frame_begin(g, &a.frame) do return
 			forest_draw(a, v)
-			eng.frame_end(g, &a.frame)
-			eng.image_save_png(
+			gpu.frame_end(g, &a.frame)
+			gpu.image_save_png(
 				g,
 				&a.frame,
 				fmt.tprintf("debug/terrain/forest_%s_%s.png", v.name, t.name),
 			)
-			if eng.env("NME_T_SHORT") != "" do continue
+			if gpu.env("NME_T_SHORT") != "" do continue
 			a.samples = 1
 			clear(&f_names); clear(&f_ms)
 			for n in 0 ..< 200 {
 				if n == 60 do f_n = 0
-				if !eng.frame_begin(g, &a.frame) do return
+				if !gpu.frame_begin(g, &a.frame) do return
 				forest_draw(a, v)
-				eng.frame_end(g, &a.frame)
+				gpu.frame_end(g, &a.frame)
 				free_all(context.temp_allocator)
 			}
 			n := f64(f_n)
@@ -547,7 +538,7 @@ forest_test :: proc(a: ^Live, spots: []View) {
 			fmt.printf("  %-6s", t.name)
 			for name, i in f_names do if len(name) > 8 && name[:8] == "terrain_" do fmt.printf(" %s %.3f", name[8:], f_ms[i] / n)
 			c: [8]u32
-			eng.buffer_read(g, &a.args, slice.to_bytes(c[:]))
+			eng.buffer_read(&a.args, slice.to_bytes(c[:]))
 			fmt.printfln("  trees drawn %d", c[1] + c[5])
 		}
 	}

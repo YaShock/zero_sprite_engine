@@ -27,6 +27,9 @@ DeviceRequest :: struct {
 	vulkan13:   vk.PhysicalDeviceVulkan13Features,
 	extensions: [dynamic]cstring, // beside the engine's
 	next:       rawptr, // more feature structures, chained after these
+	// Prints the driver's statistics of every compute and raster program made
+	// (VK_KHR_pipeline_executable_properties)
+	statistics: bool,
 }
 
 // The engine's window and device
@@ -39,6 +42,7 @@ VulkanContext :: struct {
 	family:   u32,
 	frames:   int, // frames in flight
 	name:     string, // the GPU's
+	features: vk.PhysicalDeviceFeatures, // turned on (DeviceHooks.request)
 }
 
 vulkan_context :: proc() -> VulkanContext {
@@ -51,6 +55,7 @@ vulkan_context :: proc() -> VulkanContext {
 		family = vkx.family,
 		frames = VK_FRAMES,
 		name = vkx.device_name,
+		features = vkx.features,
 	}
 }
 
@@ -158,10 +163,10 @@ device_will_do :: proc(hooks: DeviceHooks, physical: vk.PhysicalDevice, name: st
 	return len(lacks) == 0
 }
 
-// Ends a GPU pass named `name` of the commands recorded since the last one (vulkan_frame): the
-// profiler times it from the previous timestamp and lists it with the looks, as
-// "<name> (gpu pass)". Only while the profiler runs (ZSE_PROFILE, F3).
-gpu_pass :: proc(name: string) {
+// The profiler's row of a GPU pass (gpu_pass), timed from the previous timestamp: with the looks,
+// as "<name> (gpu pass)"
+@(private)
+profile_pass :: proc(name: string) {
 	if !gpu_timer.active {
 		return
 	}

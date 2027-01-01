@@ -6,11 +6,11 @@
 // Everything a program holds of the world (ids, what was made on w.frame) is gone after a reload.
 package world
 
+import eng ".."
 import "core:fmt"
 import "core:os"
 import "core:time"
 import "scene"
-import vk "vendor:vulkan"
 
 Watch :: struct {
 	stamps: [dynamic]time.Time, // of w.s.reads
@@ -65,7 +65,7 @@ reload :: proc(w: ^World) -> (problem: string) {
 	linked, day, hooks := w.linked, w.day, w.hooks
 	screen := w.screen if w.screen.users > 1 else nil // (another world's too: kept)
 	gi_on, gi_switched := w.gi_on, w.gi_on != w.gi_at_open
-	vk.DeviceWaitIdle(g.device)
+	eng.wait_idle()
 	close(w)
 	w^ = {
 		linked = linked,

@@ -8,11 +8,12 @@
 // the probe grid before them: shelved/gi_grid_2026-12-19).
 package world
 
+import eng ".."
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:strconv"
-import eng "gpu"
+import "gpu"
 import "scene"
 
 GI_BOUNCE :: 1.0 // physical (ZSE's default; Godot's is 0.5)
@@ -56,13 +57,13 @@ Gi :: struct {
 	smooth_pass,
 	mark_pass,
 	gather_pass,
-	filter_pass:                      eng.Compute,
+	filter_pass:                      eng.GpuProgram,
 	was:                                                                                         [dynamic][2][3]f32, // each instance's bounds, as the cells know them (gi_wake)
 	night:                                                                                       bool, // E3j: only the gather, the sky's light × sky_open (world.odin's gi_night)
 }
 
 gi_create :: proc(
-	g: ^eng.Gpu,
+	g: ^gpu.Gpu,
 	gi: ^Gi,
 	extent: [2]u32,
 	bounce: f32,
@@ -75,40 +76,37 @@ gi_create :: proc(
 ) {
 	gi.block.gains = {bounce, sky, 0, 0}
 	ref: f32 = 0 // E3g: NME_GI_REF=<rays>: gi_gather traces the light itself (a check, slow)
-	if v, ok := strconv.parse_f32(eng.env("NME_GI_REF")); ok do ref = v
+	if v, ok := strconv.parse_f32(gpu.env("NME_GI_REF")); ok do ref = v
 	ao_strength: f32 = GI_AO_STRENGTH
-	if v, ok := strconv.parse_f32(eng.env("NME_AO_STRENGTH")); ok do ao_strength = v // fitting
+	if v, ok := strconv.parse_f32(gpu.env("NME_AO_STRENGTH")); ok do ao_strength = v // fitting
 	gi.block.ao = {ao_radius, ao_strength, ref, 0}
 	rays, young, kept := f32(GI_CELL_RAYS), f32(GI_CELL_YOUNG_RAYS), f32(GI_CELL_KEPT)
-	if v, ok := strconv.parse_f32(eng.env("NME_GI_CELL_RAYS")); ok do rays = v // (tests)
-	if v, ok := strconv.parse_f32(eng.env("NME_GI_CELL_KEPT")); ok do kept = v
+	if v, ok := strconv.parse_f32(gpu.env("NME_GI_CELL_RAYS")); ok do rays = v // (tests)
+	if v, ok := strconv.parse_f32(gpu.env("NME_GI_CELL_KEPT")); ok do kept = v
 	gi.block.cells = {rays, kept, 0, max(young, rays)}
 	radius := f32(GI_FILTER)
-	if v, ok := strconv.parse_f32(eng.env("NME_GI_FILTER")); ok do radius = v
+	if v, ok := strconv.parse_f32(gpu.env("NME_GI_FILTER")); ok do radius = v
 	if ref > 0 do radius = 0 // (the check unsmoothed)
 	gi.block.filter = {radius, 0, 0, 0}
-	gi.block.wake.z = 0 if eng.env("NME_GI_SLEEP") == "off" else 1
+	gi.block.wake.z = 0 if gpu.env("NME_GI_SLEEP") == "off" else 1
 	gi.low = {(extent.x + 3) / 4, (extent.y + 3) / 4}
-	gi.ubo = eng.buffer_create(g, size_of(Gi_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	gi.ubo = eng.buffer_create(size_of(Gi_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	gi.gather = eng.buffer_create(
-		g,
 		int(gi.low.x * gi.low.y) * 16,
 		{.STORAGE_BUFFER, .UNIFORM_TEXEL_BUFFER},
 	)
 	gi.gather_raw = eng.buffer_create(
-		g,
 		int(gi.low.x * gi.low.y) * 16,
 		{.STORAGE_BUFFER, .UNIFORM_TEXEL_BUFFER},
 	)
-	gi.cell_keys = eng.buffer_create(g, GI_CELLS * 4, {.STORAGE_BUFFER, .TRANSFER_DST})
-	gi.cell_light = eng.buffer_create(g, GI_CELLS * 16, {.STORAGE_BUFFER, .TRANSFER_DST})
-	gi.cell_point = eng.buffer_create(g, GI_CELLS * 16, {.STORAGE_BUFFER})
-	gi.cell_asked = eng.buffer_create(g, GI_CELLS * 4, {.STORAGE_BUFFER, .TRANSFER_DST})
-	gi.cell_meta = eng.buffer_create(g, GI_CELLS * 16, {.STORAGE_BUFFER})
-	gi.cell_smooth = eng.buffer_create(g, GI_CELLS * 16, {.STORAGE_BUFFER, .TRANSFER_DST})
-	gi.cell_fast = eng.buffer_create(g, GI_CELLS * 16, {.STORAGE_BUFFER})
+	gi.cell_keys = eng.buffer_create(GI_CELLS * 4, {.STORAGE_BUFFER, .TRANSFER_DST})
+	gi.cell_light = eng.buffer_create(GI_CELLS * 16, {.STORAGE_BUFFER, .TRANSFER_DST})
+	gi.cell_point = eng.buffer_create(GI_CELLS * 16, {.STORAGE_BUFFER})
+	gi.cell_asked = eng.buffer_create(GI_CELLS * 4, {.STORAGE_BUFFER, .TRANSFER_DST})
+	gi.cell_meta = eng.buffer_create(GI_CELLS * 16, {.STORAGE_BUFFER})
+	gi.cell_smooth = eng.buffer_create(GI_CELLS * 16, {.STORAGE_BUFFER, .TRANSFER_DST})
+	gi.cell_fast = eng.buffer_create(GI_CELLS * 16, {.STORAGE_BUFFER})
 	gi.cell_list = eng.buffer_create(
-		g,
 		(4 + GI_CELLS) * 4,
 		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST},
 	)
@@ -136,12 +134,12 @@ gi_create :: proc(
 		&gi.cell_list,
 	) // (24-26: gi_gather's, the lamps' shape maps; 27: gi_cells_due's list)
 	// (23: gi_filter's reads of gather_raw, through the texture cache)
-	gi.due_pass = eng.compute_create(g, "gi_cells_due", binds[:], size_of(Push))
-	gi.cells_pass = eng.compute_create(g, "gi_cells", binds[:], size_of(Push))
-	gi.smooth_pass = eng.compute_create(g, "gi_cells_smooth", binds[:], size_of(Push))
-	gi.gather_pass = eng.compute_create(g, "gi_gather", binds[:], size_of(Push))
-	gi.mark_pass = eng.compute_create(g, "gi_gather_mark", binds[:], size_of(Push))
-	gi.filter_pass = eng.compute_create(g, "gi_filter", binds[:], size_of(Push))
+	gi.due_pass = gpu.compute_create("gi_cells_due", binds[:], size_of(Push))
+	gi.cells_pass = gpu.compute_create("gi_cells", binds[:], size_of(Push))
+	gi.smooth_pass = gpu.compute_create("gi_cells_smooth", binds[:], size_of(Push))
+	gi.gather_pass = gpu.compute_create("gi_gather", binds[:], size_of(Push))
+	gi.mark_pass = gpu.compute_create("gi_gather_mark", binds[:], size_of(Push))
+	gi.filter_pass = gpu.compute_create("gi_filter", binds[:], size_of(Push))
 	fmt.printfln(
 		"GI: surface cells (%g m near the eye, %d in the table), %g rays a seen cell a frame (%g while young), %g kept; darkening out to %g m%s",
 		0.25,
@@ -154,10 +152,10 @@ gi_create :: proc(
 	)
 }
 
-gi_destroy :: proc(g: ^eng.Gpu, gi: ^Gi) {
-	for c in ([]^eng.Compute{&gi.due_pass, &gi.cells_pass, &gi.smooth_pass, &gi.mark_pass, &gi.gather_pass, &gi.filter_pass}) do eng.compute_destroy(g, c)
+gi_destroy :: proc(g: ^gpu.Gpu, gi: ^Gi) {
+	for c in ([]^eng.GpuProgram{&gi.due_pass, &gi.cells_pass, &gi.smooth_pass, &gi.mark_pass, &gi.gather_pass, &gi.filter_pass}) do eng.program_destroy(c)
 	delete(gi.was)
-	for b in ([]^eng.Buffer{&gi.ubo, &gi.gather, &gi.gather_raw, &gi.cell_keys, &gi.cell_light, &gi.cell_point, &gi.cell_asked, &gi.cell_meta, &gi.cell_smooth, &gi.cell_fast, &gi.cell_list}) do eng.buffer_destroy(g, b)
+	for b in ([]^eng.Buffer{&gi.ubo, &gi.gather, &gi.gather_raw, &gi.cell_keys, &gi.cell_light, &gi.cell_point, &gi.cell_asked, &gi.cell_meta, &gi.cell_smooth, &gi.cell_fast, &gi.cell_list}) do eng.buffer_destroy(b)
 }
 
 // 2026-12-24: settled cells sleep (lib/gi_cells.slang's gc_due): what changes the light wakes those it
@@ -240,26 +238,26 @@ gi_wake_lights :: proc(w: ^World) {
 
 // A frame: the cells' update (the cells seen and asked for lately), then the gather from them (or
 // the gather's check, NME_GI_REF, or the night's sky light). The first frame starts from nothing.
-gi_frame :: proc(g: ^eng.Gpu, gi: ^Gi, push: ^Push) {
+gi_frame :: proc(g: ^gpu.Gpu, gi: ^Gi, push: ^Push) {
 	b := &gi.block
 	low := [2]u32{(u32(push.size_time.x) + 3) / 4, (u32(push.size_time.y) + 3) / 4} // (gi.low or less: E5's smaller view)
 	if gi.frame == 0 {
-		eng.buffer_fill(g, &gi.cell_keys, 0, int(gi.cell_keys.size), 0)
-		eng.buffer_fill(g, &gi.cell_light, 0, int(gi.cell_light.size), 0)
-		eng.buffer_fill(g, &gi.cell_asked, 0, int(gi.cell_asked.size), 0)
-		eng.buffer_fill(g, &gi.cell_smooth, 0, int(gi.cell_smooth.size), 0)
+		eng.buffer_fill(&gi.cell_keys, 0, int(gi.cell_keys.size), 0)
+		eng.buffer_fill(&gi.cell_light, 0, int(gi.cell_light.size), 0)
+		eng.buffer_fill(&gi.cell_asked, 0, int(gi.cell_asked.size), 0)
+		eng.buffer_fill(&gi.cell_smooth, 0, int(gi.cell_smooth.size), 0)
 	}
 	gi.frame += 1
 	b.cells.z = f32(gi.frame)
-	eng.buffer_update(g, &gi.ubo, ([^]byte)(b)[:size_of(Gi_Block)])
+	eng.buffer_update(&gi.ubo, ([^]byte)(b)[:size_of(Gi_Block)])
 	b.wake.xy = 0 // (told; until the GI runs again they add up)
 	if !gi.night {
-		eng.compute_run(g, &gi.mark_pass, low.x, low.y, push)
-		eng.buffer_fill(g, &gi.cell_list, 0, 16, 0)
-		eng.compute_run(g, &gi.due_pass, 512, GI_CELLS / 512, push)
-		eng.compute_run_indirect(g, &gi.cells_pass, &gi.cell_list, 0, push)
-		eng.compute_run_indirect(g, &gi.smooth_pass, &gi.cell_list, 0, push)
+		eng.compute_run(&gi.mark_pass, low.x, low.y, push)
+		eng.buffer_fill(&gi.cell_list, 0, 16, 0)
+		eng.compute_run(&gi.due_pass, 512, GI_CELLS / 512, push)
+		eng.compute_run_indirect(&gi.cells_pass, &gi.cell_list, 0, push)
+		eng.compute_run_indirect(&gi.smooth_pass, &gi.cell_list, 0, push)
 	}
-	eng.compute_run(g, &gi.gather_pass, low.x, low.y, push)
-	eng.compute_run(g, &gi.filter_pass, low.x, low.y, push)
+	eng.compute_run(&gi.gather_pass, low.x, low.y, push)
+	eng.compute_run(&gi.filter_pass, low.x, low.y, push)
 }

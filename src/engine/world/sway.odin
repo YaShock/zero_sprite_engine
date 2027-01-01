@@ -5,10 +5,10 @@
 // view and near enough to be seen. Its loose ends (`loose`) flutter: turned about their hinges on it as well, faster. (Its folds' light ripples too: scene_faces.)
 package world
 
+import eng ".."
 import "core:math"
 import "core:math/linalg"
 import "core:slice"
-import eng "gpu"
 import "scene"
 
 SWAY_FAR :: 45 // m
@@ -57,7 +57,7 @@ sway_write :: proc(w: ^World) {
 	defer clear(&w.sways)
 	if m := &w.shape_map; m.left && linalg.length(m.viewer - m.left_at) > scene.MOVE_AGAIN do w.shades = true // (nearer now?)
 	if !w.swayed && !w.shades do return
-	eng.writes_begin(w.g)
+	eng.writes_begin()
 	slice.sort(w.sways[:])
 	records_write(w, w.sways[:])
 	if w.shades { 	// what dances, among the lights' moving things
@@ -66,5 +66,5 @@ sway_write :: proc(w: ^World) {
 		for l in w.lights do if l.lamp > 0 do now[l.lamp - 1] = l.at
 		scene.lamp_maps_moves(w.g, &w.lamp_maps, &w.s, now[:] if w.shaded else nil) // (still dancing: made again the next frame)
 	}
-	eng.writes_end(w.g)
+	eng.writes_end()
 }

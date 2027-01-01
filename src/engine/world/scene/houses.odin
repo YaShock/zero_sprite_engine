@@ -4,7 +4,7 @@
 package scene
 
 import "../gen"
-import eng "../gpu"
+import "../gpu"
 import sh "../shape"
 import "base:runtime"
 import "core:fmt"
@@ -31,7 +31,7 @@ code_hash :: proc() -> u128 {
 			append(&b, ..f.data)
 		}
 		for &k in KEPT_BY do append(&b, ..mem.ptr_to_bytes(&k))
-		hash = eng.store_key(b[:])
+		hash = gpu.store_key(b[:])
 	}
 	return hash
 }
@@ -57,20 +57,20 @@ house_read :: proc(
 		seed:   u32,
 		amount: f32,
 	}
-	from := Made_From{code_hash(), eng.store_key(file), seed, amount}
-	key := eng.store_key(mem.ptr_to_bytes(&from))
+	from := Made_From{code_hash(), gpu.store_key(file), seed, amount}
+	key := gpu.store_key(mem.ptr_to_bytes(&from))
 	name := fmt.tprintf("house-%s#%d", filepath.stem(path), seed)
-	if data, _, kept := eng.store_read(name, key); kept {
+	if data, _, kept := gpu.store_read(name, key); kept {
 		at := 0
-		if eng.unpack(data, &at, p) && at == len(data) do return p, true
+		if gpu.unpack(data, &at, p) && at == len(data) do return p, true
 		p = {}
 	}
 	p = gen.house_load(path) or_return
 	if amount > 0 do p, _ = gen.house_mutate(p, seed, amount)
 	p.source, p.variants, p.picked = nil, nil, nil // (chosen)
 	b := make([dynamic]byte)
-	eng.pack(&b, p)
-	eng.store_write(name, key, b[:])
+	gpu.pack(&b, p)
+	gpu.store_write(name, key, b[:])
 	return p, true
 }
 

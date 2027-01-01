@@ -15,6 +15,7 @@
 // NME_TRACE* in scene.load.
 package world
 
+import eng ".."
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -24,7 +25,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import eng "gpu"
+import "gpu"
 import "scene"
 import shade "shade"
 import sh "shape"
@@ -60,12 +61,12 @@ Id :: distinct u32
 NO_ID :: Id(max(u32))
 
 World :: struct {
-	g:                                                                                                  ^eng.Gpu,
+	g:                                                                                                  ^gpu.Gpu,
 	s:                                                                                                  scene.Scene,
 	gs:                                                                                                 scene.Gpu_Scene,
 	frame:                                                                                              eng.Image,
 	distance:                                                                                           eng.Image, // the frame's distances for the engine's looks (depth.odin)
-	distance_pass:                                                                                      eng.Compute,
+	distance_pass:                                                                                      eng.GpuProgram,
 	depth_shared:                                                                                       bool, // share_depth
 	hdr:                                                                                                eng.Image, // E3i: the shading's light times the exposure (the eye passes show it)
 	eye_tmp:                                                                                            eng.Buffer, // the eye's map: each block's log10 mean luminance (scene_shade): eye_apply's colours
@@ -84,14 +85,14 @@ World :: struct {
 	screen:                                                                                             ^Screen, // what is the screen's size, set before open to another world's to share it (screen.odin)
 	linked:                                                                                             bool, // set before open: a portal's other side, its moon and fog as its file has them (NME_MOON, NME_FOG: the first world's)
 	gi_night:                                                                                           bool, // E3j: no GI rays, the sky's light × a wide occlusion (gi.odin's night; NME_NIGHT_AO only)
-	eye_apply:                                                                                          eng.Compute,
-	flare:                                                                                              eng.Compute, // the sun in the lens
+	eye_apply:                                                                                          eng.GpuProgram,
+	flare:                                                                                              eng.GpuProgram, // the sun in the lens
 	// E5: the scene drawn smaller than the frame (view_size), the eye's picture of it, stretched over the frame
 	scale:                                                                                              f32,
 	up:                                                                                                 Upscale, // upscale.odin
 	low:                                                                                                eng.Image,
 	eye_low,
-	stretch:                                                                                   eng.Compute,
+	stretch:                                                                                   eng.GpuProgram,
 	eye_curve:                                                                                          Display_Curve, // the eye's display curve (display.odin), as last made
 	// the exposure (exposure_apply): fixed at the scene's own level, an 18% card on open ground (the
 	// picture's meter, 2026-12-15..19, removed: shelved/meter_removed_2026-12-19)
@@ -112,12 +113,12 @@ World :: struct {
 	ev_comp:                                                                                            f32, // the exposure compensation (EV; EXPOSURE_COMP_EV, NME_EV_COMP), the curve's stops added (ev_curve.odin)
 	fog:                                                                                                eng.Buffer, // 2026-12-22: haze and mist (fog.odin)
 	fog_lit:                                                                                            f32, // the share of the mist in the sun, for fog_lit_for (the sun's way, the mist's height)
-	fog_grid:                                                                                           eng.Compute, // the near grid (fog_grid.slang), what it writes
-	fog_smooth:                                                                                         eng.Compute, // its columns evened out
+	fog_grid:                                                                                           eng.GpuProgram, // the near grid (fog_grid.slang), what it writes
+	fog_smooth:                                                                                         eng.GpuProgram, // its columns evened out
 	fog_volume,
 	fog_even:                                                                               eng.Image,
-	fog_lights:                                                                                         eng.Compute, // how far each light's light gets every way (its glow's shadows)
-	fog_lights_near:                                                                                    eng.Compute, // the same from the lights' shape maps
+	fog_lights:                                                                                         eng.GpuProgram, // how far each light's light gets every way (its glow's shadows)
+	fog_lights_near:                                                                                    eng.GpuProgram, // the same from the lights' shape maps
 	light_map:                                                                                          eng.Image,
 	glow_maps:                                                                                          [MAX_LIGHTS]Glow_Map, // its layers (fog.odin)
 	lights_seen:                                                                                        [MAX_LIGHTS]int, // the lights of this frame's block (lights_pack)
@@ -134,7 +135,7 @@ World :: struct {
 	gi_on:                                                                bool, // gi_on: used this frame (the town menu's GI switch; gi_set)
 	gi_night_off:                                                                                       bool, // 2026-12-19: the scene's GI left off for the night (E3j's rule)
 	gi_built:                                                                                           bool, // 2026-12-18: GI made (the file's), so the menu can switch it on
-	shade_gi_pass:                                                                                      eng.Compute, // (with gi_built: the shade pass that reads GI's gather)
+	shade_gi_pass:                                                                                      eng.GpuProgram, // (with gi_built: the shade pass that reads GI's gather)
 	flags:                                                                                              u32,
 	voxel,
 	soft_w,
@@ -148,21 +149,21 @@ World :: struct {
 	disc_pass,
 	shade_pass,
 	outline_pass,
-	resolve_pass: eng.Compute,
+	resolve_pass: eng.GpuProgram,
 	tile_lists,
 	placed_list,
 	edges,
 	vis,
 	clk:                                                           eng.Buffer,
 	glass_list:                                                                                         eng.Buffer, // E6: the glass's pixels (scene_faces lists them, scene_glass traces them)
-	glass_pass:                                                                                         eng.Compute,
+	glass_pass:                                                                                         eng.GpuProgram,
 	faces:                                                                                              eng.Buffer, // 2026-12-20: scene_faces' (the houses' face surfaces), per pixel 16 bytes (16 in all: none)
-	faces_pass:                                                                                         eng.Compute, // the houses' surfaces
-	look_pass:                                                                                          eng.Compute, // the materials whose surface is a look (scene_faces_look)
+	faces_pass:                                                                                         eng.GpuProgram, // the houses' surfaces
+	look_pass:                                                                                          eng.GpuProgram, // the materials whose surface is a look (scene_faces_look)
 	looks_folder:                                                                                       string, // the generated folder of its looks.slang (scene.looks_source)
 	shapes_folder:                                                                                      string, // the generated folder of its shapes.slang (scene.shapes_source; "": none)
-	rock_pass:                                                                                          eng.Compute, // basalt and banners (2026-12-25: a program each, only where a scene has them)
-	stone_pass:                                                                                         eng.Compute, // split field stone (2026-12-25)
+	rock_pass:                                                                                          eng.GpuProgram, // basalt and banners (2026-12-25: a program each, only where a scene has them)
+	stone_pass:                                                                                         eng.GpuProgram, // split field stone (2026-12-25)
 	signs:                                                                                              eng.Image, // the banners' signs, painted once (banner_paint.slang; 1 texel without any)
 	ids,
 	depth:                                                                                         eng.Image,
@@ -195,7 +196,7 @@ World :: struct {
 	shaded:                                                                                     bool, // things that dance cast shadows this frame, or did the last (hooks.odin)
 	figures:                                                                                            eng.Buffer, // the bodies drawn, as placed_list (raster/figure.slang)
 	n_figures:                                                                                          u32,
-	figure_pass:                                                                                        eng.Compute,
+	figure_pass:                                                                                        eng.GpuProgram,
 	swayed:                                                                                             bool, // some swayed this frame (sway.odin): these
 	sways:                                                                                              [dynamic]int,
 	n_materials:                                                                                        int, // materials written to the GPU
@@ -216,7 +217,7 @@ World :: struct {
 	light_edges:                                                   eng.Buffer,
 	lights_pass,
 	lights_half_pass,
-	lights_edges_pass:                                                   eng.Compute,
+	lights_edges_pass:                                                   eng.GpuProgram,
 }
 
 // 2026-12-16, night as a tuned blue hour (the user: "directly tune late stage blue hour into night";
@@ -288,7 +289,7 @@ night_t :: proc(to_sun: [3]f32, to_deg: f32) -> f32 { 	// 0 at the anchor, 1 at 
 	return t * t * (3 - 2 * t)
 }
 
-night_on :: proc() -> bool {return eng.env("NME_NIGHT") != "off"}
+night_on :: proc() -> bool {return gpu.env("NME_NIGHT") != "off"}
 
 night_sun :: proc(to_sun: [3]f32) -> [3]f32 {
 	d := linalg.normalize(to_sun)
@@ -304,7 +305,7 @@ night_ev :: proc(to_sun: [3]f32) -> f32 {
 	e := math.asin(clamp(linalg.normalize(to_sun).y, -1, 1)) * math.DEG_PER_RAD
 	t := clamp((NIGHT_ANCHOR - e) / (NIGHT_ANCHOR - NIGHT_FULL_DEG), 0, 1)
 	ev := NIGHT_EV
-	if v, ok := strconv.parse_f32(eng.env("NME_NIGHT_EV")); ok do ev = v
+	if v, ok := strconv.parse_f32(gpu.env("NME_NIGHT_EV")); ok do ev = v
 	return ev * t * t * (3 - 2 * t)
 }
 
@@ -386,7 +387,7 @@ sky_build :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, moon_off := false) {
 			defer free(m0)
 			// 2026-12-17 (the user, "a"): the moon dimmed by the night's darkening too (f, as the held
 			// sky's light), the tuned night's rule for all its light; NME_MOON_DIM=off: real
-			moon_dim := f if eng.env("NME_MOON_DIM") != "off" else 1
+			moon_dim := f if gpu.env("NME_MOON_DIM") != "off" else 1
 			am := atm // 2026-12-17: the moon's sky in clear air (the user: a tighter halo; haze 1 had made it 2-4x Krisciunas & Schaefer's within 20° of the moon)
 			am.haze = NIGHT_MOON_HAZE
 			if am.haze != (atm.haze if atm.haze > 0 else 1) { 	// (in the scene's own air: night_real)
@@ -497,8 +498,8 @@ star_limit :: proc(m: ^shade.Sky_Map, la, strength: f32) -> (limit, sky: f32) {
 eye_on :: proc(s: ^scene.Scene) -> bool {
 	return(
 		!s.file.exposure.fixed &&
-		eng.env("NME_EXPOSURE") != "off" &&
-		eng.env("NME_EYE") != "camera" \
+		gpu.env("NME_EXPOSURE") != "off" &&
+		gpu.env("NME_EYE") != "camera" \
 	)
 }
 
@@ -545,7 +546,7 @@ flare_draw :: proc(w: ^World, push: ^Push, view: [2]u32, to, colour: [3]f32, wid
 		{.VERTEX_SHADER},
 		{.SHADER_READ},
 	)
-	eng.raster_draw(w.g, &w.flare, &w.frame, nil, {}, 6, 9, &q, onto = true)
+	eng.raster_draw(&w.flare, &w.frame, nil, {}, 6, 9, &q, onto = true)
 }
 
 // eye_apply's parameters (its prm)
@@ -575,11 +576,11 @@ light_block :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, lamps: f32 = 0) -> (l: L
 	k := m.to_key
 	l.sun = {k.x, k.y, k.z, m.origin}
 	light := m.key
-	if eng.env("NME_SUN") == "off" do light = {}
-	if eng.env("NME_SKY") != "off" do l.sh = m.sh
+	if gpu.env("NME_SUN") == "off" do light = {}
+	if gpu.env("NME_SKY") != "off" do l.sh = m.sh
 	l.sun_light = {light.x, light.y, light.z, 1}
 	tone := s.file.tonemap
-	if t := eng.env("NME_TONEMAP"); t != "" do tone = t
+	if t := gpu.env("NME_TONEMAP"); t != "" do tone = t
 	// 2026-12-19 (the user: the sun's disc exactly the moon's size): drawn at the moon's drawn size (the
 	// look's moon_drawn, the F1 menu's), its light the same, spread over it (was its true 0.53°; the
 	// shadows' softness keeps the file's angular_size)
@@ -587,8 +588,8 @@ light_block :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, lamps: f32 = 0) -> (l: L
 	l.display = {
 		2 if tone == "filmic" else 0,
 		exposure(s, m, lamps),
-		0 if eng.env("NME_STARS") == "off" else 1,
-		0 if eng.env("NME_AMBIENT_SPEC") == "off" else 1,
+		0 if gpu.env("NME_STARS") == "off" else 1,
+		0 if gpu.env("NME_AMBIENT_SPEC") == "off" else 1,
 	}
 	l.sun_disc = {m.to_sun.x, m.to_sun.y, m.to_sun.z, math.cos(disk)}
 	l.sun_seen = {m.sun.x, m.sun.y, m.sun.z, 1}
@@ -621,14 +622,14 @@ light_block :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, lamps: f32 = 0) -> (l: L
 			pla, pstrength := eye_adaptation(phys, lamps)
 			stars, _ = star_limit(phys, pla, pstrength)
 			gain := s.file.look.sky_gain if s.file.look.sky_gain > 0 else NIGHT_SKY_GAIN // (the scene's look, live in the town demo)
-			if v, ok := strconv.parse_f32(eng.env("NME_NIGHT_SKY_GAIN")); ok do gain = v
+			if v, ok := strconv.parse_f32(gpu.env("NME_NIGHT_SKY_GAIN")); ok do gain = v
 			l.sun_seen.w =
 				math.lerp(f32(1), s.file.look.star_gain, pstrength) *
 				math.lerp(f32(1), gain, night_t(s.file.sun.to_sun, NIGHT_STARS_DEG))
 			l.night_look.x = NIGHT_STAR_SIGMA
 			l.night_look.y = NIGHT_TWINKLE
 			l.night_look.z = night_moon_even // the moon's sky kept on the drawn sky (0: no moon)
-			if v, ok := strconv.parse_f32(eng.env("NME_TWINKLE")); ok do l.night_look.y = v
+			if v, ok := strconv.parse_f32(gpu.env("NME_TWINKLE")); ok do l.night_look.y = v
 			b := night_light_tint * (f32(shade.NIGHT_GLOW) * gain / f32(shade.LUX_PER_UNIT))
 			l.night_sky = {b.x, b.y, b.z, ts}
 			fmt.printfln(
@@ -665,7 +666,7 @@ LAMPS_FLAG :: 4096
 HDR_HEADROOM_CDM2 :: 20000 // cd/m²: the brightest the HDR target keeps exact (a flame: ~10,000-16,000 measured)
 
 exposure :: proc(s: ^scene.Scene, m: ^shade.Sky_Map, lamps: f32 = 0) -> f32 {
-	if s.file.exposure.fixed || eng.env("NME_EXPOSURE") == "off" do return 1
+	if s.file.exposure.fixed || gpu.env("NME_EXPOSURE") == "off" do return 1
 	ev := shade.light_ev(m.ground_up + lamps)
 	x, comp := shade.exposure(ev, s.file.exposure.stops, s.file.exposure.curve, eye_on(s)) // E3i: the eye's own
 	if eye_on(s) {
@@ -754,7 +755,7 @@ eye_params_make :: proc(w: ^World, lb: ^Light_Block, la, strength: f32) -> (e: E
 	e.key.z = fire_shown_la(w) // 2026-12-20: the fires' own exposure (fire.odin)
 	e.look.x = FIRE_AGX
 	w.eye_base = e
-	if eng.env("NME_EYE") == "agx" { 	// the Cycles check (LIGHT_CURVE.md): exposure and AgX only, no night step
+	if gpu.env("NME_EYE") == "agx" { 	// the Cycles check (LIGHT_CURVE.md): exposure and AgX only, no night step
 		e.curve.t = {}
 		e.curve.scale.x = 1
 		fmt.println("eye: NME_EYE=agx: exposure and AgX only")
@@ -779,7 +780,7 @@ set_day :: proc(w: ^World, day: bool) {
 	if day == is_day(w) do return
 	turn_sun(w, day)
 	relight(w, true)
-	if w.gi_built && !w.gi_night && eng.env("NME_GI") != "on" { 	// (E3j's rule: none by night)
+	if w.gi_built && !w.gi_night && gpu.env("NME_GI") != "on" { 	// (E3j's rule: none by night)
 		w.gi_night_off = math.pow(10, w.scene_la) < GI_NIGHT_LA
 		gi_set(w, !w.gi_night_off)
 		w.gi_at_open = w.gi_on
@@ -811,10 +812,10 @@ relight :: proc(w: ^World, sky: bool) {
 	w.up.relit = true
 	w.gi.block.wake.y = 1
 	w.forest.meadow.light_due = true
-	eng.wait_idle(g)
+	eng.wait_idle()
 	if sky {
 		sky_build(&w.s, w.sky, w.moon_off || w.turned)
-		eng.buffer_upload(g, &w.sky_buf, ([^]byte)(&w.sky.texels)[:size_of(w.sky.texels)])
+		eng.buffer_upload(&w.sky_buf, ([^]byte)(&w.sky.texels)[:size_of(w.sky.texels)])
 	}
 	lamps, _ := lamps_on_ground(w)
 	lb := light_block(&w.s, w.sky, lamps)
@@ -822,14 +823,14 @@ relight :: proc(w: ^World, sky: bool) {
 	milky_way(w)
 	w.exposure = lb.display.y
 	fog_update(w, &lb) // (dims lb by the haze)
-	eng.buffer_upload(g, &w.light, ([^]byte)(&lb)[:size_of(Light_Block)])
+	eng.buffer_upload(&w.light, ([^]byte)(&lb)[:size_of(Light_Block)])
 	la, strength := eye_adaptation(w.sky, lamps)
 	ep := eye_params_make(w, &lb, la, strength)
-	eng.buffer_upload(g, &w.eye_params, ([^]byte)(&ep)[:size_of(Eye_Params)])
+	eng.buffer_upload(&w.eye_params, ([^]byte)(&ep)[:size_of(Eye_Params)])
 	w.eye_push.adapt = {math.log10(la), lb.display.y, strength, lb.display.x}
 	w.scene_la = math.log10(la)
 	w.exposure_set = false // (exposure_apply starts afresh: eye_params, just written, are without its part. By day the level alone looked unchanged: a white picture)
-	if eng.env("NME_SHADOW") != "off" {
+	if gpu.env("NME_SHADOW") != "off" {
 		if lb.sun_light.x + lb.sun_light.y + lb.sun_light.z <= 0 || w.s.to_key.y <= 0 do w.flags &~= 1
 		else do w.flags |= 1
 	}
@@ -844,7 +845,7 @@ relight :: proc(w: ^World, sky: bool) {
 				&w.s,
 				w.s.to_key,
 				map_from(w),
-				!w.soft && !w.samples && eng.env("NME_SHAPE_MAP") != "off",
+				!w.soft && !w.samples && gpu.env("NME_SHAPE_MAP") != "off",
 			)
 			for &inst, i in w.s.instances do if loose[i] do inst.still = 0
 			if w.shape_map.on do scene.shape_map_moves(g, &w.shape_map, &w.s)
@@ -865,7 +866,7 @@ map_from :: proc(w: ^World) -> f32 {
 @(private = "file")
 map_follow :: proc(w: ^World, eye: [3]f32) {
 	if scene.shape_map_lost(&w.shape_map, eye) {
-		eng.wait_idle(w.g)
+		eng.wait_idle()
 		if scene.shape_map_again(w.g, &w.shape_map, eye) do resolve_make_again(w)
 	}
 	scene.shape_map_follow(w.g, &w.shape_map, eye)
@@ -873,15 +874,14 @@ map_follow :: proc(w: ^World, eye: [3]f32) {
 
 @(private)
 resolve_make_again :: proc(w: ^World) {
-	eng.compute_destroy(w.g, &w.resolve_pass)
+	eng.program_destroy(&w.resolve_pass)
 	resolve_make(w)
 }
 
 // What each pixel shows and its shadows, bound to the shape maps as they stand
 @(private = "file")
 resolve_make :: proc(w: ^World) {
-	w.resolve_pass = eng.compute_create(
-		w.g,
+	w.resolve_pass = gpu.compute_create(
 		"scene_resolve_forest" if w.forest.on else "scene_resolve_land" if w.land.on else "scene_resolve",
 		forest_binds(w, land_binds(w, resolve_binds(w), true), true),
 		size_of(Push),
@@ -922,13 +922,13 @@ resolve_binds :: proc(w: ^World) -> []eng.Binding {
 milky_way :: proc(w: ^World) {
 	if !w.mw_eye || w.mw_baked do return
 	w.mw_baked = true
-	bake := eng.compute_create(w.g, "milky_way_bake", []eng.Binding{&w.mw_map})
-	eng.compute_once(w.g, &bake, {MW_W / 8, MW_H / 8, 1})
-	eng.compute_destroy(w.g, &bake)
+	bake := gpu.compute_create("milky_way_bake", []eng.Binding{&w.mw_map})
+	eng.compute_once(&bake, {MW_W / 8, MW_H / 8, 1})
+	eng.program_destroy(&bake)
 }
 
 // moon_off: whether the moon is out (nil: as NME_MOON says, or the file)
-open :: proc(w: ^World, g: ^eng.Gpu, path: string, moon_off: Maybe(bool) = nil) -> bool {
+open :: proc(w: ^World, g: ^gpu.Gpu, path: string, moon_off: Maybe(bool) = nil) -> bool {
 	s, ok := scene.load(path)
 	if !ok do return false
 	open_scene(w, g, path, s, moon_off)
@@ -938,7 +938,7 @@ open :: proc(w: ^World, g: ^eng.Gpu, path: string, moon_off: Maybe(bool) = nil) 
 // The world of a scene already loaded (open's; reload.odin's)
 open_scene :: proc(
 	w: ^World,
-	g: ^eng.Gpu,
+	g: ^gpu.Gpu,
 	path: string,
 	s: scene.Scene,
 	moon_off: Maybe(bool) = nil,
@@ -949,17 +949,17 @@ open_scene :: proc(
 	// its shapes that are looks, in every shader that meets shapes from now on (step 5 of
 	// "Merging NME"): those it reads compiled again with them, all at once
 	if len(w.s.shape_looks) > 0 {
-		w.shapes_folder = eng.generated_folder(
+		w.shapes_folder = gpu.generated_folder(
 			"shapes.slang",
 			scene.shapes_source(&w.s),
 			context.allocator,
 		)
-		eng.set_shapes_folder(w.shapes_folder)
-		eng.precompile_shaders(eng.all_shader_files())
+		gpu.set_shapes_folder(w.shapes_folder)
+		gpu.precompile_shaders(gpu.all_shader_files())
 	}
 	w.sun_file = s.file.sun.to_sun
 	if day, ok := w.day.?; ok do turn_sun(w, day)
-	if v, ok := strconv.parse_f32(eng.env("NME_FOV")); ok && v > 0 && v < 170 do w.s.file.camera.fov_y = v
+	if v, ok := strconv.parse_f32(gpu.env("NME_FOV")); ok && v > 0 && v < 170 do w.s.file.camera.fov_y = v
 	w.debris.params = w.s.file.destruction.debris
 	if w.debris.params.gravity == 0 do w.debris.params.gravity = 9.81
 	if w.debris.params.density == 0 do w.debris.params.density = 1500
@@ -996,23 +996,22 @@ open_scene :: proc(
 	// S3: the ground's procedural surface (all 0 when its material has none)
 	gsurf := scene.ground_surface(&w.s)
 	w.ground_surface = eng.buffer_create(
-		g,
 		size_of(scene.Ground_Surface),
 		{.UNIFORM_BUFFER, .TRANSFER_DST},
 	)
-	eng.buffer_upload(g, &w.ground_surface, ([^]byte)(&gsurf)[:size_of(scene.Ground_Surface)])
+	eng.buffer_upload(&w.ground_surface, ([^]byte)(&gsurf)[:size_of(scene.Ground_Surface)])
 	w.ground_has_surface = gsurf.base.w > 0
 	if w.ground_has_surface do fmt.printfln("ground: surface %s", w.s.file.materials[w.s.file.ground.paved.material if scene.has_land(&w.s) else w.s.file.ground.material].surface)
 
-	if eng.env("NME_LIGHTS") != "off" { 	// NME_LIGHTS=off: no point lights (the night's moon and sky alone)
+	if gpu.env("NME_LIGHTS") != "off" { 	// NME_LIGHTS=off: no point lights (the night's moon and sky alone)
 		lights_from_file(w)
 		lights_from_glow(w)
 	}
 	if len(w.lights) > 0 do fmt.printfln("lights: %d", len(w.lights))
-	if v, vok := strconv.parse_f32(eng.env("NME_LIGHT_RADIUS")); vok && v > 0 do light_radius_most = v
+	if v, vok := strconv.parse_f32(gpu.env("NME_LIGHT_RADIUS")); vok && v > 0 do light_radius_most = v
 	w.sky = new(shade.Sky_Map)
 	w.moon_off =
-		moon_off.? or_else ((s.file.moon.off && eng.env("NME_MOON") != "on" || eng.env("NME_MOON") == "off") if !w.linked else s.file.moon.off)
+		moon_off.? or_else ((s.file.moon.off && gpu.env("NME_MOON") != "on" || gpu.env("NME_MOON") == "off") if !w.linked else s.file.moon.off)
 	sky_build(&w.s, w.sky, w.moon_off || w.turned)
 	lamps, _ := lamps_on_ground(w)
 	lb := light_block(&w.s, w.sky, lamps)
@@ -1022,10 +1021,10 @@ open_scene :: proc(
 	fog_open(w)
 	fog_update(w, &lb) // (dims lb by the haze)
 	w.glass_lum = lb.glass.w
-	w.light = eng.buffer_create(g, size_of(Light_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-	eng.buffer_upload(g, &w.light, ([^]byte)(&lb)[:size_of(Light_Block)])
-	w.sky_buf = eng.buffer_create(g, size_of(w.sky.texels), {.STORAGE_BUFFER, .TRANSFER_DST})
-	eng.buffer_upload(g, &w.sky_buf, ([^]byte)(&w.sky.texels)[:size_of(w.sky.texels)])
+	w.light = eng.buffer_create(size_of(Light_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	eng.buffer_upload(&w.light, ([^]byte)(&lb)[:size_of(Light_Block)])
+	w.sky_buf = eng.buffer_create(size_of(w.sky.texels), {.STORAGE_BUFFER, .TRANSFER_DST})
+	eng.buffer_upload(&w.sky_buf, ([^]byte)(&w.sky.texels)[:size_of(w.sky.texels)])
 
 	w.frame = screen_image(
 		w,
@@ -1052,20 +1051,20 @@ open_scene :: proc(
 		w.eye_tmp = screen_buffer(w, .Eye_Tmp, int(lw * lh) * 4, {.STORAGE_BUFFER})
 		la, strength := eye_adaptation(w.sky, lamps)
 		ep := eye_params_make(w, &lb, la, strength)
-		w.eye_params = eng.buffer_create(g, size_of(Eye_Params), {.STORAGE_BUFFER, .TRANSFER_DST})
-		eng.buffer_upload(g, &w.eye_params, ([^]byte)(&ep)[:size_of(Eye_Params)])
-		w.mw_map = eng.buffer_create(g, MW_W * MW_H * 8, {.STORAGE_BUFFER})
+		w.eye_params = eng.buffer_create(size_of(Eye_Params), {.STORAGE_BUFFER, .TRANSFER_DST})
+		eng.buffer_upload(&w.eye_params, ([^]byte)(&ep)[:size_of(Eye_Params)])
+		w.mw_map = eng.buffer_create(MW_W * MW_H * 8, {.STORAGE_BUFFER})
 		milky_way(w)
 		lut := agx_lut_load()
 		lut4 := make([][4]f32, len(lut) / 3, context.temp_allocator) // 2026-12-19: a node a float4 (eye_apply: 4 reads a pixel, not 12)
 		for &v, i in lut4 do v = {lut[3 * i], lut[3 * i + 1], lut[3 * i + 2], 0}
-		w.agx_buf = eng.buffer_create(g, len(lut4) * 16, {.STORAGE_BUFFER, .TRANSFER_DST})
-		eng.buffer_upload(g, &w.agx_buf, ([^]byte)(raw_data(lut4))[:len(lut4) * 16])
+		w.agx_buf = eng.buffer_create(len(lut4) * 16, {.STORAGE_BUFFER, .TRANSFER_DST})
+		eng.buffer_upload(&w.agx_buf, ([^]byte)(raw_data(lut4))[:len(lut4) * 16])
 		w.exposure_on = eye_on(&w.s)
 		w.exposure_shown = -99
 		mode: f32 = 1 if eye_on(&w.s) else 0 // NME_STATS=camera: 2 (below)
 		comp := EXPOSURE_COMP_EV
-		if v, vok := strconv.parse_f32(eng.env("NME_EV_COMP")); vok do comp = v
+		if v, vok := strconv.parse_f32(gpu.env("NME_EV_COMP")); vok do comp = v
 		if comp != 0 do fmt.printfln("eye: exposure compensation %+.2f EV", comp)
 		w.ev_comp = comp
 		nev := night_ev(w.s.file.sun.to_sun)
@@ -1081,21 +1080,21 @@ open_scene :: proc(
 		}
 		w.scene_la = math.log10(la)
 	}
-	w.exact = eng.env("NME_RENDER") == "exact"
+	w.exact = gpu.env("NME_RENDER") == "exact"
 	w.voxel = 0.04
-	if v, vok := strconv.parse_f32(eng.env("NME_VOXEL")); vok && v > 0 do w.voxel = v
-	w.flags = (w.flags & FOG_FLAG) | u32(0 if eng.env("NME_SHADOW") == "off" else 1)
+	if v, vok := strconv.parse_f32(gpu.env("NME_VOXEL")); vok && v > 0 do w.voxel = v
+	w.flags = (w.flags & FOG_FLAG) | u32(0 if gpu.env("NME_SHADOW") == "off" else 1)
 	if lb.sun_light.x + lb.sun_light.y + lb.sun_light.z <= 0 || w.s.to_key.y <= 0 {
 		w.flags &~= 1 // E3d: a key light that sends no light (the blue hour's sun under the horizon, no moon) casts no shadow
 	}
-	w.samples = eng.env("NME_EXACT") == "off" // the *_samples programs
+	w.samples = gpu.env("NME_EXACT") == "off" // the *_samples programs
 	// S2b: a sun with a size casts soft shadows (scene_shadow_soft); its angular radius's tangent
 	w.soft_w = math.tan(w.s.file.sun.angular_size / 2 * math.RAD_PER_DEG)
-	w.soft = w.soft_w > 0 && w.flags & 1 != 0 && !w.samples && eng.env("NME_SOFT") == "on"
+	w.soft = w.soft_w > 0 && w.flags & 1 != 0 && !w.samples && gpu.env("NME_SOFT") == "on"
 	if !w.soft do w.soft_w = 0
 	w.pad = 0.5 * w.voxel * scene.BRICK if w.soft else 0 // scene_shadow.slang's SOFT_PAD
-	if w.ground_has_surface && eng.env("NME_SURFACE") != "off" && !scene.has_land(&w.s) do w.flags |= 32 // scene_shade: the ground's surface
-	switch eng.env("NME_STATS") { 	// per pixel: instances entered, cells visited, shapes tested (R, G, B)
+	if w.ground_has_surface && gpu.env("NME_SURFACE") != "off" && !scene.has_land(&w.s) do w.flags |= 32 // scene_shade: the ground's surface
+	switch gpu.env("NME_STATS") { 	// per pixel: instances entered, cells visited, shapes tested (R, G, B)
 	case "camera":
 		w.flags |= 8; w.eye_push.eye.w = 2
 	case "shadow":
@@ -1107,7 +1106,7 @@ open_scene :: proc(
 		!w.exact &&
 		!w.samples &&
 		w.s.file.global_illumination.enabled &&
-		eng.env("NME_GI") != "off" &&
+		gpu.env("NME_GI") != "off" &&
 		!scene.has_land(&w.s) // (a land: LARGE_TERRAIN.md, stage 5)
 	w.gi_on = w.gi_built
 	// E3j: no GI at night (cost follows impact): adapted under GI_NIGHT_LA, the (old grid's) probes' light
@@ -1117,20 +1116,19 @@ open_scene :: proc(
 	// a wide occlusion instead (gi.odin's night; it blackens detailed houses: a point on one is inside
 	// its own box). Decided at load: a lamp-lit interior at night would want its lamps' bounce (CONCEPT
 	// E6: the rule keyed to impact, not darkness).
-	if w.gi_on && eng.env("NME_GI") != "on" {
+	if w.gi_on && gpu.env("NME_GI") != "on" {
 		if night_la, _ := eye_adaptation(w.sky, lamps); night_la < GI_NIGHT_LA {
-			if eng.env("NME_NIGHT_AO") != "" do w.gi_night = true
+			if gpu.env("NME_NIGHT_AO") != "" do w.gi_night = true
 			else {
 				w.gi_on, w.gi_night_off = false, true // 2026-12-19 (the user): off at night (the old grid's GI had been buggy, of little value); made though, the user's call after the new GI: the menu's switch can bring it in
 				fmt.printfln("GI: off at night (adapted to %.3g cd/m², under %g; made: the F1 menu switches it on; NME_GI=on: on)", night_la, GI_NIGHT_LA)
 			}
 		}
 	}
-	w.raster = eng.env("NME_PRIMARY") != "march" || scene.has_land(&w.s) // drawn outlines by default (2026-12-11)
+	w.raster = gpu.env("NME_PRIMARY") != "march" || scene.has_land(&w.s) // drawn outlines by default (2026-12-11)
 	gs := &w.gs
 	if w.exact {
-		w.debug_pass = eng.compute_create(
-			g,
+		w.debug_pass = gpu.compute_create(
 			"scene_debug",
 			[]eng.Binding {
 				frame,
@@ -1145,7 +1143,7 @@ open_scene :: proc(
 		)
 		return
 	}
-	room := eng.card_left(g) - CARD_LATER // for the distances: what the rest leaves; the far pictures make do with what these leave (WORLD_IN_PIECES.md 4.11)
+	room := eng.gpu_memory_left() - CARD_LATER // for the distances: what the rest leaves; the far pictures make do with what these leave (WORLD_IN_PIECES.md 4.11)
 	if w.screen.images[.Depth].image == 0 do room -= SCREEN_PIXEL * int(frame.extent.width * frame.extent.height)
 	w.bricks = scene.bricks_build(
 		g,
@@ -1194,21 +1192,19 @@ open_scene :: proc(
 		if scene.has_basalt(&w.s) {
 			size := [3]u32{5 * 376, 544, 3} if scene.has_banner(&w.s) else 1 // (1 cm)
 			w.signs = eng.image_create(
-				g,
 				size.x,
 				size.y,
 				.R8G8B8A8_UNORM,
 				{.STORAGE, .SAMPLED},
 				size.z,
 			)
-			eng.image_general(g, &w.signs)
+			eng.image_general(&w.signs)
 			if size.x > 1 {
-				paint := eng.compute_create(g, "banner_paint", []eng.Binding{&w.signs}, 0)
-				defer eng.compute_destroy(g, &paint)
-				eng.compute_once(g, &paint, {(size.x + 7) / 8, (size.y + 7) / 8, size.z})
+				paint := gpu.compute_create("banner_paint", []eng.Binding{&w.signs}, 0)
+				defer eng.program_destroy(&paint)
+				eng.compute_once(&paint, {(size.x + 7) / 8, (size.y + 7) / 8, size.z})
 			}
-			w.rock_pass = eng.compute_create(
-				g,
+			w.rock_pass = gpu.compute_create(
 				"scene_faces_rock",
 				[]eng.Binding {
 					reads[0],
@@ -1222,16 +1218,15 @@ open_scene :: proc(
 				size_of(Push),
 			)
 		}
-		if scene.has_fieldstone(&w.s) do w.stone_pass = eng.compute_create(g, "scene_faces_stone", []eng.Binding{reads[0], reads[1], reads[2], reads[3], reads[4], reads[5], &w.glass_list}, size_of(Push))
-		if scene.has_house_faces(&w.s) do w.faces_pass = eng.compute_create(g, "scene_faces", reads, size_of(Push))
+		if scene.has_fieldstone(&w.s) do w.stone_pass = gpu.compute_create("scene_faces_stone", []eng.Binding{reads[0], reads[1], reads[2], reads[3], reads[4], reads[5], &w.glass_list}, size_of(Push))
+		if scene.has_house_faces(&w.s) do w.faces_pass = gpu.compute_create("scene_faces", reads, size_of(Push))
 		if scene.has_looks(&w.s) { 	// (step 5 of "Merging NME": the looks compiled into its include)
-			w.looks_folder = eng.generated_folder(
+			w.looks_folder = gpu.generated_folder(
 				"looks.slang",
 				scene.looks_source(&w.s),
 				context.allocator,
 			)
-			w.look_pass = eng.compute_create(
-				g,
+			w.look_pass = gpu.compute_create(
 				"scene_faces_look",
 				reads[:6],
 				size_of(Push),
@@ -1240,16 +1235,15 @@ open_scene :: proc(
 		}
 	}
 	// (the fires' glow in the air reads both)
-	w.lights_ubo = eng.buffer_create(g, size_of(Lights_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	w.lights_ubo = eng.buffer_create(size_of(Lights_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	w.light_map = eng.image_create(
-		g,
 		FOG_LIGHT_N,
 		FOG_LIGHT_N,
 		.R32_SFLOAT,
 		{.STORAGE, .SAMPLED},
 		MAX_LIGHTS,
 	)
-	eng.image_general(g, &w.light_map)
+	eng.image_general(&w.light_map)
 	upscale_notes_open(w)
 	fires_open(w, {frame.extent.width, frame.extent.height}) // E4 (fire.odin)
 	if w.hooks.open != nil do w.hooks.open(w)
@@ -1262,9 +1256,8 @@ open_scene :: proc(
 			&w.agx_buf,
 			eng.Sampled{&w.fires.image, bricks.sampler},
 		} // (the fires' image: the glow in the air)
-		w.eye_apply = eng.compute_create(g, "eye_apply", eye, size_of(Eye_Push))
-		w.flare = eng.raster_create(
-			g,
+		w.eye_apply = gpu.compute_create("eye_apply", eye, size_of(Eye_Push))
+		w.flare = gpu.raster_create(
 			"flare",
 			[]eng.Binding{&w.vis, eng.Sampled{&w.hdr, bricks.sampler}},
 			size_of(Flare_Push),
@@ -1272,7 +1265,7 @@ open_scene :: proc(
 			.UNDEFINED,
 			.Added,
 		)
-		if v, ok := strconv.parse_f32(eng.env("NME_FLARE")); ok do LENS_FLARE = v
+		if v, ok := strconv.parse_f32(gpu.env("NME_FLARE")); ok do LENS_FLARE = v
 		w.low = screen_image(
 			w,
 			.Low,
@@ -1282,15 +1275,14 @@ open_scene :: proc(
 			{.STORAGE, .SAMPLED},
 		)
 		eye[1] = &w.low
-		w.eye_low = eng.compute_create(g, "eye_apply", eye, size_of(Eye_Push))
-		w.stretch = eng.compute_create(
-			g,
+		w.eye_low = gpu.compute_create("eye_apply", eye, size_of(Eye_Push))
+		w.stretch = gpu.compute_create(
 			"upscale_stretch",
 			[]eng.Binding{frame, eng.Sampled{&w.low, bricks.sampler}},
 			16,
 		)
 		w.scale = 0.667
-		if v, ok := strconv.parse_f32(eng.env("NME_SCALE")); ok do w.scale = clamp(v, 0.25, 1)
+		if v, ok := strconv.parse_f32(gpu.env("NME_SCALE")); ok do w.scale = clamp(v, 0.25, 1)
 	}
 	field := eng.Sampled{&bricks.atlas, bricks.sampler}
 	tiles_x, tiles_y := (frame.extent.width + 7) / 8, (frame.extent.height + 7) / 8
@@ -1300,21 +1292,19 @@ open_scene :: proc(
 		int(tiles_x * tiles_y) * 32 * 4,
 		{.STORAGE_BUFFER},
 	)
-	w.tiles_pass = eng.compute_create(
-		g,
+	w.tiles_pass = gpu.compute_create(
 		"instance_tiles",
 		[]eng.Binding{eng.Table{&bricks.top, &w.gs.instances}, &w.tile_lists},
 		size_of(Push),
 	)
-	w.clk = eng.buffer_create(g, 32, {.STORAGE_BUFFER}, host = true) // binding 6 of both, read only by scene_march_clock
+	w.clk = eng.buffer_create(32, {.STORAGE_BUFFER}, host = true) // binding 6 of both, read only by scene_march_clock
 	for i in 0 ..< 8 do ([^]u32)(w.clk.mapped)[i] = 0
 	cells := eng.Texels{&bricks.cells, .R32G32_UINT}
 	list := eng.Texels{&gs.shapes, .R32G32B32A32_UINT}
 	planes := eng.Texels{&gs.planes, .R32G32B32A32_SFLOAT}
 	march :=
 		"scene_march_clock" if g.shader_clock else "scene_march_samples" if w.samples else "scene_march"
-	w.march_pass = eng.compute_create(
-		g,
+	w.march_pass = gpu.compute_create(
 		march,
 		[]eng.Binding {
 			&w.vis,
@@ -1354,14 +1344,12 @@ open_scene :: proc(
 			own := figure_pairs(w)
 			w.n_figures = u32(len(own))
 			w.figures = eng.buffer_create(
-				g,
 				max(len(own), 1) * 8,
 				{.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST},
 			)
 			if len(own) > 0 {
-				eng.buffer_upload(g, &w.figures, slice.to_bytes(own))
-				w.figure_pass = eng.raster_create(
-					g,
+				eng.buffer_upload(&w.figures, slice.to_bytes(own))
+				w.figure_pass = gpu.raster_create(
 					"figure",
 					[]eng.Binding {
 						eng.Table{&bricks.top, &w.gs.instances},
@@ -1380,10 +1368,10 @@ open_scene :: proc(
 			&w.s,
 			w.s.to_key,
 			map_from(w),
-			w.flags & 1 != 0 && !w.soft && !w.samples && eng.env("NME_SHAPE_MAP") != "off",
+			w.flags & 1 != 0 && !w.soft && !w.samples && gpu.env("NME_SHAPE_MAP") != "off",
 		)
 		m := &w.shape_map
-		lamps := lamps_in(w) if !w.samples && eng.env("NME_SHAPE_MAP") != "off" else nil
+		lamps := lamps_in(w) if !w.samples && gpu.env("NME_SHAPE_MAP") != "off" else nil
 		w.lamp_maps = scene.lamp_maps_build(g, &w.s, lamps)
 		n := &w.lamp_maps
 		w.light_mask = screen_buffer(
@@ -1427,12 +1415,11 @@ open_scene :: proc(
 			{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST},
 		)
 		append(&shadow_binds, &w.edges)
-		w.disc_pass = eng.compute_create(g, "scene_shadow_disc", shadow_binds[:], size_of(Push))
+		w.disc_pass = gpu.compute_create("scene_shadow_disc", shadow_binds[:], size_of(Push))
 	} else {
 		append(&shadow_binds, eng.Uniform{&w.lights_ubo})
 	}
-	w.shadow_pass = eng.compute_create(
-		g,
+	w.shadow_pass = gpu.compute_create(
 		"scene_shadow_samples" if w.samples else "scene_shadow_soft" if w.soft else "scene_shadow",
 		shadow_binds[:],
 		size_of(Push),
@@ -1445,8 +1432,7 @@ open_scene :: proc(
 		int(((frame.extent.width + 1) / 2) * ((frame.extent.height + 1) / 2)) * 8,
 		{.STORAGE_BUFFER},
 	)
-	w.lights_half_pass = eng.compute_create(
-		g,
+	w.lights_half_pass = gpu.compute_create(
 		"scene_lights_half",
 		[]eng.Binding {
 			&w.vis,
@@ -1466,8 +1452,7 @@ open_scene :: proc(
 		(4 + 2 * int(frame.extent.width * frame.extent.height)) * 4,
 		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST},
 	)
-	w.lights_pass = eng.compute_create(
-		g,
+	w.lights_pass = gpu.compute_create(
 		"scene_lights",
 		[]eng.Binding {
 			&w.vis,
@@ -1483,9 +1468,8 @@ open_scene :: proc(
 		},
 		size_of(Push),
 	)
-	if w.faces_pass.pipeline != 0 do w.glass_pass = eng.compute_create(g, "scene_glass", []eng.Binding{&w.vis, eng.Table{&bricks.top, &w.gs.instances}, cells, field, list, planes, &gs.materials, eng.Uniform{&w.light}, &w.sky_buf, &w.faces, &w.glass_list, eng.Texels{&gs.shapes, .R32G32B32A32_UINT}, eng.Uniform{&w.lights_ubo}}, size_of(Push))
-	w.lights_edges_pass = eng.compute_create(
-		g,
+	if w.faces_pass.pipeline != 0 do w.glass_pass = gpu.compute_create("scene_glass", []eng.Binding{&w.vis, eng.Table{&bricks.top, &w.gs.instances}, cells, field, list, planes, &gs.materials, eng.Uniform{&w.light}, &w.sky_buf, &w.faces, &w.glass_list, eng.Texels{&gs.shapes, .R32G32B32A32_UINT}, eng.Uniform{&w.lights_ubo}}, size_of(Push))
+	w.lights_edges_pass = gpu.compute_create(
 		"scene_lights_edges",
 		[]eng.Binding {
 			&w.vis,
@@ -1501,15 +1485,14 @@ open_scene :: proc(
 		size_of(Push),
 	)
 	{ 	// 2026-12-22: the air near the eye (a cell each with the grid off)
-		on := eng.env("NME_FOG_GRID") != "off"
+		on := gpu.env("NME_FOG_GRID") != "off"
 		n: [3]u32 = {FOG_NX, FOG_NY, FOG_NZ + 1} if on else {1, 1, 1}
 		for img in ([]^eng.Image{&w.fog_volume, &w.fog_even}) {
-			img^ = eng.image_create(g, n.x, n.y, .R16G16B16A16_SFLOAT, {.STORAGE, .SAMPLED}, n.z)
-			eng.image_general(g, img)
+			img^ = eng.image_create(n.x, n.y, .R16G16B16A16_SFLOAT, {.STORAGE, .SAMPLED}, n.z)
+			eng.image_general(img)
 		}
-		if w.raster do w.fog_lights_near = eng.compute_create(g, "fog_lights_near", []eng.Binding{eng.Uniform{&w.lights_ubo}, eng.Texels{&w.lamp_maps.texels, .R32G32_UINT}, eng.Texels{&w.lamp_maps.ids, .R32G32_UINT}, eng.Texels{&w.lamp_maps.planes, .R32G32B32A32_SFLOAT}, &w.light_map}, size_of(Push))
-		w.fog_lights = eng.compute_create(
-			g,
+		if w.raster do w.fog_lights_near = gpu.compute_create("fog_lights_near", []eng.Binding{eng.Uniform{&w.lights_ubo}, eng.Texels{&w.lamp_maps.texels, .R32G32_UINT}, eng.Texels{&w.lamp_maps.ids, .R32G32_UINT}, eng.Texels{&w.lamp_maps.planes, .R32G32B32A32_SFLOAT}, &w.light_map}, size_of(Push))
+		w.fog_lights = gpu.compute_create(
 			"fog_lights",
 			[]eng.Binding {
 				&w.vis,
@@ -1524,8 +1507,7 @@ open_scene :: proc(
 			size_of(Push),
 		)
 		if on {
-			w.fog_grid = eng.compute_create(
-				g,
+			w.fog_grid = gpu.compute_create(
 				"fog_grid",
 				[]eng.Binding {
 					&w.fog_volume,
@@ -1546,8 +1528,7 @@ open_scene :: proc(
 				},
 				size_of(Push),
 			)
-			w.fog_smooth = eng.compute_create(
-				g,
+			w.fog_smooth = gpu.compute_create(
 				"fog_smooth",
 				[]eng.Binding{&w.fog_even, eng.Sampled{&w.fog_volume, bricks.sampler}},
 				size_of(Push),
@@ -1558,14 +1539,14 @@ open_scene :: proc(
 	}
 	if w.gi_built {
 		bounce: f32 = GI_BOUNCE
-		if b, bok := strconv.parse_f32(eng.env("NME_GI_BOUNCE")); bok do bounce = b
-		sky: f32 = 0 if eng.env("NME_SKY") == "off" else 1
+		if b, bok := strconv.parse_f32(gpu.env("NME_GI_BOUNCE")); bok do bounce = b
+		sky: f32 = 0 if gpu.env("NME_SKY") == "off" else 1
 		// S2d's darkening (2026-12-19: back as option 5, for detail finer than the surface cells), off by
 		// default: against the 256-ray check it made the picture worse at every radius (sun 6: none 4.6,
 		// 0.25 m 5.0, 0.5 m 5.7, 1 m 7.1; it darkens what the cells' rays already found hidden).
 		// NME_AO=<metres> brings it in
 		ao: f32 = 0
-		if r, rok := strconv.parse_f32(eng.env("NME_AO")); rok do ao = r
+		if r, rok := strconv.parse_f32(gpu.env("NME_AO")); rok do ao = r
 		gi_create(
 			g,
 			&w.gi,
@@ -1593,8 +1574,7 @@ open_scene :: proc(
 			},
 		)
 		for inst in w.s.instances do append(&w.gi.was, [2][3]f32{inst.lo, inst.hi})
-		w.shade_gi_pass = eng.compute_create(
-			g,
+		w.shade_gi_pass = gpu.compute_create(
 			"scene_shade_gi",
 			[]eng.Binding {
 				&w.hdr,
@@ -1620,7 +1600,7 @@ open_scene :: proc(
 		)
 		if w.gi_night {
 			r: f32 = NIGHT_AO_RADIUS
-			if v, vok := strconv.parse_f32(eng.env("NME_NIGHT_AO")); vok do r = v
+			if v, vok := strconv.parse_f32(gpu.env("NME_NIGHT_AO")); vok do r = v
 			w.gi.night = true
 			w.gi.block.ao = {r, 1, 0, 1}
 			fmt.printfln(
@@ -1655,18 +1635,17 @@ open_scene :: proc(
 			false,
 		)
 		if w.forest.on do shade_binds = append_to(shade_binds, []eng.Binding{eng.Uniform{&w.forest.block}, &w.forest.meadow.means})
-		w.shade_pass = eng.compute_create(
-			g,
+		w.shade_pass = gpu.compute_create(
 			"scene_shade_forest" if w.forest.on else "scene_shade_land" if w.land.on else "scene_shade",
 			shade_binds,
 			size_of(Push),
 		)
 	}
 	if w.eye_apply.pipeline != 0 do upscale_open(w)
-	if eng.env("NME_PICTURES") != "off" do pictures_set(w, true)
-	w.up.light = eng.env("NME_UPSCALE_LIGHT") != "off"
+	if gpu.env("NME_PICTURES") != "off" do pictures_set(w, true)
+	w.up.light = gpu.env("NME_UPSCALE_LIGHT") != "off"
 	w.gi_at_open = w.gi_on
-	if left := eng.card_left(g); left < 0 do fmt.printfln("card: %.0f MB more is taken than is free: frames may be slow; a smaller window needs less", f64(-left) / 1e6)
+	if left := eng.gpu_memory_left(); left < 0 do fmt.printfln("card: %.0f MB more is taken than is free: frames may be slow; a smaller window needs less", f64(-left) / 1e6)
 }
 
 // 2026-12-18 (the town menu): GI on or off live; false when the scene has none. Switched on, the
@@ -1681,42 +1660,42 @@ gi_set :: proc(w: ^World, on: bool) -> bool {
 close :: proc(w: ^World) {
 	g := w.g
 	if w.exact {
-		eng.compute_destroy(g, &w.debug_pass)
+		eng.program_destroy(&w.debug_pass)
 	} else {
-		eng.compute_destroy(g, &w.tiles_pass)
-		eng.compute_destroy(g, &w.march_pass)
-		eng.compute_destroy(g, &w.shadow_pass)
-		if w.disc_pass.pipeline != 0 do eng.compute_destroy(g, &w.disc_pass)
+		eng.program_destroy(&w.tiles_pass)
+		eng.program_destroy(&w.march_pass)
+		eng.program_destroy(&w.shadow_pass)
+		if w.disc_pass.pipeline != 0 do eng.program_destroy(&w.disc_pass)
 		scene.sun_lists_destroy(g, &w.sun_lists)
-		eng.compute_destroy(g, &w.shade_pass)
+		eng.program_destroy(&w.shade_pass)
 		if w.gi_built {
 			gi_destroy(g, &w.gi)
-			eng.compute_destroy(g, &w.shade_gi_pass)
+			eng.program_destroy(&w.shade_gi_pass)
 		}
 		if w.raster {
 			placed_close(w)
 			pictures_close(w)
-			if w.n_figures > 0 do eng.compute_destroy(g, &w.figure_pass)
-			eng.buffer_destroy(g, &w.figures)
-			eng.compute_destroy(g, &w.resolve_pass)
+			if w.n_figures > 0 do eng.program_destroy(&w.figure_pass)
+			eng.buffer_destroy(&w.figures)
+			eng.program_destroy(&w.resolve_pass)
 			scene.shape_map_destroy(g, &w.shape_map)
 			scene.lamp_maps_destroy(g, &w.lamp_maps)
 		}
-		if w.glass_pass.pipeline != 0 do eng.compute_destroy(g, &w.glass_pass)
-		if w.faces_pass.pipeline != 0 do eng.compute_destroy(g, &w.faces_pass)
+		if w.glass_pass.pipeline != 0 do eng.program_destroy(&w.glass_pass)
+		if w.faces_pass.pipeline != 0 do eng.program_destroy(&w.faces_pass)
 		if w.look_pass.pipeline != 0 {
-			eng.compute_destroy(g, &w.look_pass)
+			eng.program_destroy(&w.look_pass)
 			delete(w.looks_folder)
 			w.looks_folder = ""
 		}
-		if w.rock_pass.pipeline != 0 do eng.compute_destroy(g, &w.rock_pass)
-		if w.stone_pass.pipeline != 0 do eng.compute_destroy(g, &w.stone_pass)
-		if w.signs.image != 0 do eng.image_destroy(g, &w.signs)
-		eng.buffer_destroy(g, &w.clk)
-		eng.compute_destroy(g, &w.lights_pass)
-		eng.compute_destroy(g, &w.lights_half_pass)
-		eng.compute_destroy(g, &w.lights_edges_pass)
-		eng.buffer_destroy(g, &w.lights_ubo)
+		if w.rock_pass.pipeline != 0 do eng.program_destroy(&w.rock_pass)
+		if w.stone_pass.pipeline != 0 do eng.program_destroy(&w.stone_pass)
+		if w.signs.image != 0 do eng.image_destroy(&w.signs)
+		eng.buffer_destroy(&w.clk)
+		eng.program_destroy(&w.lights_pass)
+		eng.program_destroy(&w.lights_half_pass)
+		eng.program_destroy(&w.lights_edges_pass)
+		eng.buffer_destroy(&w.lights_ubo)
 		fires_close(w)
 		if w.hooks.close != nil do w.hooks.close(w)
 		forest_close(w)
@@ -1726,28 +1705,28 @@ close :: proc(w: ^World) {
 	if w.hdr.image != 0 {
 		upscale_close(w)
 		if w.eye_apply.pipeline != 0 {
-			for c in ([]^eng.Compute{&w.eye_apply, &w.eye_low, &w.stretch, &w.flare}) do eng.compute_destroy(g, c)
+			for c in ([]^eng.GpuProgram{&w.eye_apply, &w.eye_low, &w.stretch, &w.flare}) do eng.program_destroy(c)
 		}
-		if w.distance_pass.pipeline != 0 do eng.compute_destroy(g, &w.distance_pass)
-		eng.buffer_destroy(g, &w.eye_params)
-		eng.buffer_destroy(g, &w.mw_map)
-		eng.buffer_destroy(g, &w.agx_buf)
+		if w.distance_pass.pipeline != 0 do eng.program_destroy(&w.distance_pass)
+		eng.buffer_destroy(&w.eye_params)
+		eng.buffer_destroy(&w.mw_map)
+		eng.buffer_destroy(&w.agx_buf)
 	}
 	screen_close(w)
-	eng.buffer_destroy(g, &w.light)
-	eng.buffer_destroy(g, &w.sky_buf)
-	eng.buffer_destroy(g, &w.fog)
+	eng.buffer_destroy(&w.light)
+	eng.buffer_destroy(&w.sky_buf)
+	eng.buffer_destroy(&w.fog)
 	if w.fog_grid.pipeline != 0 {
-		eng.compute_destroy(g, &w.fog_grid)
-		eng.compute_destroy(g, &w.fog_smooth)
+		eng.program_destroy(&w.fog_grid)
+		eng.program_destroy(&w.fog_smooth)
 	}
-	eng.compute_destroy(g, &w.fog_lights)
-	eng.compute_destroy(g, &w.fog_lights_near)
-	eng.image_destroy(g, &w.light_map)
-	eng.image_destroy(g, &w.fog_volume)
-	eng.image_destroy(g, &w.fog_even)
+	eng.program_destroy(&w.fog_lights)
+	eng.program_destroy(&w.fog_lights_near)
+	eng.image_destroy(&w.light_map)
+	eng.image_destroy(&w.fog_volume)
+	eng.image_destroy(&w.fog_even)
 	free(w.sky)
-	eng.buffer_destroy(g, &w.ground_surface)
+	eng.buffer_destroy(&w.ground_surface)
 	scene.destroy(g, &w.gs)
 	debris_clear(w) // (it takes its objects away: before their lists go)
 	delete(w.debris.pieces)
@@ -1764,7 +1743,7 @@ close :: proc(w: ^World) {
 	query_destroy(&w.query)
 	delete(w.lights)
 	if w.shapes_folder != "" {
-		eng.set_shapes_folder("")
+		gpu.set_shapes_folder("")
 		delete(w.shapes_folder)
 		w.shapes_folder = ""
 	}
@@ -2018,11 +1997,11 @@ placed_sort :: proc(w: ^World, eye: [3]f32) {
 	w.placed_want = len(out)
 	out = out[:min(len(out), w.placed_room)] // (no room for all: the nearest, and more room the next frame)
 	w.n_placed = u32(len(out))
-	eng.writes_begin(w.g)
-	eng.buffer_write(w.g, &w.placed_list, 0, slice.to_bytes(out))
+	eng.writes_begin()
+	eng.buffer_write(&w.placed_list, 0, slice.to_bytes(out))
 	pictures_fading(w)
 	unseen_bases(w)
-	eng.writes_end(w.g)
+	eng.writes_end()
 }
 
 // ---------------------------------------------------------------- frame
@@ -2035,17 +2014,17 @@ flush :: proc(w: ^World) {
 	start := time.tick_now()
 	defer w.flush_ms = time.duration_milliseconds(time.tick_since(start))
 	g := w.g
-	eng.writes_begin(g)
+	eng.writes_begin()
 	for slot in w.new_shapes {
 		shape := &w.s.protos[0].shapes[slot]
 		plane_first := w.gs.world_planes + slot * scene.WORLD_PLANES
 		own := shape.look_slots if shape.look > 0 else shape.planes // (a look's slots: its room as a convex shape's planes)
 		assert(len(own) <= scene.WORLD_PLANES)
-		if len(own) > 0 do eng.buffer_write(g, &w.gs.planes, plane_first * 16, slice.to_bytes(own))
+		if len(own) > 0 do eng.buffer_write(&w.gs.planes, plane_first * 16, slice.to_bytes(own))
 		if shape.look > 0 do shape.look_first = u32(plane_first)
 		gshape := scene.shape_pack(shape^, u32(plane_first), u32(slot))
 		bytes := ([^]byte)(&gshape)[:size_of(scene.Gpu_Shape)]
-		eng.buffer_write(g, &w.gs.shapes, slot * size_of(scene.Gpu_Shape), bytes)
+		eng.buffer_write(&w.gs.shapes, slot * size_of(scene.Gpu_Shape), bytes)
 	}
 	clear(&w.new_shapes)
 	if w.n_materials != len(w.s.material_names) {
@@ -2054,15 +2033,14 @@ flush :: proc(w: ^World) {
 			len(materials) <= w.gs.material_blocks,
 			"more materials named while running than MATERIAL_ROOM",
 		)
-		eng.buffer_write(g, &w.gs.materials, 0, slice.to_bytes(materials))
+		eng.buffer_write(&w.gs.materials, 0, slice.to_bytes(materials))
 		w.n_materials = len(w.s.material_names)
 	}
 	if w.moved || w.regrouped {
 		if w.regrouped { 	// their numbers may be others now: all of them
 			insts := scene.instances_pack(&w.s, w.gs.first)
-			eng.buffer_write(g, &w.gs.instances, 0, slice.to_bytes(insts))
+			eng.buffer_write(&w.gs.instances, 0, slice.to_bytes(insts))
 			eng.buffer_write(
-				g,
 				&w.bricks.top,
 				0,
 				slice.to_bytes(insts[:min(len(insts), scene.TOP_INSTANCES)]),
@@ -2083,7 +2061,7 @@ flush :: proc(w: ^World) {
 			if w.n_figures > 0 { 	// (their instances' numbers may be others now)
 				own := figure_pairs(w)
 				w.n_figures = u32(len(own))
-				eng.buffer_write(g, &w.figures, 0, slice.to_bytes(own))
+				eng.buffer_write(&w.figures, 0, slice.to_bytes(own))
 			}
 		}
 		w.sun_stale = true
@@ -2094,16 +2072,15 @@ flush :: proc(w: ^World) {
 	}
 	w.moved, w.regrouped = false, false
 	clear(&w.changed)
-	eng.writes_end(g)
+	eng.writes_end()
 }
 
 // The tree's nodes, all, and how many (inside writes_begin and _end)
 @(private)
 tree_write :: proc(w: ^World) {
-	eng.buffer_write(w.g, &w.gs.instances, scene.NODES_AT, slice.to_bytes(w.gs.tree.nodes[:]))
+	eng.buffer_write(&w.gs.instances, scene.NODES_AT, slice.to_bytes(w.gs.tree.nodes[:]))
 	counts := [4]u32{u32(len(w.gs.tree.nodes)), 0, 0, 0}
 	eng.buffer_write(
-		w.g,
 		&w.bricks.top,
 		int(offset_of(scene.Top_Block, counts)),
 		slice.to_bytes(counts[:]),
@@ -2129,19 +2106,19 @@ records_write :: proc(w: ^World, which: []int) {
 // Of what is at `base` in a buffer the entries `which` (in order): near ones in one piece
 RUN_GAP :: 8
 @(private)
-runs_write :: proc(g: ^eng.Gpu, b: ^eng.Buffer, base: int, all: []$T, which: []int) {
+runs_write :: proc(g: ^gpu.Gpu, b: ^eng.Buffer, base: int, all: []$T, which: []int) {
 	for k := 0; k < len(which); {
 		from, to := which[k], which[k]
 		for k < len(which) && which[k] - to < RUN_GAP {
 			to = which[k]
 			k += 1
 		}
-		eng.buffer_write(g, b, base + from * size_of(T), slice.to_bytes(all[from:to + 1]))
+		eng.buffer_write(b, base + from * size_of(T), slice.to_bytes(all[from:to + 1]))
 	}
 }
 
-// Draws the frame seen from eye along forward (t: the clock, seconds). Between eng.frame_begin
-// and eng.frame_end with w.frame.
+// Draws the frame seen from eye along forward (t: the clock, seconds). Between gpu.frame_begin
+// and gpu.frame_end with w.frame.
 draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 	g := w.g
 	view := view_size(w) // E5: the scene drawn at this size, the frame's or smaller
@@ -2166,7 +2143,7 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 	fires_update(w, t)
 	if !w.exact do sway_write(w)
 	push := camera_push(&w.s, eye, forward, {view.x, view.y}, t, w.over)
-	eng.set_camera(g, eye, push.forward.xyz, push.right.xyz, push.up.xyz, push.forward.w) // (for the engine's looks over it, unjittered)
+	gpu.set_camera(g, eye, push.forward.xyz, push.right.xyz, push.up.xyz, push.forward.w) // (for the engine's looks over it, unjittered)
 	if temporal do upscale_begin(w, &push, view)
 	push.counts = {
 		u32(len(w.s.instances)),
@@ -2187,14 +2164,14 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 	if w.sun_stale &&
 	   !w.exact &&
 	   (!mapped && w.flags & (1 | 16) != 0 || w.flags & FOG_FLAG != 0 || w.gi_on || room) { 	// (only where a pass will read them)
-		eng.writes_begin(g)
+		eng.writes_begin()
 		scene.sun_lists_update(g, &w.sun_lists, &w.s, w.s.to_key, w.pad * math.SQRT_THREE)
-		eng.writes_end(g)
+		eng.writes_end()
 		w.sun_stale = false
 	}
 	if w.land.on do push.counts.z |= LAND_FLAG
 	if w.exact {
-		eng.compute_run(g, &w.debug_pass, view.x, view.y, &push)
+		eng.compute_run(&w.debug_pass, view.x, view.y, &push)
 		return
 	}
 	lb := lights_pack(w, t, eye, forward, f32(view.x) / f32(view.y)) // E3
@@ -2203,7 +2180,7 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 	if w.gi_built do gi_wake_lights(w)
 	if w.fires.n > 0 do lb.flames = fires_seen(w, push)
 	glows_near, glows_far := glow_maps(w, &lb)
-	eng.buffer_update(g, &w.lights_ubo, ([^]byte)(&lb)[:size_of(Lights_Block)])
+	eng.buffer_update(&w.lights_ubo, ([^]byte)(&lb)[:size_of(Lights_Block)])
 	lamps := w.raster && lb.count.x > 0 // every light in reach has its shape map: its shadows in scene_resolve too
 	for m in lb.maps[:lb.count.x] do if m.x == 0 && m.z == 0 do lamps = false
 	if lamps do push.counts.z |= LAMPS_FLAG
@@ -2231,46 +2208,46 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 				own,
 			)
 			resolve_parts(w, &w.pictures.resolve, {b}, own)
-		} else do eng.compute_run(g, &w.resolve_pass, view.x, view.y, &own)
+		} else do eng.compute_run(&w.resolve_pass, view.x, view.y, &own)
 		grass_light(w, &push, view)
 	} else {
-		eng.compute_run(g, &w.tiles_pass, (view.x + 7) / 8, (view.y + 7) / 8, &push)
-		eng.compute_run(g, &w.march_pass, view.x, view.y, &push)
+		eng.compute_run(&w.tiles_pass, (view.x + 7) / 8, (view.y + 7) / 8, &push)
+		eng.compute_run(&w.march_pass, view.x, view.y, &push)
 	}
 	if w.flags & (1 | 16) != 0 && !mapped {
-		if w.soft do eng.buffer_fill(g, &w.edges, 0, 16, 0)
-		eng.compute_run(g, &w.shadow_pass, view.x, view.y, &push)
-		if w.disc_pass.pipeline != 0 do eng.compute_run_indirect(g, &w.disc_pass, &w.edges, 0, &push)
+		if w.soft do eng.buffer_fill(&w.edges, 0, 16, 0)
+		eng.compute_run(&w.shadow_pass, view.x, view.y, &push)
+		if w.disc_pass.pipeline != 0 do eng.compute_run_indirect(&w.disc_pass, &w.edges, 0, &push)
 	}
 	if lb.count.x > 0 && !lamps {
-		eng.compute_run(g, &w.lights_half_pass, (view.x + 1) / 2, (view.y + 1) / 2, &push)
-		eng.buffer_fill(g, &w.light_edges, 0, 16, 0)
-		eng.compute_run(g, &w.lights_pass, (view.x + 1) / 2, (view.y + 1) / 2, &push)
-		eng.compute_run_indirect(g, &w.lights_edges_pass, &w.light_edges, 0, &push)
+		eng.compute_run(&w.lights_half_pass, (view.x + 1) / 2, (view.y + 1) / 2, &push)
+		eng.buffer_fill(&w.light_edges, 0, 16, 0)
+		eng.compute_run(&w.lights_pass, (view.x + 1) / 2, (view.y + 1) / 2, &push)
+		eng.compute_run_indirect(&w.lights_edges_pass, &w.light_edges, 0, &push)
 	}
 	if w.s.face_materials > 0 { 	// 2026-12-20: the face surfaces; E6: then what is seen through their glass
-		if w.rock_pass.pipeline != 0 do eng.compute_run(g, &w.rock_pass, view.x, view.y, &push)
+		if w.rock_pass.pipeline != 0 do eng.compute_run(&w.rock_pass, view.x, view.y, &push)
 		if w.faces_pass.pipeline != 0 {
-			eng.buffer_fill(g, &w.glass_list, 0, 32, 0)
-			eng.compute_run(g, &w.faces_pass, view.x, view.y, &push)
-			if w.stone_pass.pipeline != 0 do eng.compute_run_indirect(g, &w.stone_pass, &w.glass_list, 16, &push)
-			eng.compute_run_indirect(g, &w.glass_pass, &w.glass_list, 0, &push)
+			eng.buffer_fill(&w.glass_list, 0, 32, 0)
+			eng.compute_run(&w.faces_pass, view.x, view.y, &push)
+			if w.stone_pass.pipeline != 0 do eng.compute_run_indirect(&w.stone_pass, &w.glass_list, 16, &push)
+			eng.compute_run_indirect(&w.glass_pass, &w.glass_list, 0, &push)
 		}
-		if w.look_pass.pipeline != 0 do eng.compute_run(g, &w.look_pass, view.x, view.y, &push)
-		if w.pictures.n_near > 0 do eng.compute_run(g, &w.pictures.blend, w.pictures.near_px[2], w.pictures.near_px[3], &push)
+		if w.look_pass.pipeline != 0 do eng.compute_run(&w.look_pass, view.x, view.y, &push)
+		if w.pictures.n_near > 0 do eng.compute_run(&w.pictures.blend, w.pictures.near_px[2], w.pictures.near_px[3], &push)
 	}
-	if glows_near > 0 do eng.compute_run(g, &w.fog_lights_near, FOG_LIGHT_N, FOG_LIGHT_N * u32(glows_near), &push) // the shadows in the lights' glow
-	if glows_far > 0 do eng.compute_run(g, &w.fog_lights, FOG_LIGHT_N, FOG_LIGHT_N * u32(glows_far), &push)
-	if w.fires.n > 0 && fires_to_march(w, &push, &lb, {u32(view.x), u32(view.y)}) do eng.compute_run(g, &w.fires.march, (view.x + 1) / 2, (view.y + 1) / 2, &push) // E4: the fires (fire.odin), half resolution
+	if glows_near > 0 do eng.compute_run(&w.fog_lights_near, FOG_LIGHT_N, FOG_LIGHT_N * u32(glows_near), &push) // the shadows in the lights' glow
+	if glows_far > 0 do eng.compute_run(&w.fog_lights, FOG_LIGHT_N, FOG_LIGHT_N * u32(glows_far), &push)
+	if w.fires.n > 0 && fires_to_march(w, &push, &lb, {u32(view.x), u32(view.y)}) do eng.compute_run(&w.fires.march, (view.x + 1) / 2, (view.y + 1) / 2, &push) // E4: the fires (fire.odin), half resolution
 	if w.flags & FOG_FLAG != 0 && w.fog_grid.pipeline != 0 {
-		eng.compute_run(g, &w.fog_grid, FOG_NX, FOG_NY, &push)
-		eng.compute_run(g, &w.fog_smooth, FOG_NX, FOG_NY, &push)
+		eng.compute_run(&w.fog_grid, FOG_NX, FOG_NY, &push)
+		eng.compute_run(&w.fog_smooth, FOG_NX, FOG_NY, &push)
 	}
 	land_air(w, &push)
 	if w.gi_on || room {
 		gi_frame(g, &w.gi, &push)
-		eng.compute_run(g, &w.shade_gi_pass, view.x, view.y, &push)
-	} else do eng.compute_run(g, &w.shade_pass, view.x, view.y, &push)
+		eng.compute_run(&w.shade_gi_pass, view.x, view.y, &push)
+	} else do eng.compute_run(&w.shade_pass, view.x, view.y, &push)
 	if w.flags & (8 | 16) == 0 do smoke_draw(w, push, {u32(view.x), u32(view.y)})
 	if w.flags & (8 | 16) == 0 && w.hooks.over != nil do w.hooks.over(w, push, {u32(view.x), u32(view.y)})
 	if w.flags & (8 | 16) == 0 do sparks_draw(w, push) // E4: the fires' sparks over it
@@ -2298,11 +2275,11 @@ draw :: proc(w: ^World, eye, forward: [3]f32, t: f32) {
 				}
 			}
 		}
-		eng.compute_run(g, &w.eye_low if low else &w.eye_apply, view.x, view.y, e)
+		eng.compute_run(&w.eye_low if low else &w.eye_apply, view.x, view.y, e)
 		if temporal do upscale_end(w, view, &lb)
 		else if low {
 			sizes := [4]f32{f32(w.frame.extent.width), f32(w.frame.extent.height), f32(view.x), f32(view.y)}
-			eng.compute_run(g, &w.stretch, w.frame.extent.width, w.frame.extent.height, &sizes)
+			eng.compute_run(&w.stretch, w.frame.extent.width, w.frame.extent.height, &sizes)
 		}
 		if e.eye.w == 1 do flare_draw(w, &push, view, w.sky.to_sun, w.sky.sun, w.s.file.look.moon_drawn / 2 * math.RAD_PER_DEG, LENS_FLARE)
 	}
@@ -2339,7 +2316,7 @@ room_fires :: proc(w: ^World, lb: ^Lights_Block, eye: [3]f32) {
 	for i in fires[:n] do if w.fires.light[i] != NO_LIGHT {
 		l := w.lights[w.fires.light[i]]
 		for j in 0 ..< int(lb.count.x) do if lb.count.y & (1 << u32(j)) != 0 && lb.at[j].xyz == l.at && l.power > 0 {
-			lb.facing[j].w = -1 if !first else mean / l.power if eng.env("NME_ROOM_BOUNCE") != "off" else 1e-9 // (off: the test, their own light alone)
+			lb.facing[j].w = -1 if !first else mean / l.power if gpu.env("NME_ROOM_BOUNCE") != "off" else 1e-9 // (off: the test, their own light alone)
 			first = false
 		}
 	}
@@ -2449,18 +2426,18 @@ exposure_apply :: proc(w: ^World, eye: [3]f32) {
 		ep.curve.t = math.lerp(ep.curve.t, c.t, x)
 		ep.curve.scale.x = max(1, LA_REF / la)
 	}
-	if eng.env("NME_EYE") == "agx" {
+	if gpu.env("NME_EYE") == "agx" {
 		ep.curve.t = {}
 		ep.curve.scale.x = 1
 	}
 	w.eye_curve = ep.curve
 	curve := ev_curve(la, &ep.curve) // 2026-12-16: the exposure compensation curve (ev_curve.odin)
-	if eng.env("NME_WM") == "off" { 	// W&M's night step and its colour fade off; LUT and compensation kept (the test, 2026-12-20)
+	if gpu.env("NME_WM") == "off" { 	// W&M's night step and its colour fade off; LUT and compensation kept (the test, 2026-12-20)
 		ep.curve.t = {}
 		ep.curve.scale.x = 1
 	}
 	w.eye_push.eye.x = math.pow(2, w.ev_comp + curve)
-	eng.buffer_update(w.g, &w.eye_params, ([^]byte)(&ep)[:size_of(Eye_Params)])
+	eng.buffer_update(&w.eye_params, ([^]byte)(&ep)[:size_of(Eye_Params)])
 	if abs(v - w.exposure_shown) > 0.05 {
 		w.exposure_shown = v
 		fmt.printfln(

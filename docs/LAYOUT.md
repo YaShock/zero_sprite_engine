@@ -6,6 +6,8 @@ Merging NME (`docs/3D_TRANSITION.md`, "Merging NME") moved its code into this re
 
 Phase 2 (the game parts out of the world) is done too: decision 7 as recommended, and of decision 6 debris and the breakable wall stay while the goblins and rotors went to town behind hooks (`src/engine/world/hooks.odin`). Three parts turned out to belong to the world: drawing the fireballs (`flying_fires.odin`; town throws and flies them), `park` and `resume` for several open worlds (`park.odin`), and the rotors' shader (`shaders/raster/rotor.slang`, as every shader is found there). Placing a scene file's goblins, rotors and portals stays in `world/scene`, which reads the file.
 
+Phase 3 (`world/gpu` into the engine) has begun: images, buffers, compute and raster programs, their timestamps and the GPU's limits are the engine's (`vk_resources.odin`, `vk_compute.odin`, `vk_raster.odin`, `vk_limits.odin`), without the `^Gpu` argument, and the world imports the engine as `eng`. What is left of `world/gpu` is imported as `gpu`: `card.odin` (what the world needs of a GPU), `frame.odin`, `gpu.odin`, `input.odin`, `text.odin`, `record*.odin`, `sound.odin`, `store.odin`, `pack.odin`, `shaders.odin`, `usage*.odin` and `pace.odin`.
+
 ## What is wrong now
 
 - **Games import too many layers.** Before the merge, a game imported `eng` (`src/engine`) and `fx` (`src/engine/vfx`) and nothing else. Town now imports `engine`, `engine/vfx`, `world`, `world/gpu`, `world/scene`, `shared/shape` and `vendor:glfw`. Wood imports `world/gpu`, `world/land`, `shared/gen` and `shared/shade`.

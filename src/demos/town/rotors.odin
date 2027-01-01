@@ -15,12 +15,12 @@
 //   rotors_run(w, 1), (w, 0): speed up, slow down;   NME_ROTORS=<0..1>: held at that share of the full speed (shots); =run: started at once
 package main
 
+import eng "../../engine"
 import nw "../../engine/world"
-import eng "../../engine/world/gpu"
+import "../../engine/world/gpu"
 import "core:math"
 import "core:math/linalg"
 import "core:strconv"
-import vk "vendor:vulkan"
 
 MAX_ROTORS :: 8
 ROTOR_BANDS :: 4
@@ -51,7 +51,7 @@ Rotors :: struct {
 	block:          [MAX_ROTORS]Rotor_Gpu,
 	n:              int, // discs to draw
 	ubo:            eng.Buffer,
-	pass:           eng.Compute,
+	pass:           eng.GpuProgram,
 }
 
 Rotor :: struct {
@@ -91,17 +91,16 @@ rotors_open :: proc(w: ^nw.World) {
 	r.held, r.last = -1, -1
 	if len(w.s.rotors) == 0 do return
 	r.at = make([]Rotor, len(w.s.rotors))
-	if v := eng.env("NME_STEER"); v != "" {
+	if v := gpu.env("NME_STEER"); v != "" {
 		steer(w, strconv.parse_f32(v) or_else 0)
 		r.steered = r.steer
 	}
-	if v := eng.env("NME_ROTORS"); v == "run" do r.throttle = 1
+	if v := gpu.env("NME_ROTORS"); v == "run" do r.throttle = 1
 	else if v != "" do r.held = clamp(strconv.parse_f32(v) or_else 0, 0, 1)
 	for k in w.s.rotors do nw.solid(w, nw.Id(k.part), false)
 	if !w.g.fragment_writes || w.hdr.image == 0 do return // (then the real ones turn at any speed)
-	r.ubo = eng.buffer_create(w.g, size_of(r.block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-	r.pass = eng.raster_create(
-		w.g,
+	r.ubo = eng.buffer_create(size_of(r.block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	r.pass = gpu.raster_create(
 		"rotor",
 		[]eng.Binding {
 			&w.vis,
@@ -123,8 +122,8 @@ rotors_open :: proc(w: ^nw.World) {
 rotors_close :: proc(w: ^nw.World) {
 	r := &own(w).rotors
 	if r.pass.pipeline != 0 {
-		eng.compute_destroy(w.g, &r.pass)
-		eng.buffer_destroy(w.g, &r.ubo)
+		eng.program_destroy(&r.pass)
+		eng.buffer_destroy(&r.ubo)
 	}
 	delete(r.at)
 }
@@ -215,7 +214,7 @@ smooth :: proc(a, b, x: f32) -> f32 {
 rotors_draw :: proc(w: ^nw.World, push: nw.Push, view: [2]u32) {
 	r := &own(w).rotors
 	if r.n == 0 do return
-	eng.buffer_update(w.g, &r.ubo, ([^]byte)(&r.block)[:size_of(r.block)])
+	eng.buffer_update(&r.ubo, ([^]byte)(&r.block)[:size_of(r.block)])
 	eng.memory_barrier(
 		w.g.cmd,
 		{.COPY},

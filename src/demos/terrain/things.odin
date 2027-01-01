@@ -3,7 +3,8 @@
 // ground was when they were made; a crater takes those in it away, a volcano buries them.
 package main
 
-import eng "../../engine/world/gpu"
+import eng "../../engine"
+import "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -38,7 +39,7 @@ Things :: struct {
 	buffer, seen: eng.Buffer,
 }
 
-things_make :: proc(g: ^eng.Gpu, t: ^Things, middle: [2]f32) {
+things_make :: proc(g: ^gpu.Gpu, t: ^Things, middle: [2]f32) {
 	begun := time.tick_now()
 	SIDE_ :: 2 * SPAN
 	Work :: struct {
@@ -99,12 +100,8 @@ things_make :: proc(g: ^eng.Gpu, t: ^Things, middle: [2]f32) {
 	clear(&t.boxes); clear(&t.groups)
 	if t.list == nil {
 		t.list = make([]Thing, len(w.all))
-		t.buffer = eng.buffer_create(
-			g,
-			len(w.all) * size_of(Thing),
-			{.STORAGE_BUFFER, .TRANSFER_DST},
-		)
-		t.seen = eng.buffer_create(g, 1 << 19, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+		t.buffer = eng.buffer_create(len(w.all) * size_of(Thing), {.STORAGE_BUFFER, .TRANSFER_DST})
+		t.seen = eng.buffer_create(1 << 19, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
 	}
 	t.n, t.houses = 0, w.houses
 	// neighbours together until a bundle is full, along a curve that keeps near what is near; a group: 8 x 8 places
@@ -148,7 +145,7 @@ things_make :: proc(g: ^eng.Gpu, t: ^Things, middle: [2]f32) {
 		kept += c
 		t.n += c
 	}
-	eng.buffer_upload(g, &t.buffer, slice.to_bytes(t.list[:len(t.boxes) * BUNDLE]))
+	eng.buffer_upload(&t.buffer, slice.to_bytes(t.list[:len(t.boxes) * BUNDLE]))
 	fmt.printfln(
 		"things: %d trees, %d houses in %d bundles, made in %.0f ms",
 		t.n - t.houses,
@@ -159,11 +156,11 @@ things_make :: proc(g: ^eng.Gpu, t: ^Things, middle: [2]f32) {
 }
 
 // Those in a crater are gone (inside a frame, between writes_begin and writes_end)
-things_hit :: proc(g: ^eng.Gpu, t: ^Things, at: [2]f32, r: f32) {
+things_hit :: proc(g: ^gpu.Gpu, t: ^Things, at: [2]f32, r: f32) {
 	for b, i in t.boxes {
 		if at.x + r < b[0].x || at.x - r > b[1].x || at.y + r < b[0].z || at.y - r > b[1].z do continue
 		some := false
 		for &th in t.list[i * BUNDLE:][:BUNDLE] do if th.what != 0 && linalg.length(th.at - at) < r do th.what, some = 0, true
-		if some do eng.buffer_write(g, &t.buffer, i * BUNDLE * size_of(Thing), slice.to_bytes(t.list[i * BUNDLE:][:BUNDLE]))
+		if some do eng.buffer_write(&t.buffer, i * BUNDLE * size_of(Thing), slice.to_bytes(t.list[i * BUNDLE:][:BUNDLE]))
 	}
 }

@@ -43,7 +43,7 @@ struct Top {
 };
 static const uint NONE = 0xffffffffu;
 // The instances, then the tree of boxes over them (src/engine/world/scene/objects.odin); a texel buffer, bound with `top`
-// (engine/resources.odin's Table). Only the rows used are read: an instance's box is two of six.
+// (vk_compute.odin's Table). Only the rows used are read: an instance's box is two of six.
 [[vk::binding(60, 0)]] Buffer<uint4> object_rows;
 // The first TOP_INSTANCES from the uniform block: the constant cache is the faster by far on Pascal (drawing the maze's shapes
 // 0.63 ms, 0.81 from the rows alone)

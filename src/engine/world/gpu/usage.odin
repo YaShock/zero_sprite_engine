@@ -1,4 +1,4 @@
-// What the program takes of the computer besides the card's memory (Card_Memory, resources.odin): its RAM and its place on the disk
+// What the program takes of the computer besides the card's memory (eng.gpu_memory_taken): its RAM and its place on the disk
 // (2026-12-27, the user: "you never know"; every timing report prints them). Asked only when a report is made: it costs a frame nothing.
 package gpu
 
@@ -16,7 +16,7 @@ usage :: proc() -> (u: Usage) {
 	if len(os.args) > 0 do if info, err := os.stat(os.args[0], context.temp_allocator); err == nil do u.program = int(info.size)
 	u.program += disk_size(cache_path("shaders"))
 	u.made = disk_size(cache_path("sky")) + disk_size(store_dir())
-	u.data = disk_size("scenes")
+	u.data = disk_size("assets")
 	return
 }
 

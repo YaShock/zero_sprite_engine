@@ -15,6 +15,7 @@
 // both are whole it joins them, the picture as it is, on a thread, and both parts go.
 package gpu
 
+import eng "../.."
 import "core:fmt"
 import "core:mem"
 import "core:os"
@@ -37,10 +38,10 @@ Record :: struct {
 	path:    string,
 	was:     f64, // the clock's own step
 	size:    [2]u32,
-	target:  ^Image,
-	pass:    Compute,
-	made:    Buffer, // the frame's bytes, on the card
-	slots:   [SLOTS]Buffer, // and where the CPU reads them
+	target:  ^eng.Image,
+	pass:    eng.GpuProgram,
+	made:    eng.Buffer, // the frame's bytes, on the card
+	slots:   [SLOTS]eng.Buffer, // and where the CPU reads them
 	copied:  [FRAMES_IN_FLIGHT]bool, // a frame slot's copy still to be handed on
 	free:    sync.Sema,
 	full:    sync.Sema,
@@ -63,7 +64,7 @@ Join :: struct {
 }
 
 // "" or what is wrong
-record_start :: proc(g: ^Gpu, r: ^Record, c: ^Clock, target: ^Image, title: string) -> string {
+record_start :: proc(g: ^Gpu, r: ^Record, c: ^Clock, target: ^eng.Image, title: string) -> string {
 	if r.on do return ""
 	record_close(r)
 	r^ = {
@@ -144,8 +145,8 @@ record_start :: proc(g: ^Gpu, r: ^Record, c: ^Clock, target: ^Image, title: stri
 	r.feed, r.coding, r.coder = feed, coding, coder
 	if f, serr := os.create(fmt.tprintf("%s.pcm", r.path)); serr == nil do r.sound = f
 	bytes := int(r.size.x * r.size.y) * 3 / 2
-	r.made = buffer_create(g, bytes, {.STORAGE_BUFFER, .TRANSFER_SRC})
-	for &b in r.slots do b = buffer_create(g, bytes, {.TRANSFER_DST}, host = true, cached = true)
+	r.made = eng.buffer_create(bytes, {.STORAGE_BUFFER, .TRANSFER_SRC})
+	for &b in r.slots do b = eng.buffer_create(bytes, {.TRANSFER_DST}, host = true, cached = true)
 	sync.sema_post(&r.free, SLOTS)
 	r.feeder = thread.create_and_start_with_poly_data(r, record_feed)
 	r.on, c.fixed, r.next_at = true, 1.0 / RECORD_RATE, glfw.GetTime()
@@ -175,29 +176,41 @@ record_pace :: proc(r: ^Record) {
 	r.next_at = max(r.next_at, now) + 1.0 / RECORD_RATE
 }
 
-record_frame :: proc(g: ^Gpu, r: ^Record, target: ^Image) {
+record_frame :: proc(g: ^Gpu, r: ^Record, target: ^eng.Image) {
 	if !r.on do return
 	if r.target != target { 	// (the first, or another world's through a portal)
 		if r.target != nil {
-			vk.DeviceWaitIdle(g.device)
-			compute_destroy(g, &r.pass)
+			eng.wait_idle()
+			eng.program_destroy(&r.pass)
 		}
 		r.target = target
-		r.pass = compute_create(g, "record_nv12", []Binding{target, &r.made}, 8)
+		r.pass = compute_create("record_nv12", []eng.Binding{target, &r.made}, 8)
 	}
 	if r.copied[g.slot] do sync.sema_post(&r.full) // (this slot's last frame is done: frame_begin waited for it)
 	r.copied[g.slot] = true
 	sync.sema_wait(&r.free) // (ffmpeg behind: the game waits for it)
 	size := r.size
-	memory_barrier(g.cmd, {.COPY}, {.TRANSFER_READ}, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}) // (the frame before's copy)
-	compute_run(g, &r.pass, size.x / 4, size.y / 2, &size)
-	memory_barrier(g.cmd, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}, {.COPY}, {.TRANSFER_READ})
+	eng.memory_barrier(
+		g.cmd,
+		{.COPY},
+		{.TRANSFER_READ},
+		{.COMPUTE_SHADER},
+		{.SHADER_STORAGE_WRITE},
+	) // (the frame before's copy)
+	eng.compute_run(&r.pass, size.x / 4, size.y / 2, &size)
+	eng.memory_barrier(
+		g.cmd,
+		{.COMPUTE_SHADER},
+		{.SHADER_STORAGE_WRITE},
+		{.COPY},
+		{.TRANSFER_READ},
+	)
 	region := vk.BufferCopy {
 		size = vk.DeviceSize(r.made.size),
 	}
 	vk.CmdCopyBuffer(g.cmd, r.made.buffer, r.slots[r.frames % SLOTS].buffer, 1, &region)
-	memory_barrier(g.cmd, {.COPY}, {.TRANSFER_WRITE}, {.HOST}, {.HOST_READ})
-	stamp(g, "record_copy")
+	eng.memory_barrier(g.cmd, {.COPY}, {.TRANSFER_WRITE}, {.HOST}, {.HOST_READ})
+	eng.gpu_pass("record_copy")
 	r.frames += 1
 }
 
@@ -276,16 +289,16 @@ record_close :: proc(r: ^Record) {
 // What to say of it. The file is whole a moment later
 record_stop :: proc(g: ^Gpu, r: ^Record, c: ^Clock) -> string {
 	if !r.on do return ""
-	vk.DeviceWaitIdle(g.device)
+	eng.wait_idle()
 	for on in r.copied do if on do sync.sema_post(&r.full)
 	sync.atomic_store(&r.left, r.frames)
 	sync.sema_post(&r.full)
 	thread.join(r.feeder)
 	thread.destroy(r.feeder)
 	os.close(r.feed)
-	if r.target != nil do compute_destroy(g, &r.pass)
-	buffer_destroy(g, &r.made)
-	for &b in r.slots do buffer_destroy(g, &b)
+	if r.target != nil do eng.program_destroy(&r.pass)
+	eng.buffer_destroy(&r.made)
+	for &b in r.slots do eng.buffer_destroy(&b)
 	c.fixed, r.on = r.was, false
 	c.last = glfw.GetTime()
 	said :=

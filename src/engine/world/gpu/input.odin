@@ -3,7 +3,7 @@
 // (vendor:glfw KEY_*, MOUSE_BUTTON_*).
 package gpu
 
-import zse "../.."
+import eng "../.."
 import "core:math"
 import "core:os"
 import "core:strconv"
@@ -111,10 +111,10 @@ input_frame :: proc(g: ^Gpu) {
 		return
 	}
 	// Keys, buttons and the cursor as the engine read them for this frame (its window's)
-	for k in glfw.KEY_SPACE ..= glfw.KEY_LAST do in_.now[k] = zse.key_down(zse.Key(k))
+	for k in glfw.KEY_SPACE ..= glfw.KEY_LAST do in_.now[k] = eng.key_down(eng.Key(k))
 	in_.buttons_before = in_.buttons
-	for b in 0 ..< len(in_.buttons) do in_.buttons[b] = zse.mouse_down(zse.MouseButton(b))
-	cursor := zse.window_mouse_position()
+	for b in 0 ..< len(in_.buttons) do in_.buttons[b] = eng.mouse_down(eng.MouseButton(b))
+	cursor := eng.window_mouse_position()
 	x, y := f64(cursor.x), f64(cursor.y)
 	in_.cursor = {x, y}
 	in_.moved = {f32(x - in_.last.x), f32(y - in_.last.y)} if in_.has_last else {}

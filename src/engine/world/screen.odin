@@ -5,7 +5,7 @@
 // frame is the upscaler's alone, and it starts afresh when a world is taken up again (park.odin's resume).
 package world
 
-import eng "gpu"
+import eng ".."
 import vk "vendor:vulkan"
 
 SCREEN_PIXEL :: 135 // bytes a pixel of the window takes in all of these (measured 2026-12-28)
@@ -57,10 +57,10 @@ screen_close :: proc(w: ^World) {
 	w.screen = nil
 	sc.users -= 1
 	if sc.users > 0 do return
-	for &i in sc.images do if i.image != 0 do eng.image_destroy(w.g, &i)
-	for &b in sc.buffers do if b.buffer != 0 do eng.buffer_destroy(w.g, &b)
-	for &i in sc.old_images do eng.image_destroy(w.g, &i)
-	for &b in sc.old_buffers do eng.buffer_destroy(w.g, &b)
+	for &i in sc.images do if i.image != 0 do eng.image_destroy(&i)
+	for &b in sc.buffers do if b.buffer != 0 do eng.buffer_destroy(&b)
+	for &i in sc.old_images do eng.image_destroy(&i)
+	for &b in sc.old_buffers do eng.buffer_destroy(&b)
 	delete(sc.old_images)
 	delete(sc.old_buffers)
 	free(sc)
@@ -80,8 +80,8 @@ screen_image :: proc(
 		if i.extent == {x, y} do return i^
 		append(&w.screen.old_images, i^)
 	}
-	i^ = eng.image_create(w.g, x, y, format, usage)
-	if general do eng.image_general(w.g, i)
+	i^ = eng.image_create(x, y, format, usage)
+	if general do eng.image_general(i)
 	return i^
 }
 
@@ -97,6 +97,6 @@ screen_buffer :: proc(
 		if b.size >= size do return b^
 		append(&w.screen.old_buffers, b^)
 	}
-	b^ = eng.buffer_create(w.g, size, usage)
+	b^ = eng.buffer_create(size, usage)
 	return b^
 }

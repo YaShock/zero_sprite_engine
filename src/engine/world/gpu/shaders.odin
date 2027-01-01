@@ -1,5 +1,5 @@
 // The world's shaders: Slang sources (src/engine/world/shaders) compiled to SPIR-V by the engine
-// (zse.slang_compile: libslang in this process, given slangc's arguments) the first time a program
+// (eng.slang_compile: libslang in this process, given slangc's arguments) the first time a program
 // asks for one, and kept in the cache (cache_path("shaders"), under a hash of the source, the
 // options and Slang's version) until the source or a file it includes is newer (the files Slang
 // read, listed beside it). precompile_shaders compiles every stale one at once on several cores,
@@ -17,7 +17,7 @@
 // that read it.
 package gpu
 
-import zse "../.."
+import eng "../.."
 import "core:fmt"
 import "core:hash/xxhash"
 import "core:os"
@@ -27,6 +27,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import vk "vendor:vulkan"
 
 SHADER_SOURCE_DIR :: "src/engine/world/shaders/"
 
@@ -181,7 +182,7 @@ shader_job :: proc(file: string, include := "", shapes := "") -> (job: Shader_Jo
 job_paths :: proc(job: ^Shader_Job) {
 	key := xxhash.XXH3_64(
 		transmute([]byte)strings.join(
-			{job.source, strings.join(job.args, " ", context.temp_allocator), zse.slang_version()},
+			{job.source, strings.join(job.args, " ", context.temp_allocator), eng.slang_version()},
 			"|",
 			context.temp_allocator,
 		),
@@ -236,8 +237,8 @@ shader_stale :: proc(job: ^Shader_Job) -> bool {
 // Compiles the job with the thread's Slang session; `keep` writes the SPIR-V and the list of the
 // files read into the cache
 @(private)
-shader_compile :: proc(job: ^Shader_Job, session: ^zse.SlangSession, keep: bool) {
-	out := zse.slang_compile(session, job.source, job.args, context.temp_allocator)
+shader_compile :: proc(job: ^Shader_Job, session: ^eng.SlangSession, keep: bool) {
+	out := eng.slang_compile(session, job.source, job.args, context.temp_allocator)
 	if !out.ok {
 		job.log = strings.clone(out.log)
 		return
@@ -257,15 +258,46 @@ shader_compile :: proc(job: ^Shader_Job, session: ^zse.SlangSession, keep: bool)
 	job.ok = os.rename(part, job.out) == nil
 }
 
+// A compute program of a world shader, named as it (`include`: as shader_spirv's)
+compute_create :: proc(
+	name: string,
+	bindings: []eng.Binding,
+	push_size: u32 = 0,
+	include := "",
+) -> eng.GpuProgram {
+	spirv := shader_spirv(fmt.tprintf("%s.spv", name), include)
+	return eng.compute_create(name, spirv, bindings, push_size)
+}
+
+// A raster program of a world shader's two stages
+raster_create :: proc(
+	name: string,
+	bindings: []eng.Binding,
+	push_size: u32,
+	color_format, depth_format: vk.Format,
+	mix := eng.RasterMix.Last,
+) -> eng.GpuProgram {
+	return eng.raster_create(
+		name,
+		shader_spirv(fmt.tprintf("%s.vert.spv", name)),
+		shader_spirv(fmt.tprintf("%s.frag.spv", name)),
+		bindings,
+		push_size,
+		color_format,
+		depth_format,
+		mix,
+	)
+}
+
 // The SPIR-V of a world shader (compiled first if it is stale), its includes looked for in
 // `include` too (a generated_folder: its own SPIR-V); panics if it doesn't compile
 shader_spirv :: proc(file: string, include := "", allocator := context.temp_allocator) -> []byte {
 	job := shader_job(file, include)
 	if shader_stale(&job) {
 		start := time.now()
-		session := zse.slang_open()
+		session := eng.slang_open()
 		shader_compile(&job, &session, true)
-		zse.slang_close(&session)
+		eng.slang_close(&session)
 		if !job.ok do fmt.panicf("shader %s (%s) doesn't compile:\n%s", file, job.source, job.log)
 		if env("NME_SHADER_LOG") == "on" do fmt.printfln("shader %s compiled in %.0f ms", file, time.duration_milliseconds(time.since(start)))
 	}
@@ -293,8 +325,8 @@ shader_compile_all :: proc(jobs: []Shader_Job, keep: bool) -> (failed: int) {
 	shared := Shared{jobs, 0, keep}
 	worker :: proc(t: ^thread.Thread) {
 		s := (^Shared)(t.data)
-		session := zse.slang_open()
-		defer zse.slang_close(&session)
+		session := eng.slang_open()
+		defer eng.slang_close(&session)
 		for {
 			i := sync.atomic_add(&s.next, 1)
 			if i >= len(s.jobs) do return
@@ -377,8 +409,8 @@ GENERATED_SOURCES := [?]string{"scene_faces_look.slang"}
 // temporary allocator)
 check_shader :: proc(file, include: string, shapes := "") -> string {
 	job := shader_job(file, include, shapes)
-	session := zse.slang_open()
-	defer zse.slang_close(&session)
+	session := eng.slang_open()
+	defer eng.slang_close(&session)
 	shader_compile(&job, &session, false)
 	return "" if job.ok else fmt.tprintf("%s (%s):\n%s\n", file, job.source, job.log)
 }

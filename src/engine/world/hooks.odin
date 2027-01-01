@@ -3,7 +3,7 @@
 // (which closes and opens the world). Any of them may be nil.
 package world
 
-import eng "gpu"
+import eng ".."
 import "scene"
 
 Hooks :: struct {
@@ -32,7 +32,7 @@ limbs_cast :: proc(w: ^World, still_moving := true) {
 }
 
 // A see-through thing drawn over the shaded picture, its marks for the upscaler written with it (the smoke, the rotors)
-over_picture :: proc(w: ^World, pass: ^eng.Compute, push: Push, view: [2]u32, corners, n: u32) {
+over_picture :: proc(w: ^World, pass: ^eng.GpuProgram, push: Push, view: [2]u32, corners, n: u32) {
 	push := push
 	push.sun = {}
 	if w.land.on do push.sun = {w.s.file.atmosphere.haze if w.s.file.atmosphere.haze > 0 else 1, w.land.reach, 0, 0}
@@ -43,7 +43,7 @@ over_picture :: proc(w: ^World, pass: ^eng.Compute, push: Push, view: [2]u32, co
 		{.COLOR_ATTACHMENT_OUTPUT, .FRAGMENT_SHADER},
 		{.COLOR_ATTACHMENT_READ, .COLOR_ATTACHMENT_WRITE, .SHADER_READ, .SHADER_WRITE},
 	)
-	eng.raster_draw(w.g, pass, &w.hdr, nil, {}, corners, n, &push, size = view, onto = true)
+	eng.raster_draw(pass, &w.hdr, nil, {}, corners, n, &push, size = view, onto = true)
 	eng.memory_barrier(
 		w.g.cmd,
 		{.FRAGMENT_SHADER},

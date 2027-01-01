@@ -4,10 +4,11 @@
 // room the next frame.
 package world
 
+import eng ".."
 import "core:fmt"
 import "core:math/linalg"
 import "core:slice"
-import eng "gpu"
+import "gpu"
 
 ROOM_MORE :: 65536 // for what a program adds
 
@@ -56,7 +57,7 @@ placed_fit :: proc(w: ^World, lens: f32) {
 	need := max(most_near(w, lens), w.placed_want) + ROOM_MORE
 	w.placed_lens, w.placed_on, w.placed_want = lens, w.pictures.on, 0
 	if need <= w.placed_room && need > w.placed_room / 2 do return
-	eng.wait_idle(w.g)
+	eng.wait_idle()
 	placed_close(w)
 	placed_open(w, need)
 	pictures_room(w)
@@ -67,9 +68,8 @@ placed_fit :: proc(w: ^World, lens: f32) {
 @(private)
 placed_open :: proc(w: ^World, room: int) {
 	w.placed_eye, w.placed_room, w.n_placed = 1e9, room, 0
-	w.placed_list = eng.buffer_create(w.g, room * 8, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
-	w.outline_pass = eng.raster_create(
-		w.g,
+	w.placed_list = eng.buffer_create(room * 8, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+	w.outline_pass = gpu.raster_create(
 		"outline",
 		[]eng.Binding {
 			eng.Table{&w.bricks.top, &w.gs.instances},
@@ -86,7 +86,7 @@ placed_open :: proc(w: ^World, room: int) {
 
 @(private)
 placed_close :: proc(w: ^World) {
-	eng.compute_destroy(w.g, &w.outline_pass)
+	eng.program_destroy(&w.outline_pass)
 	unseen_close(w)
-	eng.buffer_destroy(w.g, &w.placed_list)
+	eng.buffer_destroy(&w.placed_list)
 }

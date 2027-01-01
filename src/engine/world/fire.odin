@@ -10,6 +10,7 @@
 // Saving a parameters file redraws every fire using it (checked 4 times a second).
 package world
 
+import eng ".."
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -18,7 +19,7 @@ import "core:path/filepath"
 import "core:strconv"
 import "core:time"
 import "effect"
-import eng "gpu"
+import "gpu"
 import shade "shade"
 
 MAX_FIRES :: 32 // (as many as a frame's lights)
@@ -50,7 +51,7 @@ FIRE_AGX: f32 = 0.33 // (the user's pick 2026-12-20)
 // NME_FIRE_EXPOSURE=night: the night's exposure, as before
 FIRE_METER_DIST :: 2 // m: round a campfire, and Hobaiter & Dominy 2026's ~3 lux there
 fire_meter_la :: proc(w: ^World) -> f32 {
-	if eng.env("NME_FIRE_EXPOSURE") == "night" do return 0
+	if gpu.env("NME_FIRE_EXPOSURE") == "night" do return 0
 	f := &w.fires
 	if f.n == 0 do return 0
 	cd := FIRE_ANCHOR_CD
@@ -146,12 +147,12 @@ Fires :: struct {
 	night_at:          f32, // fire_night as last packed
 	spark_block:       Spark_Block, // count.y 0: no sparks
 	spark_ubo:         eng.Buffer,
-	spark_pass:        eng.Compute,
+	spark_pass:        eng.GpuProgram,
 	spark_paths:       [MAX_FIRES]string,
 	spark_stamps:      [MAX_FIRES]time.Time,
 	smoke_block:       Smoke_Block,
 	smoke_ubo:         eng.Buffer,
-	smoke_pass:        eng.Compute,
+	smoke_pass:        eng.GpuProgram,
 	smoke_paths:       [MAX_FIRES]string,
 	smoke_stamps:      [MAX_FIRES]time.Time,
 	glow_paths:        [MAX_FIRES]string,
@@ -164,9 +165,9 @@ Fires :: struct {
 	block:             Fire_Block,
 	ubo:               eng.Buffer,
 	image:             eng.Image, // fire_march's: light × FIRE_STORE, what is let through (1 x 1 with no fires)
-	march:             eng.Compute,
+	march:             eng.GpuProgram,
 	marched:           [2]u32, // the size of the picture its image holds nothing for (none in view: not worked out again); 0: it holds some
-	measure:           eng.Compute,
+	measure:           eng.GpuProgram,
 	measure_ubo, sums: eng.Buffer,
 	paths:             [MAX_FIRES]string,
 	ball_path:         string,
@@ -190,18 +191,18 @@ FIRE_MEASURE_T0 :: 10 // lib/fire.slang's
 
 @(private)
 fires_open :: proc(w: ^World, size: [2]u32) {
-	if v, ok := strconv.parse_f32(eng.env("NME_FLAME_EV")); ok do FIRE_FLAME_EV = v
-	if v, ok := strconv.parse_f32(eng.env("NME_ROOM_EV")); ok do ROOM_EV = v
-	if v, ok := strconv.parse_f32(eng.env("NME_FIRE_AGX")); ok do FIRE_AGX = v
-	if v, ok := strconv.parse_f32(eng.env("NME_FLAME_KEY")); ok do FIRE_FLAME_KEY = v
+	if v, ok := strconv.parse_f32(gpu.env("NME_FLAME_EV")); ok do FIRE_FLAME_EV = v
+	if v, ok := strconv.parse_f32(gpu.env("NME_ROOM_EV")); ok do ROOM_EV = v
+	if v, ok := strconv.parse_f32(gpu.env("NME_FIRE_AGX")); ok do FIRE_AGX = v
+	if v, ok := strconv.parse_f32(gpu.env("NME_FLAME_KEY")); ok do FIRE_FLAME_KEY = v
 	g := w.g
 	f := &w.fires
-	f.ubo = eng.buffer_create(g, size_of(Fire_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	f.ubo = eng.buffer_create(size_of(Fire_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	f.n = min(len(w.s.file.fires), MAX_FIRES)
 	if len(w.s.file.fires) > MAX_FIRES do fmt.eprintfln("fires: %d in the file, the first %d drawn", len(w.s.file.fires), MAX_FIRES)
 	if f.n == 0 {
-		f.image = eng.image_create(g, 1, 1, .R16G16B16A16_SFLOAT, {.STORAGE, .SAMPLED})
-		eng.image_general(g, &f.image)
+		f.image = eng.image_create(1, 1, .R16G16B16A16_SFLOAT, {.STORAGE, .SAMPLED})
+		eng.image_general(&f.image)
 		return
 	}
 	f.image = screen_image(
@@ -212,10 +213,9 @@ fires_open :: proc(w: ^World, size: [2]u32) {
 		.R16G16B16A16_SFLOAT,
 		{.STORAGE, .SAMPLED},
 	) // (half resolution; the glow in the air under the flames)
-	f.measure_ubo = eng.buffer_create(g, size_of(Fire_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-	f.sums = eng.buffer_create(g, FIRE_GRID_X * FIRE_GRID_Y * 16, {.STORAGE_BUFFER, .TRANSFER_SRC})
-	f.march = eng.compute_create(
-		g,
+	f.measure_ubo = eng.buffer_create(size_of(Fire_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	f.sums = eng.buffer_create(FIRE_GRID_X * FIRE_GRID_Y * 16, {.STORAGE_BUFFER, .TRANSFER_SRC})
+	f.march = gpu.compute_create(
 		"fire_march",
 		[]eng.Binding {
 			&f.image,
@@ -227,8 +227,7 @@ fires_open :: proc(w: ^World, size: [2]u32) {
 		},
 		size_of(Push),
 	)
-	f.measure = eng.compute_create(
-		g,
+	f.measure = gpu.compute_create(
 		"fire_measure",
 		[]eng.Binding{&f.sums, eng.Uniform{&f.measure_ubo}},
 	)
@@ -268,9 +267,8 @@ fires_open :: proc(w: ^World, size: [2]u32) {
 	}
 	f.spark_block.count.x = u32(f.n)
 	if f.spark_block.count.y > 0 {
-		f.spark_ubo = eng.buffer_create(g, size_of(Spark_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-		f.spark_pass = eng.compute_create(
-			g,
+		f.spark_ubo = eng.buffer_create(size_of(Spark_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+		f.spark_pass = gpu.compute_create(
 			"sparks",
 			[]eng.Binding {
 				&w.hdr,
@@ -284,12 +282,12 @@ fires_open :: proc(w: ^World, size: [2]u32) {
 		)
 	}
 	for q in f.smoke_block.place[:f.n] do if g.fragment_writes && q.w >= 0 && f.smoke_pass.pipeline == 0 && w.hdr.image != 0 {
-		f.smoke_ubo = eng.buffer_create(g, size_of(Smoke_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-		f.smoke_pass = eng.raster_create(g, "smoke", []eng.Binding{&w.vis, eng.Uniform{&f.smoke_ubo}, eng.Uniform{&w.fog}, eng.Uniform{&w.light}, &w.gs.materials, &w.sky_buf, &w.up.notes[0], &w.up.notes[1]}, size_of(Push), .R16G16B16A16_SFLOAT, .UNDEFINED, .Over)
-		eng.buffer_upload(g, &f.smoke_ubo, ([^]byte)(&f.smoke_block)[:size_of(Smoke_Block)])
+		f.smoke_ubo = eng.buffer_create(size_of(Smoke_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+		f.smoke_pass = gpu.raster_create("smoke", []eng.Binding{&w.vis, eng.Uniform{&f.smoke_ubo}, eng.Uniform{&w.fog}, eng.Uniform{&w.light}, &w.gs.materials, &w.sky_buf, &w.up.notes[0], &w.up.notes[1]}, size_of(Push), .R16G16B16A16_SFLOAT, .UNDEFINED, .Over)
+		eng.buffer_upload(&f.smoke_ubo, ([^]byte)(&f.smoke_block)[:size_of(Smoke_Block)])
 	}
 	f.block.count.x = u32(f.n)
-	eng.buffer_upload(g, &f.ubo, ([^]byte)(&f.block)[:size_of(Fire_Block)])
+	eng.buffer_upload(&f.ubo, ([^]byte)(&f.block)[:size_of(Fire_Block)])
 	f.last_check = time.now()
 }
 
@@ -372,7 +370,7 @@ fires_seen :: proc(w: ^World, push: Push) -> (part: [4]f32) {
 	}
 	if u32(n) == f.block.count.x && order == f.block.order && !moved do return
 	f.block.count.x, f.block.order = u32(n), order
-	eng.buffer_update(w.g, &f.ubo, ([^]byte)(&f.block)[:size_of(Fire_Block)])
+	eng.buffer_update(&f.ubo, ([^]byte)(&f.block)[:size_of(Fire_Block)])
 	return
 }
 
@@ -441,7 +439,7 @@ sparks_draw :: proc(w: ^World, push: Push) {
 	if f.spark_pass.pipeline == 0 do return
 	push := push
 	push.size_time.w = w.exposure
-	eng.compute_run(w.g, &f.spark_pass, 8 * u32(f.n) * f.spark_block.count.y, 1, &push)
+	eng.compute_run(&f.spark_pass, 8 * u32(f.n) * f.spark_block.count.y, 1, &push)
 }
 
 // Fire i's smoke read (again)
@@ -460,7 +458,7 @@ smoke_load :: proc(w: ^World, i: int) {
 	}
 	f.smoke_block.smoke[i] = effect.smoke_pack(p)
 	f.smoke_block.place[i] = {f.at[i].x, f.at[i].y, f.at[i].z, f.seed[i]}
-	if f.smoke_ubo.buffer != 0 do eng.buffer_update(w.g, &f.smoke_ubo, ([^]byte)(&f.smoke_block)[:size_of(Smoke_Block)])
+	if f.smoke_ubo.buffer != 0 do eng.buffer_update(&f.smoke_ubo, ([^]byte)(&f.smoke_block)[:size_of(Smoke_Block)])
 }
 
 // After the frame's shading, before the sparks (draw)
@@ -684,10 +682,10 @@ fire_measure_block :: proc(f: ^Fires, i: int) -> (mb: Fire_Block) {
 @(private)
 fire_measure :: proc(w: ^World, mb: ^Fire_Block) -> (r: Fire_Measured) {
 	f := &w.fires
-	eng.buffer_upload(w.g, &f.measure_ubo, ([^]byte)(mb)[:size_of(Fire_Block)])
-	eng.compute_once(w.g, &f.measure, {FIRE_GRID_X / 8, FIRE_GRID_Y / 8, 1})
+	eng.buffer_upload(&f.measure_ubo, ([^]byte)(mb)[:size_of(Fire_Block)])
+	eng.compute_once(&f.measure, {FIRE_GRID_X / 8, FIRE_GRID_Y / 8, 1})
 	sums := make([][4]f32, FIRE_GRID_X * FIRE_GRID_Y, context.temp_allocator)
-	eng.buffer_read(w.g, &f.sums, ([^]byte)(raw_data(sums))[:FIRE_GRID_X * FIRE_GRID_Y * 16])
+	eng.buffer_read(&f.sums, ([^]byte)(raw_data(sums))[:FIRE_GRID_X * FIRE_GRID_Y * 16])
 	total: [4]f64
 	moments: [FIRE_MOMENTS]f64
 	covered: int
@@ -727,7 +725,7 @@ fires_update :: proc(w: ^World, t: f32) {
 		   fire_flame_gain(w) *
 		   fire_look_weight(w)); gain != f.block.count.y { 	// the menu's Flame exposure, their own
 		f.block.count.y = gain
-		eng.buffer_update(w.g, &f.ubo, ([^]byte)(&f.block)[:size_of(Fire_Block)])
+		eng.buffer_update(&f.ubo, ([^]byte)(&f.block)[:size_of(Fire_Block)])
 	}
 	if n := fire_night(w); n != f.night_at { 	// dusk and dawn, a file changed
 		f.night_at = n
@@ -737,7 +735,7 @@ fires_update :: proc(w: ^World, t: f32) {
 			f.power[i][0] = math.lerp(v.power[0], v.power[1], n)
 			if f.light[i] != NO_LIGHT do w.lights[f.light[i]].color = math.lerp(v.colour[0], v.colour[1], n)
 		}
-		eng.buffer_update(w.g, &f.ubo, ([^]byte)(&f.block)[:size_of(Fire_Block)])
+		eng.buffer_update(&f.ubo, ([^]byte)(&f.block)[:size_of(Fire_Block)])
 	}
 	if time.since(f.last_check) > 250 * time.Millisecond {
 		f.last_check = time.now()
@@ -752,7 +750,7 @@ fires_update :: proc(w: ^World, t: f32) {
 				} else do f.stamps[i] = st
 			}
 		}
-		if changed do eng.buffer_update(w.g, &f.ubo, ([^]byte)(&f.block)[:size_of(Fire_Block)])
+		if changed do eng.buffer_update(&f.ubo, ([^]byte)(&f.block)[:size_of(Fire_Block)])
 		for i in 0 ..< f.n do if f.spark_paths[i] != "" {
 			if st, err := os.modification_time_by_path(f.spark_paths[i]); err == nil && st != f.spark_stamps[i] do sparks_load(w, i)
 		}
@@ -767,7 +765,7 @@ fires_update :: proc(w: ^World, t: f32) {
 	   f.spark_block.count.z != transmute(u32)math.pow(2, FIRE_FLAME_EV) { 	// the first frame, the gain or a file changed
 		f.spark_block.count.z = transmute(u32)math.pow(2, FIRE_FLAME_EV)
 		for i in 0 ..< f.n do f.spark_block.place[i] = {f.at[i].x, f.at[i].y, f.at[i].z, 1 if f.spark_paths[i] != "" else 0}
-		eng.buffer_update(w.g, &f.spark_ubo, ([^]byte)(&f.spark_block)[:size_of(Spark_Block)])
+		eng.buffer_update(&f.spark_ubo, ([^]byte)(&f.spark_block)[:size_of(Spark_Block)])
 	}
 	for i in 0 ..< f.n {
 		if f.light[i] == NO_LIGHT do continue
@@ -795,25 +793,25 @@ fires_update :: proc(w: ^World, t: f32) {
 fires_close :: proc(w: ^World) {
 	g := w.g
 	f := &w.fires
-	eng.buffer_destroy(g, &f.ubo)
-	if f.n == 0 do eng.image_destroy(g, &f.image) // (the full one is the screen's)
+	eng.buffer_destroy(&f.ubo)
+	if f.n == 0 do eng.image_destroy(&f.image) // (the full one is the screen's)
 	if f.n > 0 {
-		eng.compute_destroy(g, &f.march)
-		eng.compute_destroy(g, &f.measure)
-		eng.buffer_destroy(g, &f.measure_ubo)
-		eng.buffer_destroy(g, &f.sums)
+		eng.program_destroy(&f.march)
+		eng.program_destroy(&f.measure)
+		eng.buffer_destroy(&f.measure_ubo)
+		eng.buffer_destroy(&f.sums)
 		for p in f.paths[:f.n] do delete(p)
 		delete(f.ball_path)
 		for p in f.spark_paths[:f.n] do delete(p)
 		for p in f.glow_paths[:f.n] do delete(p)
 		for p in f.smoke_paths[:f.n] do delete(p)
 		if f.smoke_pass.pipeline != 0 {
-			eng.compute_destroy(g, &f.smoke_pass)
-			eng.buffer_destroy(g, &f.smoke_ubo)
+			eng.program_destroy(&f.smoke_pass)
+			eng.buffer_destroy(&f.smoke_ubo)
 		}
 		if f.spark_pass.pipeline != 0 {
-			eng.compute_destroy(g, &f.spark_pass)
-			eng.buffer_destroy(g, &f.spark_ubo)
+			eng.program_destroy(&f.spark_pass)
+			eng.buffer_destroy(&f.spark_ubo)
 		}
 	}
 }

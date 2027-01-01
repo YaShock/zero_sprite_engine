@@ -17,7 +17,7 @@ package main
 
 import eng "../../engine"
 import fx "../../engine/vfx"
-import world "../../engine/world/gpu"
+import "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:os"
@@ -263,11 +263,11 @@ check_world_looks :: proc() -> bool {
 	}
 	if len(looks) > 0 {
 		start := time.now()
-		folder := world.generated_folder(
+		folder := gpu.generated_folder(
 			"looks.slang",
 			fx.world_source(looks[:], "vfx_materials", "materials", context.temp_allocator),
 		)
-		if log := world.check_shader("scene_faces_look.spv", folder); log != "" {
+		if log := gpu.check_shader("scene_faces_look.spv", folder); log != "" {
 			fmt.eprintf("FAIL world looks (%s)\n%s", WORLD_LOOKS, log)
 			ok = false
 		} else {
@@ -280,14 +280,14 @@ check_world_looks :: proc() -> bool {
 	}
 	if len(shapes) > 0 {
 		start := time.now()
-		folder := world.generated_folder(
+		folder := gpu.generated_folder(
 			"shapes.slang",
 			fx.world_source(shapes[:], "vfx_shapes", "planes", context.temp_allocator),
 		)
 		shaders := WORLD_SHAPE_SHADERS
 		failed := false
 		for f in shaders {
-			if log := world.check_shader(f, "", folder); log != "" {
+			if log := gpu.check_shader(f, "", folder); log != "" {
 				fmt.eprintf("FAIL world shapes (%s)\n%s", WORLD_LOOKS, log)
 				failed = true
 			}
@@ -304,7 +304,7 @@ check_world_looks :: proc() -> bool {
 // without keeping them
 check_world_shaders :: proc() -> bool {
 	start := time.now()
-	count, failures := world.check_shaders()
+	count, failures := gpu.check_shaders()
 	if failures != "" {
 		fmt.eprintf("FAIL world shaders (src/engine/world/shaders)\n%s", failures)
 		return false

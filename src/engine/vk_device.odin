@@ -118,6 +118,8 @@ VkState :: struct {
 	props:           vk.PhysicalDeviceProperties,
 	memory:          vk.PhysicalDeviceMemoryProperties,
 	ring_memory:     u32, // the memory type of ring buffers
+	features:        vk.PhysicalDeviceFeatures, // turned on
+	statistics:      bool, // of every program made (DeviceRequest.statistics)
 	device_name:     string,
 	timestamp_mask:  u64,
 
@@ -168,6 +170,10 @@ VkState :: struct {
 	scene:           VkBufferRange, // the 3D scene's values (set_scene_3d), and their size
 	scene_size:      int,
 	scene_of:        int, // the engine frame they were written in
+
+	// Programs of a program's own (vk_compute.odin)
+	program_cache:   vk.PipelineCache, // what they were made as: one made again (a scene reloaded) is ready at once
+	written:         int, // bytes buffer_write and image_write sent this frame
 }
 
 @(private)
@@ -290,7 +296,9 @@ vk_open_window :: proc(init: InitOptions) {
 
 	pick_device(init.gpu, ODIN_OS == .Windows && !init.gpu_over_os, init.device)
 	vk.GetPhysicalDeviceProperties(vkx.physical, &vkx.props)
+	vkx.props.limits = device_limits(vkx.physical)
 	vk.GetPhysicalDeviceMemoryProperties(vkx.physical, &vkx.memory)
+	init_gpu_memory()
 	vkx.device_name = strings.clone(string(cstring(&vkx.props.deviceName[0])))
 	if validate || os.get_env("ZSE_VERBOSE", context.temp_allocator) == "on" {
 		fmt.eprintln("Vulkan:", vkx.device_name)
@@ -326,6 +334,16 @@ vk_open_window :: proc(init: InitOptions) {
 	)
 	if init.device.request != nil {
 		init.device.request(vkx.physical, &request)
+	}
+	vkx.features, vkx.statistics = request.features, request.statistics
+	statistics := vk.PhysicalDevicePipelineExecutablePropertiesFeaturesKHR {
+		sType                  = .PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR,
+		pNext                  = request.next,
+		pipelineExecutableInfo = true,
+	}
+	if request.statistics {
+		request.next = &statistics
+		append(&request.extensions, vk.KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)
 	}
 	request.vulkan13.sType, request.vulkan13.pNext =
 		.PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, request.next
@@ -434,6 +452,15 @@ vk_open_window :: proc(init: InitOptions) {
 	create_layouts()
 	init_shaderc()
 	init_pipeline_cache()
+	vk_check(
+		vk.CreatePipelineCache(
+			vkx.device,
+			&vk.PipelineCacheCreateInfo{sType = .PIPELINE_CACHE_CREATE_INFO},
+			nil,
+			&vkx.program_cache,
+		),
+		"vkCreatePipelineCache",
+	)
 	create_sprite_shaders()
 	create_swapchain()
 	vk_begin_target_id(vkx.screen)
@@ -482,7 +509,7 @@ vk_open_window :: proc(init: InitOptions) {
 			props: vk.PhysicalDeviceProperties
 			vk.GetPhysicalDeviceProperties(d, &props)
 			if props.apiVersion < vk.API_VERSION_1_3 ||
-			   !has_extension(d, vk.KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) {
+			   !device_has(d, vk.KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) {
 				continue
 			}
 			families: u32
@@ -569,19 +596,6 @@ vk_open_window :: proc(init: InitOptions) {
 		vkx.physical, vkx.family = c.device, c.family
 		vkx.timestamp_mask = ~u64(0) if c.bits >= 64 else (u64(1) << c.bits) - 1
 	}
-
-	has_extension :: proc(d: vk.PhysicalDevice, name: cstring) -> bool {
-		count: u32
-		vk.EnumerateDeviceExtensionProperties(d, nil, &count, nil)
-		props := make([]vk.ExtensionProperties, count, context.temp_allocator)
-		vk.EnumerateDeviceExtensionProperties(d, nil, &count, raw_data(props))
-		for &p in props {
-			if cstring(&p.extensionName[0]) == name {
-				return true
-			}
-		}
-		return false
-	}
 }
 
 @(private)
@@ -636,7 +650,9 @@ vk_close_window :: proc() {
 	}
 	delete(vkx.swap_images)
 	delete(vkx.swap_done)
+	close_pass_timer()
 	vk.DestroyPipelineCache(d, vkx.pipeline_cache, nil)
+	vk.DestroyPipelineCache(d, vkx.program_cache, nil)
 	vk.DestroyPipelineLayout(d, vkx.layout, nil)
 	vk.DestroyDescriptorSetLayout(d, vkx.set_layout, nil)
 	vk.DestroyCommandPool(d, vkx.pool, nil)
@@ -936,7 +952,7 @@ vk_end_drawing :: proc() {
 	if presenting {
 		vk_transition(vkx.screen, .TRANSFER_SRC_OPTIMAL)
 		swap := vkx.swap_images[index]
-		image_barrier(cmd, swap, .UNDEFINED, .TRANSFER_DST_OPTIMAL)
+		layout_barrier(cmd, swap, .UNDEFINED, .TRANSFER_DST_OPTIMAL)
 		// Upside down: the screen image's rows count up from the bottom
 		sw, sh := i32(vkx.images[vkx.screen - 1].width), i32(vkx.images[vkx.screen - 1].height)
 		ew, eh := i32(vkx.swap_extent.width), i32(vkx.swap_extent.height)
@@ -956,7 +972,7 @@ vk_end_drawing :: proc() {
 			&region,
 			.NEAREST,
 		)
-		image_barrier(cmd, swap, .TRANSFER_DST_OPTIMAL, .PRESENT_SRC_KHR)
+		layout_barrier(cmd, swap, .TRANSFER_DST_OPTIMAL, .PRESENT_SRC_KHR)
 	}
 	vk_check(vk.EndCommandBuffer(cmd), "vkEndCommandBuffer")
 	wait := vk.SemaphoreSubmitInfo {
@@ -1013,6 +1029,8 @@ vk_start_frame :: proc() {
 	vk_check(vk.ResetFences(vkx.device, 1, &f.fence), "vkResetFences")
 	collect_garbage(f)
 	f.ring.current, f.ring.offset = 0, 0
+	vkx.written = 0
+	reset_pass_timer()
 	vk.ResetCommandBuffer(f.cmd, {})
 	vk_check(
 		vk.BeginCommandBuffer(
@@ -1265,11 +1283,16 @@ vk_free_image :: proc(id: i32) {
 
 @(private)
 image_aspect :: proc(format: vk.Format) -> vk.ImageAspectFlags {
-	return {.DEPTH} if format == VK_DEPTH_FORMAT else {.COLOR}
+	#partial switch format {
+	case .D32_SFLOAT, .D16_UNORM, .X8_D24_UNORM_PACK32:
+		return {.DEPTH}
+	}
+	return {.COLOR}
 }
 
+// Changes an image's layout, waiting for all before it and holding back all after it
 @(private)
-image_barrier :: proc(
+layout_barrier :: proc(
 	cmd: vk.CommandBuffer,
 	image: vk.Image,
 	from, to: vk.ImageLayout,
@@ -1306,7 +1329,7 @@ vk_transition :: proc(id: i32, layout: vk.ImageLayout) {
 		return
 	}
 	vk_end_rendering()
-	image_barrier(vk_cmd(), img.image, img.layout, layout, image_aspect(img.format))
+	layout_barrier(vk_cmd(), img.image, img.layout, layout, image_aspect(img.format))
 	img.layout = layout
 }
 

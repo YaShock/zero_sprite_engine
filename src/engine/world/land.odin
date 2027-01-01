@@ -8,6 +8,7 @@
 // fog: mist_visibility, mist_height, mist_valley, mist_away; its haze is the land's own air).
 package world
 
+import eng ".."
 import "../surface"
 import "core:fmt"
 import "core:math"
@@ -15,7 +16,7 @@ import "core:math/linalg"
 import "core:os"
 import "core:slice"
 import "core:time"
-import eng "gpu"
+import "gpu"
 import "land"
 import "scene"
 import vk "vendor:vulkan"
@@ -46,11 +47,11 @@ World_Land :: struct {
 	block:           eng.Buffer,
 	tiles:           eng.Buffer, // the squares of the ground in view
 	n_tiles:         u32,
-	draw:            eng.Compute,
+	draw:            eng.GpuProgram,
 	dusk, dusk_even: eng.Image, // scene_land_air's, scene_land_air_even's
-	air, air_even:   eng.Compute,
+	air, air_even:   eng.GpuProgram,
 	mist:            eng.Image, // scene_land_mist's
-	mist_pass:       eng.Compute,
+	mist_pass:       eng.GpuProgram,
 	round:           vk.Sampler, // for the sky's image: it goes round from side to side
 	mist_is:         [4]f32, // Land_Block.mist (fog_update)
 	look:            eng.Buffer, // surface.Land_Surface
@@ -66,7 +67,7 @@ land_open :: proc(w: ^World) {
 	from := time.tick_now()
 	a.recipe = w.s.file.ground.land
 	append(&a.edits, ..w.s.land_edits)
-	a.shades = eng.env("NME_SHADOW") != "off" && eng.env("NME_LAND_SHADOW") != "off"
+	a.shades = gpu.env("NME_SHADOW") != "off" && gpu.env("NME_LAND_SHADOW") != "off"
 	a.skies = true
 	land_sun(w)
 	land_valleys(w)
@@ -74,15 +75,14 @@ land_open :: proc(w: ^World) {
 	if v := w.s.file.views; len(v) > 0 do eye = v[0].eye
 	land.build(g, &a.l, eye.xz)
 	if !a.shades { 	// (its programs name it all the same)
-		a.shade_image = eng.image_create(g, 1, 1, .R16G16_SFLOAT, {.SAMPLED})
-		eng.image_general(g, &a.shade_image)
+		a.shade_image = eng.image_create(1, 1, .R16G16_SFLOAT, {.SAMPLED})
+		eng.image_general(&a.shade_image)
 	}
-	a.block = eng.buffer_create(g, size_of(Land_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-	a.tiles = eng.buffer_create(g, LAND_TILES * 16, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
-	a.look = eng.buffer_create(g, size_of(surface.Land_Surface), {.UNIFORM_BUFFER, .TRANSFER_DST})
-	if l, ok := land_look_read(a); ok do eng.buffer_upload(g, &a.look, slice.bytes_from_ptr(&l, size_of(l)))
-	a.draw = eng.raster_create(
-		g,
+	a.block = eng.buffer_create(size_of(Land_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	a.tiles = eng.buffer_create(LAND_TILES * 16, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+	a.look = eng.buffer_create(size_of(surface.Land_Surface), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	if l, ok := land_look_read(a); ok do eng.buffer_upload(&a.look, slice.bytes_from_ptr(&l, size_of(l)))
+	a.draw = gpu.raster_create(
 		"land",
 		[]eng.Binding {
 			eng.Sampled{&a.image, w.bricks.sampler},
@@ -94,11 +94,10 @@ land_open :: proc(w: ^World) {
 		.D32_SFLOAT,
 	)
 	for i in ([]^eng.Image{&a.dusk, &a.dusk_even}) {
-		i^ = eng.image_create(g, DUSK.x, DUSK.y, .R16G16_SFLOAT, {.SAMPLED, .STORAGE})
-		eng.image_general(g, i)
+		i^ = eng.image_create(DUSK.x, DUSK.y, .R16G16_SFLOAT, {.SAMPLED, .STORAGE})
+		eng.image_general(i)
 	}
-	a.air = eng.compute_create(
-		g,
+	a.air = gpu.compute_create(
 		"scene_land_air",
 		[]eng.Binding {
 			&a.dusk,
@@ -109,24 +108,15 @@ land_open :: proc(w: ^World) {
 		},
 		size_of(Push),
 	)
-	a.air_even = eng.compute_create(
-		g,
+	a.air_even = gpu.compute_create(
 		"scene_land_air_even",
 		[]eng.Binding{&a.dusk_even, eng.Sampled{&a.dusk, w.bricks.sampler}},
 		size_of(Push),
 	)
-	a.mist = eng.image_create(
-		g,
-		MIST.x,
-		MIST.y,
-		.R16G16B16A16_SFLOAT,
-		{.SAMPLED, .STORAGE},
-		MIST.z,
-	)
-	eng.image_general(g, &a.mist)
-	a.round = eng.sampler_create(g, true)
-	a.mist_pass = eng.compute_create(
-		g,
+	a.mist = eng.image_create(MIST.x, MIST.y, .R16G16B16A16_SFLOAT, {.SAMPLED, .STORAGE}, MIST.z)
+	eng.image_general(&a.mist)
+	a.round = eng.sampler_create(true)
+	a.mist_pass = gpu.compute_create(
 		"scene_land_mist",
 		[]eng.Binding {
 			&a.mist,
@@ -151,17 +141,17 @@ land_open :: proc(w: ^World) {
 @(private)
 land_close :: proc(w: ^World) {
 	if !w.land.on do return
-	eng.compute_destroy(w.g, &w.land.draw)
-	eng.compute_destroy(w.g, &w.land.air)
-	eng.compute_destroy(w.g, &w.land.air_even)
-	eng.compute_destroy(w.g, &w.land.mist_pass)
-	eng.image_destroy(w.g, &w.land.mist)
-	vk.DestroySampler(w.g.device, w.land.round, nil)
-	eng.image_destroy(w.g, &w.land.dusk)
-	eng.image_destroy(w.g, &w.land.dusk_even)
-	eng.buffer_destroy(w.g, &w.land.block)
-	eng.buffer_destroy(w.g, &w.land.look)
-	eng.buffer_destroy(w.g, &w.land.tiles)
+	eng.program_destroy(&w.land.draw)
+	eng.program_destroy(&w.land.air)
+	eng.program_destroy(&w.land.air_even)
+	eng.program_destroy(&w.land.mist_pass)
+	eng.image_destroy(&w.land.mist)
+	eng.sampler_destroy(&w.land.round)
+	eng.image_destroy(&w.land.dusk)
+	eng.image_destroy(&w.land.dusk_even)
+	eng.buffer_destroy(&w.land.block)
+	eng.buffer_destroy(&w.land.look)
+	eng.buffer_destroy(&w.land.tiles)
 	land.destroy(w.g, &w.land.l)
 }
 
@@ -215,11 +205,11 @@ land_air :: proc(w: ^World, push: ^Push) {
 	n := [2]u32{u32(push.size_time.x), u32(push.size_time.y)}
 	b := max(8, (n.x + DUSK.x - 1) / DUSK.x, (n.y + DUSK.y - 1) / DUSK.y)
 	if w.land.mist_is.x > 0 {
-		eng.compute_run(w.g, &w.land.mist_pass, MIST.x, MIST.y, push)
+		eng.compute_run(&w.land.mist_pass, MIST.x, MIST.y, push)
 	}
 	if dusk_part(&w.land) > 0 {
-		eng.compute_run(w.g, &w.land.air, (n.x + b - 1) / b, (n.y + b - 1) / b, push)
-		eng.compute_run(w.g, &w.land.air_even, (n.x + b - 1) / b, (n.y + b - 1) / b, push)
+		eng.compute_run(&w.land.air, (n.x + b - 1) / b, (n.y + b - 1) / b, push)
+		eng.compute_run(&w.land.air_even, (n.x + b - 1) / b, (n.y + b - 1) / b, push)
 	}
 }
 
@@ -274,11 +264,11 @@ land_frame :: proc(w: ^World, eye, forward: [3]f32, push: ^Push, t: f32) {
 		fog.mist_away,
 		a.mist_is,
 	}
-	eng.writes_begin(g)
-	eng.buffer_write(g, &a.block, 0, slice.bytes_from_ptr(&b, size_of(b)))
-	eng.buffer_write(g, &a.tiles, 0, slice.to_bytes(tiles[:a.n_tiles]))
-	if l, ok := land_look_read(a); ok do eng.buffer_write(g, &a.look, 0, slice.bytes_from_ptr(&l, size_of(l)))
-	eng.writes_end(g)
+	eng.writes_begin()
+	eng.buffer_write(&a.block, 0, slice.bytes_from_ptr(&b, size_of(b)))
+	eng.buffer_write(&a.tiles, 0, slice.to_bytes(tiles[:a.n_tiles]))
+	if l, ok := land_look_read(a); ok do eng.buffer_write(&a.look, 0, slice.bytes_from_ptr(&l, size_of(l)))
+	eng.writes_end()
 }
 
 // The land changed while playing: a crater, a levelled place, a volcano (needs ground.land.slow to grow slowly); it is there a few frames later

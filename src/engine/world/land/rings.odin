@@ -10,7 +10,8 @@
 // Points are made on other threads; a frame only sends what is ready.
 package land
 
-import eng "../gpu"
+import eng "../.."
+import "../gpu"
 import "core:math"
 import "core:math/linalg"
 import "core:mem"
@@ -353,7 +354,7 @@ j_all :: proc(l: ^Land) {
 }
 
 // All of it, at once: the start, or the eye put somewhere else (the recipe and the changes it begins with: l.recipe, l.edits)
-build :: proc(g: ^eng.Gpu, l: ^Land, eye: [2]f32) {
+build :: proc(g: ^gpu.Gpu, l: ^Land, eye: [2]f32) {
 	if l.h[0][0] == nil {
 		l.layers = 2 if l.recipe.slow else 1
 		for r in 0 ..< RINGS {
@@ -364,32 +365,29 @@ build :: proc(g: ^eng.Gpu, l: ^Land, eye: [2]f32) {
 			l.boxes[r] = make([][2]f32, (N / tile_side(r)) * (N / tile_side(r)))
 		}
 		l.image = eng.image_create(
-			g,
 			u32(l.layers * N),
 			RINGS * N,
 			.R32_SFLOAT,
 			{.SAMPLED, .TRANSFER_DST, .TRANSFER_SRC},
 		)
-		eng.image_general(g, &l.image)
+		eng.image_general(&l.image)
 		if l.shades {
 			l.shade_image = eng.image_create(
-				g,
 				u32(l.layers * N),
 				RINGS * N,
 				.R16G16_SFLOAT,
 				{.SAMPLED, .TRANSFER_DST, .TRANSFER_SRC},
 			)
-			eng.image_general(g, &l.shade_image)
+			eng.image_general(&l.shade_image)
 		}
 		if l.skies {
 			l.sky_image = eng.image_create(
-				g,
 				SKY_N,
 				SKY_ROWS * (RINGS - SKY_FIRST),
 				.R16G16B16A16_SFLOAT,
 				{.SAMPLED, .TRANSFER_DST},
 			)
-			eng.image_general(g, &l.sky_image)
+			eng.image_general(&l.sky_image)
 		}
 	}
 	wait(l)
@@ -405,7 +403,7 @@ build :: proc(g: ^eng.Gpu, l: ^Land, eye: [2]f32) {
 	all := make([]f32, l.layers * RINGS * N * N)
 	defer delete(all)
 	for layer in 0 ..< l.layers do for r in 0 ..< RINGS do for j in 0 ..< N do copy(all[((r * N + j) * l.layers + layer) * N:], l.h[layer][r][j * N:][:N])
-	eng.wait_idle(g)
+	eng.wait_idle()
 	image_upload(g, &l.image, all)
 	if l.shades && l.sun.on {
 		for layer in 0 ..< l.layers do for r in 0 ..< RINGS do for j in 0 ..< N do shade_pack(l, r, layer, j * N, all[((r * N + j) * l.layers + layer) * N:][:N])
@@ -419,34 +417,34 @@ build :: proc(g: ^eng.Gpu, l: ^Land, eye: [2]f32) {
 	if grows do l.growing, l.grown = true, 0
 }
 
-destroy :: proc(g: ^eng.Gpu, l: ^Land) {
+destroy :: proc(g: ^gpu.Gpu, l: ^Land) {
 	wait(l)
 	for hs in l.h do for h in hs do delete(h)
 	for b in l.boxes do delete(b)
 	for ss in l.shade do for s in ss do delete(s)
-	if l.shade_image.image != 0 do eng.image_destroy(g, &l.shade_image)
+	if l.shade_image.image != 0 do eng.image_destroy(&l.shade_image)
 	for s in l.sky do delete(s)
 	for s in l.pool do delete(s)
 	for s in l.low do delete(s)
 	for s in l.rim do delete(s)
-	if l.sky_image.image != 0 do eng.image_destroy(g, &l.sky_image)
+	if l.sky_image.image != 0 do eng.image_destroy(&l.sky_image)
 	delete(l.job.sky_rows)
-	if l.image.image != 0 do eng.image_destroy(g, &l.image)
+	if l.image.image != 0 do eng.image_destroy(&l.image)
 	delete(l.edits); delete(l.asked)
 	delete(l.job.blocks); delete(l.job.rows); delete(l.job.tiles); delete(l.job.boxes)
 	l^ = {}
 }
 
-image_upload :: proc(g: ^eng.Gpu, img: ^eng.Image, data: []f32) {
-	host := eng.buffer_create(g, len(data) * 4, {.TRANSFER_SRC}, host = true)
-	defer eng.buffer_destroy(g, &host)
+image_upload :: proc(g: ^gpu.Gpu, img: ^eng.Image, data: []f32) {
+	host := eng.buffer_create(len(data) * 4, {.TRANSFER_SRC}, host = true)
+	defer eng.buffer_destroy(&host)
 	mem.copy(host.mapped, raw_data(data), len(data) * 4)
 	Copy :: struct {
 		img: ^eng.Image,
 		buf: ^eng.Buffer,
 	}
 	c := Copy{img, &host}
-	eng.once(g, proc(cmd: vk.CommandBuffer, user: rawptr) {
+	eng.run_once(proc(cmd: vk.CommandBuffer, user: rawptr) {
 			c := (^Copy)(user)
 			region := vk.BufferImageCopy {
 				imageSubresource = {aspectMask = {.COLOR}, layerCount = 1},
@@ -482,7 +480,7 @@ take_over :: proc(l: ^Land) { 	// what the job made is what is drawn from now on
 
 // A part of a row into the image, inside a frame (between writes_begin and writes_end)
 @(private = "file")
-row_send :: proc(g: ^eng.Gpu, img: ^eng.Image, x, y: int, data: []f32) {part_send(
+row_send :: proc(g: ^gpu.Gpu, img: ^eng.Image, x, y: int, data: []f32) {part_send(
 		g,
 		img,
 		x,
@@ -492,23 +490,13 @@ row_send :: proc(g: ^eng.Gpu, img: ^eng.Image, x, y: int, data: []f32) {part_sen
 		data,
 	)}
 @(private = "file")
-part_send :: proc(g: ^eng.Gpu, img: ^eng.Image, x, y, w, h: int, data: []f32) {
-	at := (g.staged + 15) &~ 15
-	assert(at + len(data) * 4 <= eng.STAGING_SIZE)
-	st := &g.staging[g.slot]
-	mem.copy(rawptr(uintptr(st.mapped) + uintptr(at)), raw_data(data), len(data) * 4)
-	region := vk.BufferImageCopy {
-		bufferOffset = vk.DeviceSize(at),
-		imageSubresource = {aspectMask = {.COLOR}, layerCount = 1},
-		imageOffset = {i32(x), i32(y), 0},
-		imageExtent = {u32(w), u32(h), 1},
-	}
-	vk.CmdCopyBufferToImage(g.cmd, st.buffer, img.image, .GENERAL, 1, &region)
-	g.staged = at + len(data) * 4
+part_send :: proc(g: ^gpu.Gpu, img: ^eng.Image, x, y, w, h: int, data: []f32) {
+	sent := eng.image_write(img, x, y, w, h, slice.to_bytes(data))
+	assert(sent)
 }
 
 // Once a frame, inside it: sends what is made, begins what is needed next. dt: seconds
-update :: proc(g: ^eng.Gpu, l: ^Land, eye: [2]f32, dt: f32) {
+update :: proc(g: ^gpu.Gpu, l: ^Land, eye: [2]f32, dt: f32) {
 	if l.quake.amp > 0 {
 		l.quake.t += dt
 		if l.quake.t > QUAKE_LASTS do l.quake.amp = 0
@@ -535,7 +523,7 @@ update :: proc(g: ^eng.Gpu, l: ^Land, eye: [2]f32, dt: f32) {
 	}
 	if j.state == .Sending {
 		room := (3 if j.slow else 14) << 20
-		eng.writes_begin(g)
+		eng.writes_begin()
 		for j.sent < len(j.rows) && room > 0 {
 			r := j.rows[j.sent]
 			b := j.blocks[r.block]
@@ -569,8 +557,8 @@ update :: proc(g: ^eng.Gpu, l: ^Land, eye: [2]f32, dt: f32) {
 			room -= len(packed) * 4
 			j.sky_rings -= {r}
 		}
-		eng.writes_end(g)
-		eng.stamp(g, "(sent)")
+		eng.writes_end()
+		eng.gpu_pass("(sent)")
 		if j.sent == len(j.rows) && j.sky_rings == {} {
 			take_over(l)
 			if j.grows do l.growing, l.grown = true, 0

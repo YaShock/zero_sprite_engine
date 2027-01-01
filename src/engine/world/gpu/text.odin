@@ -6,12 +6,12 @@
 // picture (NME_SHOT, films) doesn't have it; the engine's screenshot (ZSE_SHOT) does.
 package gpu
 
-import zse "../.."
+import eng "../.."
 import "core:strings"
 
 TEXT_CELL :: [2]int{6, 12} // a character's cell, in dots
-TEXT_COLOR :: zse.Color{255, 247, 224, 255}
-TEXT_BAND :: zse.Color{0, 0, 0, 191} // over the picture: a quarter of it left
+TEXT_COLOR :: eng.Color{255, 247, 224, 255}
+TEXT_BAND :: eng.Color{0, 0, 0, 191} // over the picture: a quarter of it left
 
 Text :: struct {
 	grid:       []u32,
@@ -22,14 +22,14 @@ Text :: struct {
 	lines:      []int,
 }
 
-text_create :: proc(g: ^Gpu, frame: ^Image, cols := 120, rows := 12, scale := 2) -> (t: Text) {
+text_create :: proc(g: ^Gpu, frame: ^eng.Image, cols := 120, rows := 12, scale := 2) -> (t: Text) {
 	t.cols, t.rows, t.scale = cols, rows, scale
 	t.grid = make([]u32, cols * rows)
 	t.bands = make([]int, rows)
 	t.lines = make([]int, rows)
 	for r in 0 ..< rows {
-		t.bands[r] = zse.add_entity(TEXT_BAND, {}, {1, 1}, {z_index = TEXT_LAYER})
-		t.lines[r] = zse.add_text(
+		t.bands[r] = eng.add_entity(TEXT_BAND, {}, {1, 1}, {z_index = TEXT_LAYER})
+		t.lines[r] = eng.add_text(
 			"",
 			{},
 			f32(10 * scale),
@@ -38,8 +38,8 @@ text_create :: proc(g: ^Gpu, frame: ^Image, cols := 120, rows := 12, scale := 2)
 			cell = f32(TEXT_CELL.x * scale),
 		)
 		append(&g.texts, t.bands[r], t.lines[r])
-		zse.get_entity(t.bands[r]).visible = false
-		zse.get_entity(t.lines[r]).visible = false
+		eng.get_entity(t.bands[r]).visible = false
+		eng.get_entity(t.lines[r]).visible = false
 	}
 	return
 }
@@ -48,7 +48,7 @@ text_destroy :: proc(g: ^Gpu, t: ^Text) {
 	for r in 0 ..< t.rows {
 		for id in ([]int{t.bands[r], t.lines[r]}) {
 			if i, found := find_int(g.texts[:], id); found do unordered_remove(&g.texts, i)
-			zse.remove_entity(id)
+			eng.remove_entity(id)
 		}
 	}
 	delete(t.grid)
@@ -92,12 +92,12 @@ text_draw :: proc(g: ^Gpu, t: ^Text, origin := [2]i32{8, 8}) {
 		strings.builder_reset(&b)
 		for c in line[:last] do strings.write_rune(&b, rune(c) if c != 0 else ' ')
 		top := [2]f32{f32(origin.x), f32(origin.y) + f32(r) * cell.y}
-		band := zse.get_entity(t.bands[r])
+		band := eng.get_entity(t.bands[r])
 		band.size = {f32(last) * cell.x + s, cell.y}
 		band.pos = top + band.size / 2
 		band.visible = true
-		zse.set_text(t.lines[r], strings.to_string(b))
-		text := zse.get_entity(t.lines[r])
+		eng.set_text(t.lines[r], strings.to_string(b))
+		text := eng.get_entity(t.lines[r])
 		text.pos = top + {s / 2, cell.y / 2} // (its left edge, halfway down: a gap above, as NME's)
 		text.visible = true
 	}
@@ -108,5 +108,5 @@ text_draw :: proc(g: ^Gpu, t: ^Text, origin := [2]i32{8, 8}) {
 // Hides every text grid (frame_begin): each is seen only in the frames that show it
 @(private)
 texts_hide :: proc(g: ^Gpu) {
-	for id in g.texts do zse.get_entity(id).visible = false
+	for id in g.texts do eng.get_entity(id).visible = false
 }

@@ -17,8 +17,9 @@
 //   NME_SIZE=1600x900    window size
 package main
 
+import eng "../../engine"
 import surface "../../engine/surface"
-import eng "../../engine/world/gpu"
+import "../../engine/world/gpu"
 import "../../engine/world/scene"
 import shade "../../engine/world/shade"
 import "core:fmt"
@@ -119,13 +120,13 @@ base_material :: proc(m: scene.Material, params: surface.Setts_Params) -> [2][4]
 }
 
 main :: proc() {
-	scene_path := eng.env("NME_SCENE")
+	scene_path := gpu.env("NME_SCENE")
 	if scene_path == "" do scene_path = "assets/scenes/town_same.json"
-	params_path := eng.env("NME_SURFACE")
+	params_path := gpu.env("NME_SURFACE")
 	if params_path == "" do params_path = "assets/surfaces/setts.json"
 	s, sok := scene.load(scene_path)
 	if !sok do return
-	mat_name := eng.env("NME_MATERIAL")
+	mat_name := gpu.env("NME_MATERIAL")
 	if mat_name == "" do mat_name = s.file.ground.material
 	m, mok := s.file.materials[mat_name]
 	if !mok {
@@ -134,35 +135,35 @@ main :: proc() {
 	}
 
 	w, h: i32 = 1600, 900
-	if parts := strings.split(eng.env("NME_SIZE"), "x", context.temp_allocator); len(parts) == 2 {
+	if parts := strings.split(gpu.env("NME_SIZE"), "x", context.temp_allocator); len(parts) == 2 {
 		a, _ := strconv.parse_int(parts[0])
 		b, _ := strconv.parse_int(parts[1])
 		w, h = i32(a), i32(b)
 	}
-	g: eng.Gpu
-	eng.init(&g, {title = "NME surface preview", width = w, height = h, vsync = true})
-	defer eng.shutdown(&g)
+	g: gpu.Gpu
+	gpu.init(&g, {title = "NME surface preview", width = w, height = h, vsync = true})
+	defer gpu.shutdown(&g)
 
 	sky := new(shade.Sky_Map)
 	defer free(sky)
 	lb := light_block(&s, sky)
-	light := eng.buffer_create(&g, size_of(Light_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-	defer eng.buffer_destroy(&g, &light)
-	eng.buffer_upload(&g, &light, ([^]byte)(&lb)[:size_of(Light_Block)])
-	sky_buf := eng.buffer_create(&g, size_of(sky.texels), {.STORAGE_BUFFER, .TRANSFER_DST})
-	defer eng.buffer_destroy(&g, &sky_buf)
-	eng.buffer_upload(&g, &sky_buf, ([^]byte)(&sky.texels)[:size_of(sky.texels)])
+	light := eng.buffer_create(size_of(Light_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	defer eng.buffer_destroy(&light)
+	eng.buffer_upload(&light, ([^]byte)(&lb)[:size_of(Light_Block)])
+	sky_buf := eng.buffer_create(size_of(sky.texels), {.STORAGE_BUFFER, .TRANSFER_DST})
+	defer eng.buffer_destroy(&sky_buf)
+	eng.buffer_upload(&sky_buf, ([^]byte)(&sky.texels)[:size_of(sky.texels)])
 
 	params, sp, pok := load_params(params_path, m)
 	if !pok do return
 	mats := base_material(m, sp)
-	materials := eng.buffer_create(&g, size_of(mats), {.STORAGE_BUFFER, .TRANSFER_DST})
-	defer eng.buffer_destroy(&g, &materials)
-	eng.buffer_upload(&g, &materials, ([^]byte)(&mats)[:size_of(mats)])
+	materials := eng.buffer_create(size_of(mats), {.STORAGE_BUFFER, .TRANSFER_DST})
+	defer eng.buffer_destroy(&materials)
+	eng.buffer_upload(&materials, ([^]byte)(&mats)[:size_of(mats)])
 
-	setts := eng.buffer_create(&g, size_of(surface.Setts), {.UNIFORM_BUFFER, .TRANSFER_DST})
-	defer eng.buffer_destroy(&g, &setts)
-	eng.buffer_upload(&g, &setts, ([^]byte)(&params)[:size_of(surface.Setts)])
+	setts := eng.buffer_create(size_of(surface.Setts), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	defer eng.buffer_destroy(&setts)
+	eng.buffer_upload(&setts, ([^]byte)(&params)[:size_of(surface.Setts)])
 	stamp, _ := os.modification_time_by_path(params_path)
 
 	// looking across the sun's light: the heading at right angles to the sun's, sun on the left
@@ -174,20 +175,18 @@ main :: proc() {
 		view({0, 1.7, 0}, heading, 5, 60, 1),
 		view({0, 1.7, 0}, heading, 22, 60, 0.5),
 	}
-	views_buf := eng.buffer_create(&g, size_of(views), {.STORAGE_BUFFER, .TRANSFER_DST})
-	defer eng.buffer_destroy(&g, &views_buf)
-	eng.buffer_upload(&g, &views_buf, ([^]byte)(&views)[:size_of(views)])
+	views_buf := eng.buffer_create(size_of(views), {.STORAGE_BUFFER, .TRANSFER_DST})
+	defer eng.buffer_destroy(&views_buf)
+	eng.buffer_upload(&views_buf, ([^]byte)(&views)[:size_of(views)])
 
 	frame := eng.image_create(
-		&g,
 		g.extent.width,
 		g.extent.height,
 		.R8G8B8A8_UNORM,
 		{.STORAGE, .TRANSFER_SRC},
 	)
-	defer eng.image_destroy(&g, &frame)
-	pass := eng.compute_create(
-		&g,
+	defer eng.image_destroy(&frame)
+	pass := gpu.compute_create(
 		"surface_preview",
 		[]eng.Binding {
 			&frame,
@@ -199,7 +198,7 @@ main :: proc() {
 		},
 		size_of(Push),
 	)
-	defer eng.compute_destroy(&g, &pass)
+	defer eng.program_destroy(&pass)
 	fmt.printfln(
 		"preview: %s on %s's %q; edit and save the file to redraw, 1-4/0 panels, F12 saves",
 		params_path,
@@ -208,13 +207,13 @@ main :: proc() {
 	)
 
 	mode: u32 = 0
-	if v, vok := strconv.parse_int(eng.env("NME_PANEL")); vok && v >= 1 && v <= 4 do mode = u32(v)
+	if v, vok := strconv.parse_int(gpu.env("NME_PANEL")); vok && v >= 1 && v <= 4 do mode = u32(v)
 	saved := 0
 	f12_was := false
 	last_check := time.now()
-	clock := eng.clock_start()
-	for n := 0; eng.frame_begin(&g, &frame); n += 1 {
-		t := f32(eng.clock_tick(&clock))
+	clock := gpu.clock_start()
+	for n := 0; gpu.frame_begin(&g, &frame); n += 1 {
+		t := f32(gpu.clock_tick(&clock))
 		for k in 0 ..= 4 do if glfw.GetKey(g.window, glfw.KEY_0 + i32(k)) == glfw.PRESS do mode = u32(k)
 		if time.since(last_check) > 250 * time.Millisecond { 	// the file saved again: its new values
 			last_check = time.now()
@@ -223,17 +222,17 @@ main :: proc() {
 				if np, nsp, ok := load_params(params_path, m); ok {
 					params = np
 					mats = base_material(m, nsp)
-					eng.buffer_update(&g, &setts, ([^]byte)(&params)[:size_of(surface.Setts)])
-					eng.buffer_update(&g, &materials, ([^]byte)(&mats)[:size_of(mats)])
+					eng.buffer_update(&setts, ([^]byte)(&params)[:size_of(surface.Setts)])
+					eng.buffer_update(&materials, ([^]byte)(&mats)[:size_of(mats)])
 					fmt.println("preview: reloaded", params_path)
 				}
 			}
 		}
 		push := Push{{f32(frame.extent.width), f32(frame.extent.height), t, 0}, {mode, 0, 0, 0}}
-		eng.compute_run(&g, &pass, frame.extent.width, frame.extent.height, &push)
-		eng.frame_end(&g, &frame)
-		if path := eng.shot_due(n); path != "" {
-			fmt.println("shot:", path, "ok" if eng.image_save_png(&g, &frame, path) else "FAILED")
+		eng.compute_run(&pass, frame.extent.width, frame.extent.height, &push)
+		gpu.frame_end(&g, &frame)
+		if path := gpu.shot_due(n); path != "" {
+			fmt.println("shot:", path, "ok" if gpu.image_save_png(&g, &frame, path) else "FAILED")
 			break
 		}
 		f12 := glfw.GetKey(g.window, glfw.KEY_F12) == glfw.PRESS
@@ -241,7 +240,7 @@ main :: proc() {
 			os.make_directory_all("debug/preview")
 			saved += 1
 			out := fmt.tprintf("debug/preview/%d.png", saved)
-			fmt.println("saved:", out, "ok" if eng.image_save_png(&g, &frame, out) else "FAILED")
+			fmt.println("saved:", out, "ok" if gpu.image_save_png(&g, &frame, out) else "FAILED")
 		}
 		f12_was = f12
 	}

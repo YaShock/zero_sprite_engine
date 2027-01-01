@@ -3,12 +3,13 @@
 // shapes left out. Its shadow, the light bouncing off it and the CPU's queries stay those of its shapes.
 package world
 
+import eng ".."
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:slice"
 import "core:time"
-import eng "gpu"
+import "gpu"
 import "scene"
 
 PICTURE_SHAPES :: 500 // fewer: they cost less than they show
@@ -40,15 +41,15 @@ Pictures :: struct {
 	views, depths, tiles, squares, list: eng.Buffer, // tiles: where each 8 x 8 squares are in the two (0: nothing there, stored once for all)
 	far:                                 [dynamic]Far_State, // per instance
 	n:                                   u32, // so many this frame
-	draw, resolve:                       eng.Compute,
+	draw, resolve:                       eng.GpuProgram,
 	fading:                              eng.Buffer, // the shapes of what is between the two, as World.placed_list; the high half of a shape's number: its row in `list`
 	n_fading:                            u32,
-	fade:                                eng.Compute, // draws them
+	fade:                                eng.GpuProgram, // draws them
 	near:                                eng.Buffer, // Far_Rows: near_px in the first, then one an instance (w[3]: how much its shapes show of the picture; lo.w, hi.w: its pieces' first row, its cut), then the pieces of those cut
 	n_near:                              int, // so many do
 	near_was:                            [dynamic]int, // the instances with a row in it
 	near_px:                             [4]u32, // the part of the drawn picture they are in: its corner, its size
-	blend:                               eng.Compute, // blends them
+	blend:                               eng.GpuProgram, // blends them
 	px:                                  [4]u32, // the part of the drawn picture the n are in (x0, y0, x1, y1, in blocks of 8 x 8): `resolve` runs there alone
 }
 
@@ -155,9 +156,9 @@ pictures_set :: proc(w: ^World, on: bool) {
 	}
 	pictures_fit(w, &tiles, &depths, &squares)
 	g := w.g
-	device :: proc(g: ^eng.Gpu, data: []byte) -> eng.Buffer {
-		b := eng.buffer_create(g, len(data), {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
-		eng.buffer_upload(g, &b, data)
+	device :: proc(g: ^gpu.Gpu, data: []byte) -> eng.Buffer {
+		b := eng.buffer_create(len(data), {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+		eng.buffer_upload(&b, data)
 		return b
 	}
 	p.views, p.tiles, p.depths, p.squares =
@@ -166,13 +167,11 @@ pictures_set :: proc(w: ^World, on: bool) {
 		device(g, slice.to_bytes(depths[:])),
 		device(g, slice.to_bytes(squares[:]))
 	p.list = eng.buffer_create(
-		g,
 		PICTURE_ROWS * size_of(Far_Row),
 		{.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST},
 	)
 	binds := picture_binds(w)
-	p.draw = eng.raster_create(
-		g,
+	p.draw = gpu.raster_create(
 		"picture",
 		append_to([]eng.Binding{eng.Table{&w.bricks.top, &w.gs.instances}}, binds[:4]),
 		size_of(Push),
@@ -180,11 +179,10 @@ pictures_set :: proc(w: ^World, on: bool) {
 		.D32_SFLOAT,
 	)
 	p.near = eng.buffer_create(
-		g,
 		(1 + scene.MAX_INSTANCES + PICTURE_ROWS) * size_of(Far_Row),
 		{.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST},
 	)
-	eng.buffer_upload(g, &p.near, make([]byte, p.near.size, context.temp_allocator))
+	eng.buffer_upload(&p.near, make([]byte, p.near.size, context.temp_allocator))
 	pictures_room(w)
 	picture_resolve_make(w)
 	fmt.printfln(
@@ -211,7 +209,7 @@ pictures_fit :: proc(
 		return scene.picture_level(level) / 64
 	}
 	all := first(scene.PICTURE_LEVELS)
-	room := max(eng.card_left(w.g) - PICTURE_LATER, 0)
+	room := max(eng.gpu_memory_left() - PICTURE_LATER, 0)
 	p.finest = 0
 	for ; p.finest < scene.PICTURE_LEVELS - 2; p.finest += 1 {
 		n := 0
@@ -248,12 +246,11 @@ pictures_room :: proc(w: ^World) {
 	p, g := &w.pictures, w.g
 	if len(p.kinds) == 0 do return
 	if p.fade.pipeline != 0 {
-		eng.compute_destroy(g, &p.fade)
-		eng.buffer_destroy(g, &p.fading)
+		eng.program_destroy(&p.fade)
+		eng.buffer_destroy(&p.fading)
 	}
-	p.fading = eng.buffer_create(g, w.placed_room * 8, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
-	p.fade = eng.raster_create(
-		g,
+	p.fading = eng.buffer_create(w.placed_room * 8, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+	p.fade = gpu.raster_create(
 		"fade",
 		[]eng.Binding {
 			eng.Table{&w.bricks.top, &w.gs.instances},
@@ -316,10 +313,9 @@ append_to :: proc(a, b: []eng.Binding) -> []eng.Binding {
 picture_resolve_make :: proc(w: ^World) {
 	p := &w.pictures
 	if !p.made || len(p.kinds) == 0 do return
-	if p.resolve.pipeline != 0 do eng.compute_destroy(w.g, &p.resolve)
+	if p.resolve.pipeline != 0 do eng.program_destroy(&p.resolve)
 	more := picture_binds(w)
-	p.resolve = eng.compute_create(
-		w.g,
+	p.resolve = gpu.compute_create(
 		"scene_resolve_forest_far" if w.forest.on else "scene_resolve_land_far" if w.land.on else "scene_resolve_far",
 		forest_binds(
 			w,
@@ -332,10 +328,9 @@ picture_resolve_make :: proc(w: ^World) {
 		),
 		size_of(Push),
 	)
-	if p.blend.pipeline != 0 do eng.compute_destroy(w.g, &p.blend)
+	if p.blend.pipeline != 0 do eng.program_destroy(&p.blend)
 	m := &w.shape_map
-	p.blend = eng.compute_create(
-		w.g,
+	p.blend = gpu.compute_create(
 		"scene_faces_near",
 		[]eng.Binding {
 			&w.vis,
@@ -361,11 +356,11 @@ picture_resolve_make :: proc(w: ^World) {
 pictures_close :: proc(w: ^World) {
 	p := &w.pictures
 	if p.draw.pipeline != 0 {
-		eng.compute_destroy(w.g, &p.draw)
-		eng.compute_destroy(w.g, &p.resolve)
-		eng.compute_destroy(w.g, &p.fade)
-		eng.compute_destroy(w.g, &p.blend)
-		for b in ([]^eng.Buffer{&p.near, &p.fading, &p.views, &p.depths, &p.tiles, &p.squares, &p.list}) do eng.buffer_destroy(w.g, b)
+		eng.program_destroy(&p.draw)
+		eng.program_destroy(&p.resolve)
+		eng.program_destroy(&p.fade)
+		eng.program_destroy(&p.blend)
+		for b in ([]^eng.Buffer{&p.near, &p.fading, &p.views, &p.depths, &p.tiles, &p.squares, &p.list}) do eng.buffer_destroy(b)
 	}
 	delete(p.kinds)
 	delete(p.sets)
@@ -392,18 +387,18 @@ pictures_fading :: proc(w: ^World) {
 		row += u32(p.sets[inst.proto].cut.x * p.sets[inst.proto].cut.y)
 	}
 	p.n_fading = u32(min(len(pairs), w.placed_room))
-	eng.buffer_write(w.g, &p.fading, 0, slice.to_bytes(pairs[:p.n_fading]))
+	eng.buffer_write(&p.fading, 0, slice.to_bytes(pairs[:p.n_fading]))
 }
 
 // Runs scene_resolve's program c over parts of the picture (x0, y0, x1, y1, in blocks of 8 x 8 pixels). (Vulkan's own way to start a dispatch elsewhere, vkCmdDispatchBase, did nothing on the 1070: the push says where)
 @(private)
-resolve_parts :: proc(w: ^World, c: ^eng.Compute, parts: [][4]u32, push: Push) {
+resolve_parts :: proc(w: ^World, c: ^eng.GpuProgram, parts: [][4]u32, push: Push) {
 	own := push
 	for b in parts do if b.z > b.x && b.w > b.y {
 		own.right.w, own.up.w = f32(b.x), f32(b.y)
 		eng.compute_record(w.g.cmd, c, {b.z - b.x, b.w - b.y, 1}, &own)
 	}
-	eng.stamp(w.g, c.name)
+	eng.gpu_pass(c.name)
 }
 
 // Which objects are drawn from their pictures this frame, and how (inside the frame, before the shapes' list is put in order)
@@ -581,23 +576,23 @@ pictures_update :: proc(w: ^World, push: ^Push) {
 		p.near_px = {u32(a.x), u32(a.y), u32(b.x) - u32(a.x), u32(b.y) - u32(a.y)}
 	}
 	if p.n == 0 && p.n_near == 0 do return
-	eng.writes_begin(w.g)
-	if p.n > 0 do eng.buffer_write(w.g, &p.list, 0, slice.to_bytes(rows[:]))
+	eng.writes_begin()
+	if p.n > 0 do eng.buffer_write(&p.list, 0, slice.to_bytes(rows[:]))
 	if p.n_near > 0 { 	// the first row, those of now, the last time's others blank
 		head := [1]Far_Row {
 			{lo = {3 = transmute(f32)p.near_px.x}, hi = {3 = transmute(f32)p.near_px.y}},
 		}
-		eng.buffer_write(w.g, &p.near, 0, slice.to_bytes(head[:]))
+		eng.buffer_write(&p.near, 0, slice.to_bytes(head[:]))
 		blank: [1]Far_Row
 		k := 0
 		for i in p.near_was {
 			for k < len(near_now) && near_now[k] < i do k += 1
-			if k == len(near_now) || near_now[k] != i do eng.buffer_write(w.g, &p.near, (1 + i) * size_of(Far_Row), slice.to_bytes(blank[:]))
+			if k == len(near_now) || near_now[k] != i do eng.buffer_write(&p.near, (1 + i) * size_of(Far_Row), slice.to_bytes(blank[:]))
 		}
-		for i, j in near_now do eng.buffer_write(w.g, &p.near, (1 + i) * size_of(Far_Row), slice.to_bytes(own[j:][:1]))
-		eng.buffer_write(w.g, &p.near, pieces_at * size_of(Far_Row), slice.to_bytes(pieces[:]))
+		for i, j in near_now do eng.buffer_write(&p.near, (1 + i) * size_of(Far_Row), slice.to_bytes(own[j:][:1]))
+		eng.buffer_write(&p.near, pieces_at * size_of(Far_Row), slice.to_bytes(pieces[:]))
 		clear(&p.near_was)
 		append(&p.near_was, ..near_now[:])
 	}
-	eng.writes_end(w.g)
+	eng.writes_end()
 }

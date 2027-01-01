@@ -1,8 +1,9 @@
 // The scene in GPU buffers (layouts mirrored in shaders/scene.slang; std430, 16-byte rows).
 package scene
 
+import eng "../.."
 import surface "../../surface"
-import eng "../gpu"
+import "../gpu"
 import shade "../shade"
 import sh "../shape"
 import "core:fmt"
@@ -68,7 +69,7 @@ MATERIAL_ROOM :: 512 // blocks more than the scene comes with, for those named w
 GLASS_CORE :: 0xffffffff // E6 step 4: a pane (a box; its core is unused): the sun's and the bounce's rays pass it, tinted (lib/march.slang)
 WORLD_PLANES :: 32 // E2: planes a convex shape added while running may have (a Voronoi cell has 10-20)
 
-upload :: proc(g: ^eng.Gpu, s: ^Scene) -> (out: Gpu_Scene) {
+upload :: proc(g: ^gpu.Gpu, s: ^Scene) -> (out: Gpu_Scene) {
 	shapes: [dynamic]Gpu_Shape
 	planes: [dynamic][4]f32
 	first := make([]u32, len(s.protos))
@@ -104,7 +105,6 @@ upload :: proc(g: ^eng.Gpu, s: ^Scene) -> (out: Gpu_Scene) {
 	out.shapes = device_buffer(g, slice_bytes(shapes[:]))
 	out.planes = device_buffer(g, slice_bytes(planes[:]))
 	out.instances = eng.buffer_create(
-		g,
 		OBJECTS_SIZE,
 		{.STORAGE_BUFFER, .UNIFORM_TEXEL_BUFFER, .TRANSFER_DST},
 	)
@@ -118,15 +118,14 @@ upload :: proc(g: ^eng.Gpu, s: ^Scene) -> (out: Gpu_Scene) {
 		)
 		copy(table, slice_bytes(out.instances_cpu))
 		copy(table[NODES_AT:], slice_bytes(out.tree.nodes[:]))
-		eng.buffer_upload(g, &out.instances, table)
+		eng.buffer_upload(&out.instances, table)
 	}
 	out.material_blocks = min(len(materials) + MATERIAL_ROOM, MATERIAL_BLOCKS)
 	out.materials = eng.buffer_create(
-		g,
 		out.material_blocks * 16,
 		{.STORAGE_BUFFER, .UNIFORM_TEXEL_BUFFER, .TRANSFER_DST},
 	)
-	eng.buffer_upload(g, &out.materials, slice_bytes(materials))
+	eng.buffer_upload(&out.materials, slice_bytes(materials))
 	return
 }
 
@@ -239,12 +238,12 @@ seen_pack :: proc(instance, material, shape: u32) -> [2]u32 {return {
 	}}
 #assert(MAX_INSTANCES <= 1 << 16)
 
-destroy :: proc(g: ^eng.Gpu, gs: ^Gpu_Scene) {
-	eng.buffer_destroy(g, &gs.shapes)
-	eng.buffer_destroy(g, &gs.planes)
-	eng.buffer_destroy(g, &gs.instances)
+destroy :: proc(g: ^gpu.Gpu, gs: ^Gpu_Scene) {
+	eng.buffer_destroy(&gs.shapes)
+	eng.buffer_destroy(&gs.planes)
+	eng.buffer_destroy(&gs.instances)
 	object_tree_destroy(&gs.tree)
-	eng.buffer_destroy(g, &gs.materials)
+	eng.buffer_destroy(&gs.materials)
 	delete(gs.instances_cpu)
 	delete(gs.first)
 }
@@ -262,9 +261,9 @@ instance_flags :: proc(s: ^Scene, inst: Instance) -> (f: u32) {
 }
 
 @(private)
-device_buffer :: proc(g: ^eng.Gpu, data: []byte) -> eng.Buffer {
-	b := eng.buffer_create(g, len(data), {.STORAGE_BUFFER, .UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
-	eng.buffer_upload(g, &b, data)
+device_buffer :: proc(g: ^gpu.Gpu, data: []byte) -> eng.Buffer {
+	b := eng.buffer_create(len(data), {.STORAGE_BUFFER, .UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+	eng.buffer_upload(&b, data)
 	return b
 }
 

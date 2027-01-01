@@ -12,7 +12,8 @@
 //   NME_T_VIEW=<name>  NME_T_WAY=<A, B, C1, C2, C4>  only these
 package main
 
-import eng "../../engine/world/gpu"
+import eng "../../engine"
+import "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -44,7 +45,7 @@ FULL :: [2]u32{2176, 1224} // 1440p at 85%
 FOCAL_UP :: f32(35.25) // half the view, up and down
 
 App :: struct {
-	g:                                                                                eng.Gpu,
+	g:                                                                                gpu.Gpu,
 	ground:                                                                           Ground,
 	size:                                                                             [2]u32,
 	heights, tops:                                                                    eng.Image,
@@ -52,8 +53,8 @@ App :: struct {
 	lid, tiles:                                                                       eng.Buffer,
 	starts, blocks, found, exact, depth, frame:                                       eng.Image,
 	counts, sums:                                                                     eng.Buffer,
-	march_a, march_b, count_a, count_b, beam, exact_pass, check, shade, add, flicker: eng.Compute,
-	lid_pass, grid_pass:                                                              eng.Compute,
+	march_a, march_b, count_a, count_b, beam, exact_pass, check, shade, add, flicker: eng.GpuProgram,
+	lid_pass, grid_pass:                                                              eng.GpuProgram,
 	n_tiles:                                                                          int,
 	boxes:                                                                            [RINGS][dynamic][2][3]f32, // the tiles' boxes, for the way last drawn
 	boxed:                                                                            [3]int, // that way's steps and tile
@@ -72,7 +73,7 @@ times: struct {
 
 main :: proc() {
 	a := &app
-	mode := strings.clone(eng.env("NME_T") if eng.env("NME_T") != "" else "time") // (the temporary store is emptied after each view)
+	mode := strings.clone(gpu.env("NME_T") if gpu.env("NME_T") != "" else "time") // (the temporary store is emptied after each view)
 	if mode == "walk" ||
 	   mode == "change" ||
 	   mode == "moving" ||
@@ -87,7 +88,7 @@ main :: proc() {
 		return
 	}
 	a.size = {1088, 612} if mode == "check" else {544, 306} if mode == "holes" else FULL
-	eng.init(
+	gpu.init(
 		&a.g,
 		{
 			title = "NME terrain test",
@@ -97,10 +98,10 @@ main :: proc() {
 			vsync = false,
 		},
 	)
-	defer eng.shutdown(&a.g)
+	defer gpu.shutdown(&a.g)
 	resources(a)
 	a.rings = RINGS
-	a.g.on_timings = proc(g: ^eng.Gpu, names: []string, ms: []f64) {
+	a.g.on_timings = proc(g: ^gpu.Gpu, names: []string, ms: []f64) {
 		if !times.on do return
 		for name, i in names {
 			k, found := slice.linear_search(times.names[:], name)
@@ -115,7 +116,7 @@ main :: proc() {
 	}
 	os.make_directory_all("debug/terrain")
 	for v in views() {
-		if only := eng.env("NME_T_VIEW"); only != "" && only != v.name do continue
+		if only := gpu.env("NME_T_VIEW"); only != "" && only != v.name do continue
 		ground_load(a, {v.eye.x, v.eye.z})
 		view := v
 		view.eye = view.eye - {a.ground.centre.x, 0, a.ground.centre.y}
@@ -125,7 +126,7 @@ main :: proc() {
 		case "shots":
 			for w in WAYS do if wanted(w) {
 				frame(a, view, w, true)
-				eng.image_save_png(&a.g, &a.frame, fmt.tprintf("debug/terrain/%s_%s.png", v.name, w.name))
+				gpu.image_save_png(&a.g, &a.frame, fmt.tprintf("debug/terrain/%s_%s.png", v.name, w.name))
 			}
 		case "calm":
 			calm(a, view)
@@ -141,7 +142,7 @@ main :: proc() {
 TILE :: 32 // way C's squares a tile's side (grid.slang); the lid's: 8
 
 wanted :: proc(w: Way) -> bool {
-	only := eng.env("NME_T_WAY")
+	only := gpu.env("NME_T_WAY")
 	return only == "" || only == w.name
 }
 
@@ -181,77 +182,69 @@ views :: proc() -> (out: [6]View) {
 
 resources :: proc(a: ^App) {
 	g := &a.g
-	a.sampler = eng.sampler_create(g)
-	image :: proc(g: ^eng.Gpu, w, h: u32, usage: vk.ImageUsageFlags) -> (i: eng.Image) {
-		i = eng.image_create(g, w, h, .R32_SFLOAT, usage)
-		eng.image_general(g, &i)
+	a.sampler = eng.sampler_create()
+	image :: proc(g: ^gpu.Gpu, w, h: u32, usage: vk.ImageUsageFlags) -> (i: eng.Image) {
+		i = eng.image_create(w, h, .R32_SFLOAT, usage)
+		eng.image_general(&i)
 		return
 	}
 	a.heights = image(g, N, N * RINGS, {.SAMPLED, .TRANSFER_DST})
 	a.tops = image(g, N, N / 2 * RINGS, {.SAMPLED, .TRANSFER_DST})
-	a.lid = eng.buffer_create(g, RINGS * LID_N * LID_N * 4, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
-	a.tiles = eng.buffer_create(g, 1 << 20, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+	a.lid = eng.buffer_create(RINGS * LID_N * LID_N * 4, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+	a.tiles = eng.buffer_create(1 << 20, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
 	a.starts = image(g, a.size.x, a.size.y, {.STORAGE, .COLOR_ATTACHMENT})
 	a.blocks = image(g, (a.size.x + 7) / 8, (a.size.y + 7) / 8, {.STORAGE})
 	a.found = image(g, a.size.x, a.size.y, {.STORAGE, .COLOR_ATTACHMENT, .TRANSFER_DST})
 	a.exact = image(g, a.size.x, a.size.y, {.STORAGE})
-	a.depth = eng.image_create(g, a.size.x, a.size.y, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT})
-	a.frame = eng.image_create(g, a.size.x, a.size.y, .R8G8B8A8_UNORM, {.STORAGE, .TRANSFER_SRC})
-	a.counts = eng.buffer_create(g, 64, {.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST})
-	a.sums = eng.buffer_create(g, int(a.size.x * a.size.y) * 16, {.STORAGE_BUFFER, .TRANSFER_DST})
+	a.depth = eng.image_create(a.size.x, a.size.y, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT})
+	a.frame = eng.image_create(a.size.x, a.size.y, .R8G8B8A8_UNORM, {.STORAGE, .TRANSFER_SRC})
+	a.counts = eng.buffer_create(64, {.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST})
+	a.sums = eng.buffer_create(int(a.size.x * a.size.y) * 16, {.STORAGE_BUFFER, .TRANSFER_DST})
 	hs, ts := eng.Sampled{&a.heights, a.sampler}, eng.Sampled{&a.tops, a.sampler}
 	tiles := eng.Texels{&a.tiles, .R32G32B32A32_UINT}
 	S :: size_of(Push)
-	a.march_a = eng.compute_create(
-		g,
+	a.march_a = gpu.compute_create(
 		"terrain_march_a",
 		[]eng.Binding{hs, ts, &a.starts, &a.found},
 		S,
 	)
-	a.march_b = eng.compute_create(
-		g,
+	a.march_b = gpu.compute_create(
 		"terrain_march_b",
 		[]eng.Binding{hs, ts, &a.blocks, &a.found},
 		S,
 	)
-	a.count_a = eng.compute_create(
-		g,
+	a.count_a = gpu.compute_create(
 		"terrain_count_a",
 		[]eng.Binding{hs, ts, &a.starts, &a.found, &a.counts},
 		S,
 	)
-	a.count_b = eng.compute_create(
-		g,
+	a.count_b = gpu.compute_create(
 		"terrain_count_b",
 		[]eng.Binding{hs, ts, &a.blocks, &a.found, &a.counts},
 		S,
 	)
-	a.beam = eng.compute_create(g, "terrain_beam", []eng.Binding{hs, ts, &a.blocks}, S)
-	a.exact_pass = eng.compute_create(g, "terrain_exact", []eng.Binding{hs, ts, &a.exact}, S)
-	a.check = eng.compute_create(
-		g,
+	a.beam = gpu.compute_create("terrain_beam", []eng.Binding{hs, ts, &a.blocks}, S)
+	a.exact_pass = gpu.compute_create("terrain_exact", []eng.Binding{hs, ts, &a.exact}, S)
+	a.check = gpu.compute_create(
 		"terrain_check",
 		[]eng.Binding{hs, ts, &a.exact, &a.found, &a.counts},
 		S,
 	)
-	a.shade = eng.compute_create(g, "terrain_shade", []eng.Binding{hs, ts, &a.found, &a.frame}, S)
-	a.add = eng.compute_create(g, "terrain_add", []eng.Binding{hs, ts, &a.frame, &a.sums}, S)
-	a.flicker = eng.compute_create(
-		g,
+	a.shade = gpu.compute_create("terrain_shade", []eng.Binding{hs, ts, &a.found, &a.frame}, S)
+	a.add = gpu.compute_create("terrain_add", []eng.Binding{hs, ts, &a.frame, &a.sums}, S)
+	a.flicker = gpu.compute_create(
 		"terrain_flicker",
 		[]eng.Binding{hs, ts, &a.frame, &a.sums, &a.found, &a.counts},
 		S,
 	)
-	a.lid_pass = eng.raster_create(
-		g,
+	a.lid_pass = gpu.raster_create(
 		"terrain_lid",
 		[]eng.Binding{hs, ts, eng.Texels{&a.lid, .R32_SFLOAT}, tiles},
 		S,
 		.R32_SFLOAT,
 		.D32_SFLOAT,
 	)
-	a.grid_pass = eng.raster_create(
-		g,
+	a.grid_pass = gpu.raster_create(
 		"terrain_grid",
 		[]eng.Binding{hs, ts, tiles},
 		S,
@@ -276,7 +269,7 @@ ground_load :: proc(a: ^App, centre: [2]f32) {
 	image_upload(&a.g, &a.tops, tops)
 	lid := all[:LID_N * LID_N * RINGS]
 	for r in 0 ..< RINGS do copy(lid[r * LID_N * LID_N:], a.ground.lid[r])
-	eng.buffer_upload(&a.g, &a.lid, slice.to_bytes(lid))
+	eng.buffer_upload(&a.lid, slice.to_bytes(lid))
 	a.boxed = {}
 	fmt.printfln(
 		"ground: made in %.0f ms (%d threads), highest %.0f m",
@@ -358,7 +351,7 @@ tiles_seen :: proc(a: ^App, v: View, p: Push, step, near: int, walls: bool) -> (
 	a.n_tiles = len(list)
 	flat := make([][4]u32, len(list), context.temp_allocator)
 	for t, i in list do flat[i] = t.at
-	if len(flat) > 0 do eng.buffer_write(&a.g, &a.tiles, 0, slice.to_bytes(flat))
+	if len(flat) > 0 do eng.buffer_write(&a.tiles, 0, slice.to_bytes(flat))
 	return
 }
 
@@ -369,31 +362,30 @@ frame :: proc(
 	shade: bool,
 	count := false,
 	then: proc(a: ^App, p: ^Push) = nil,
-	after: ^eng.Compute = nil,
+	after: ^eng.GpuProgram = nil,
 ) -> bool {
 	g := &a.g
-	if !eng.frame_begin(g, &a.frame) do return false
+	if !gpu.frame_begin(g, &a.frame) do return false
 	p := push_of(a, v)
 	if w.name != "B" {
-		eng.writes_begin(g)
+		eng.writes_begin()
 		t := time.tick_now()
 		if tiles_seen(a, v, p, w.step if w.step > 0 else LID, w.near if w.step > 0 else LID, true) do p.more.y = 1
 		if times.on do times.listing += time.duration_milliseconds(time.tick_since(t))
-		eng.writes_end(g)
-		eng.stamp(g, "(tiles)")
+		eng.writes_end()
+		eng.gpu_pass("(tiles)")
 	}
 	p.more.x, p.more.w = u32(w.step), u32(w.near)
-	if count do eng.buffer_fill(g, &a.counts, 0, 64, 0)
+	if count do eng.buffer_fill(&a.counts, 0, 64, 0)
 	switch w.name {
 	case "A":
-		eng.raster_draw(g, &a.lid_pass, &a.starts, &a.depth, {}, 384, u32(a.n_tiles), &p)
-		eng.compute_run(g, &a.count_a if count else &a.march_a, a.size.x, a.size.y, &p)
+		eng.raster_draw(&a.lid_pass, &a.starts, &a.depth, {}, 384, u32(a.n_tiles), &p)
+		eng.compute_run(&a.count_a if count else &a.march_a, a.size.x, a.size.y, &p)
 	case "B":
-		eng.compute_run(g, &a.beam, (a.size.x + 7) / 8, (a.size.y + 7) / 8, &p)
-		eng.compute_run(g, &a.count_b if count else &a.march_b, a.size.x, a.size.y, &p)
+		eng.compute_run(&a.beam, (a.size.x + 7) / 8, (a.size.y + 7) / 8, &p)
+		eng.compute_run(&a.count_b if count else &a.march_b, a.size.x, a.size.y, &p)
 	case:
 		eng.raster_draw(
-			g,
 			&a.grid_pass,
 			&a.found,
 			&a.depth,
@@ -404,14 +396,14 @@ frame :: proc(
 		)
 	}
 	if then != nil do then(a, &p)
-	if shade do eng.compute_run(g, &a.shade, a.size.x, a.size.y, &p)
-	if after != nil do eng.compute_run(g, after, a.size.x, a.size.y, &p)
-	eng.frame_end(g, &a.frame)
+	if shade do eng.compute_run(&a.shade, a.size.x, a.size.y, &p)
+	if after != nil do eng.compute_run(after, a.size.x, a.size.y, &p)
+	gpu.frame_end(g, &a.frame)
 	return true
 }
 
 counted :: proc(a: ^App) -> (n: [16]u32) {
-	eng.buffer_read(&a.g, &a.counts, slice.to_bytes(n[:]))
+	eng.buffer_read(&a.counts, slice.to_bytes(n[:]))
 	return
 }
 
@@ -419,7 +411,7 @@ counted :: proc(a: ^App) -> (n: [16]u32) {
 
 timing :: proc(a: ^App, v: View) {
 	for w in WAYS do if wanted(w) {
-		for rings in ([]int{7, 5, 3} if eng.env("NME_T_RINGS") == "on" else []int{7}) {
+		for rings in ([]int{7, 5, 3} if gpu.env("NME_T_RINGS") == "on" else []int{7}) {
 			a.rings = rings
 			steps := ""
 			if w.step == 0 {
@@ -437,7 +429,7 @@ timing :: proc(a: ^App, v: View) {
 			find := 0.0
 			for name, i in times.names {
 				ms := times.sum[i] / f64(times.n)
-				if name != "terrain_shade" && name != "present blit" && name != "(tiles)" {
+				if name != "terrain_shade" && name != "picture" && name != "(tiles)" {
 					find += ms
 					fmt.sbprintf(&b, " %s %.3f", name[8:], ms)
 				}
@@ -452,11 +444,11 @@ timing :: proc(a: ^App, v: View) {
 exact :: proc(a: ^App, v: View) {
 	STRIP :: 32
 	for row := u32(0); row < a.size.y; row += STRIP {
-		eng.frame_begin(&a.g, &a.frame)
+		gpu.frame_begin(&a.g, &a.frame)
 		p := push_of(a, v)
 		p.more.z = row
-		eng.compute_run(&a.g, &a.exact_pass, a.size.x, STRIP, &p)
-		eng.frame_end(&a.g, &a.frame)
+		eng.compute_run(&a.exact_pass, a.size.x, STRIP, &p)
+		gpu.frame_end(&a.g, &a.frame)
 	}
 }
 
@@ -468,8 +460,8 @@ check :: proc(a: ^App, v: View) {
 			first = v.name
 		}
 		frame(a, v, w, false, false, proc(a: ^App, p: ^Push) {
-			eng.buffer_fill(&a.g, &a.counts, 0, 64, 0)
-			eng.compute_run(&a.g, &a.check, a.size.x, a.size.y, p)
+			eng.buffer_fill(&a.counts, 0, 64, 0)
+			eng.compute_run(&a.check, a.size.x, a.size.y, p)
 		})
 		c := counted(a)
 		n := f64(c[0]) / 100
@@ -503,7 +495,7 @@ calm :: proc(a: ^App, v: View) {
 				if !frame(a, u, w, true, after = &a.add) do return
 			}
 			a.shift = {}
-			frame(a, u, w, true, then = proc(a: ^App, p: ^Push) {eng.buffer_fill(&a.g, &a.counts, 0, 64, 0)}, after = &a.flicker)
+			frame(a, u, w, true, then = proc(a: ^App, p: ^Push) {eng.buffer_fill(&a.counts, 0, 64, 0)}, after = &a.flicker)
 			c := counted(a)
 			free_all(context.temp_allocator)
 			if f == 0 do continue
@@ -538,8 +530,8 @@ holes :: proc(a: ^App, v: View) {
 		exact(a, u)
 		for w, i in WAYS do if wanted(w) {
 			frame(a, u, w, false, then = proc(a: ^App, p: ^Push) {
-					eng.buffer_fill(&a.g, &a.counts, 0, 64, 0)
-					eng.compute_run(&a.g, &a.check, a.size.x, a.size.y, p)
+					eng.buffer_fill(&a.counts, 0, 64, 0)
+					eng.compute_run(&a.check, a.size.x, a.size.y, p)
 				})
 			c := counted(a)
 			if c[3] + c[4] > 3 do fmt.printfln("  %s: %d holes, %d in the sky; eye %.2f %.2f %.2f (%.2f m up), forward %.3f %.3f %.3f", w.name, c[3], c[4], u.eye.x, u.eye.y, u.eye.z, u.eye.y - ring_height(&a.ground, u.eye), u.forward.x, u.forward.y, u.forward.z)

@@ -14,7 +14,8 @@
 // (lamp_maps_moves). A house moved: back to the rays (`made`).
 package scene
 
-import eng "../gpu"
+import eng "../.."
+import "../gpu"
 import "base:runtime"
 import "core:fmt"
 import "core:math"
@@ -113,7 +114,7 @@ rows_of :: proc(solids: []Solid, planes: [][4]f32, base: int, rows: ^[dynamic][4
 	}
 }
 
-lamp_maps_build :: proc(g: ^eng.Gpu, s: ^Scene, lamps: []Lamp_In) -> (m: Lamp_Maps) {
+lamp_maps_build :: proc(g: ^gpu.Gpu, s: ^Scene, lamps: []Lamp_In) -> (m: Lamp_Maps) {
 	start := time.tick_now()
 	m.stills = make([]Still, len(s.instances))
 	context.allocator = context.temp_allocator
@@ -277,9 +278,9 @@ lamp_maps_build :: proc(g: ^eng.Gpu, s: ^Scene, lamps: []Lamp_In) -> (m: Lamp_Ma
 	}
 	m.n_planes, m.n_ids = len(rows), len(ids)
 	assert(len(ids) + LAMP_MOVE_IDS < 1 << 24 && len(rows) + LAMP_MOVE_PLANES < 1 << 22)
-	put :: proc(g: ^eng.Gpu, data: []byte, room: int) -> (b: eng.Buffer) {
-		b = eng.buffer_create(g, len(data) + max(room, 16), {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
-		if len(data) > 0 do eng.buffer_upload(g, &b, data)
+	put :: proc(g: ^gpu.Gpu, data: []byte, room: int) -> (b: eng.Buffer) {
+		b = eng.buffer_create(len(data) + max(room, 16), {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+		if len(data) > 0 do eng.buffer_upload(&b, data)
 		return
 	}
 	m.texels = put(g, mem.slice_to_bytes(texels), 0)
@@ -291,7 +292,7 @@ lamp_maps_build :: proc(g: ^eng.Gpu, s: ^Scene, lamps: []Lamp_In) -> (m: Lamp_Ma
 
 // As shape_map_moves
 // now: where each lamp is this frame, when these lists are for this frame alone; else they hold wherever it sways
-lamp_maps_moves :: proc(g: ^eng.Gpu, m: ^Lamp_Maps, s: ^Scene, now: [][3]f32 = nil) {
+lamp_maps_moves :: proc(g: ^gpu.Gpu, m: ^Lamp_Maps, s: ^Scene, now: [][3]f32 = nil) {
 	if !m.made do return
 	context.allocator = context.temp_allocator
 	planes: [dynamic][4]f32
@@ -318,7 +319,7 @@ lamp_maps_moves :: proc(g: ^eng.Gpu, m: ^Lamp_Maps, s: ^Scene, now: [][3]f32 = n
 		}
 		blank := make([][4]f32, st.n)
 		for &pl in blank do pl = {0, 0, 0, MAP_NOWHERE}
-		eng.buffer_write(g, &m.planes, st.first * 16, mem.slice_to_bytes(blank))
+		eng.buffer_write(&m.planes, st.first * 16, mem.slice_to_bytes(blank))
 	}
 	rows: [dynamic][4]f32
 	rows_of(solids[:], planes[:], m.n_planes, &rows)
@@ -383,11 +384,11 @@ lamp_maps_moves :: proc(g: ^eng.Gpu, m: ^Lamp_Maps, s: ^Scene, now: [][3]f32 = n
 	}
 	if len(rows) > LAMP_MOVE_PLANES || len(ids) > LAMP_MOVE_IDS do m.made = false
 	if !m.made do return
-	eng.buffer_write(g, &m.ids, m.n_ids * 8, mem.slice_to_bytes(ids[:]))
-	eng.buffer_write(g, &m.planes, m.n_planes * 16, mem.slice_to_bytes(rows[:]))
+	eng.buffer_write(&m.ids, m.n_ids * 8, mem.slice_to_bytes(ids[:]))
+	eng.buffer_write(&m.planes, m.n_planes * 16, mem.slice_to_bytes(rows[:]))
 }
 
-lamp_maps_destroy :: proc(g: ^eng.Gpu, m: ^Lamp_Maps) {
+lamp_maps_destroy :: proc(g: ^gpu.Gpu, m: ^Lamp_Maps) {
 	delete(m.stills)
-	for b in ([]^eng.Buffer{&m.texels, &m.ids, &m.planes}) do eng.buffer_destroy(g, b)
+	for b in ([]^eng.Buffer{&m.texels, &m.ids, &m.planes}) do eng.buffer_destroy(b)
 }

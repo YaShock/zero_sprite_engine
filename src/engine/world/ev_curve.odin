@@ -15,7 +15,7 @@ package world
 // ~14, a moonless night (airglow, ~0.0007 lux) ~0.85. NME_EV_CURVE=off: no curve.
 
 import "core:math"
-import eng "gpu"
+import "gpu"
 
 EV_CURVE_LA_DAY :: 2000 // cd/m²: the daylight the curve is relative to (0 at and above it)
 EV_CURVE_LA_NIGHT :: 5 // cd/m²: CIE 191's photopic limit; below it the night step alone
@@ -31,7 +31,7 @@ night_edge_made: bool
 
 // The curve's stops for a scene metered at la (cd/m²), the night step c made for it
 ev_curve :: proc(la: f32, c: ^Display_Curve) -> f32 {
-	if eng.env("NME_EV_CURVE") == "off" || eng.env("NME_EYE") == "agx" do return 0
+	if gpu.env("NME_EV_CURVE") == "off" || gpu.env("NME_EYE") == "agx" do return 0
 	l := max(la, EV_CURVE_LA_NIGHT)
 	k := min(0, math.log2(krawczyk_key(l) / krawczyk_key(EV_CURVE_LA_DAY)))
 	wm: f32

@@ -1,37 +1,38 @@
-// Raster passes: a vertex and a fragment program drawing into a colour and a depth image with
-// dynamic rendering. NME's content is never triangles: raster only draws shapes' bounds as
-// places to start (raster/outline.slang meets each shape exactly in its fragments).
-package gpu
+package engine
 
-import "core:fmt"
+// Raster passes of a program's own: a vertex and a fragment program (GpuProgram, as in
+// vk_compute.odin) drawing into a color image and a depth image with dynamic rendering. There are
+// no vertex buffers: the vertex program makes its corners from their number and its bindings. The
+// 3D world draws its shapes' bounds so, as places to meet each shape exactly in the fragments.
+
 import vk "vendor:vulkan"
 
-// A raster program: build/shaders/<name>.vert.spv and .frag.spv, one descriptor set seen by
-// both, push constants. Depth: reversed (cleared to 0, test GREATER, written).
-// What stays where several things are drawn: the nearest, by depth; no depth: r over what is there and the highest a; the highest g and b; added
-Mix :: enum {
-	Last,
-	Over_Highest,
-	Highest,
-	Added,
-	Over,
+// What stays where several things are drawn
+RasterMix :: enum {
+	Last, // the nearest, by depth; the last one without a depth image
+	Over_Highest, // r over what is there, and the highest a
+	Highest, // the highest g and b
+	Added, // r, g and b added
+	Over, // premultiplied color over what is there, the alphas added
 }
 
+// A raster program from its SPIR-V, whose entries are both `main`; one descriptor set and the push
+// constants are seen by both stages. Depth is reversed: cleared to 0, nearer is greater
+// (`depth_format` .UNDEFINED: none).
 raster_create :: proc(
-	g: ^Gpu,
 	name: string,
+	vertex, fragment: []byte,
 	bindings: []Binding,
 	push_size: u32,
 	color_format, depth_format: vk.Format,
-	mix := Mix.Last,
+	mix := RasterMix.Last,
 ) -> (
-	c: Compute,
+	p: GpuProgram,
 ) {
-	vert := shader_module(g, fmt.tprintf("%s.vert.spv", name))
-	frag := shader_module(g, fmt.tprintf("%s.frag.spv", name))
-	defer vk.DestroyShaderModule(g.device, vert, nil)
-	defer vk.DestroyShaderModule(g.device, frag, nil)
-	program_setup(g, &c, name, bindings, push_size, {.VERTEX, .FRAGMENT})
+	vert, frag := program_module(vertex), program_module(fragment)
+	defer vk.DestroyShaderModule(vkx.device, vert, nil)
+	defer vk.DestroyShaderModule(vkx.device, frag, nil)
+	program_setup(&p, name, bindings, push_size, {.VERTEX, .FRAGMENT})
 
 	stages := [2]vk.PipelineShaderStageCreateInfo {
 		{
@@ -72,11 +73,10 @@ raster_create :: proc(
 	}
 	depth := vk.PipelineDepthStencilStateCreateInfo {
 		sType            = .PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-		depthTestEnable  = true,
-		depthWriteEnable = true,
+		depthTestEnable  = b32(depth_format != .UNDEFINED),
+		depthWriteEnable = b32(depth_format != .UNDEFINED),
 		depthCompareOp   = .GREATER,
 	}
-	if depth_format == .UNDEFINED do depth.depthTestEnable, depth.depthWriteEnable = false, false
 	attachment := vk.PipelineColorBlendAttachmentState {
 		colorWriteMask = {.R, .G, .B, .A},
 	}
@@ -105,7 +105,8 @@ raster_create :: proc(
 			colorWriteMask      = {.R, .G, .B},
 		}
 	case .Over:
-		// (its light already by its share; that share added to the image's alpha: on the sky how much of it is hidden, nothing beside a surface's -60000)
+		// The light comes multiplied by its share, and that share is added to the image's alpha (in
+		// the world: how much of the sky is hidden; nothing beside a surface's -60000)
 		attachment = {
 			blendEnable         = true,
 			srcColorBlendFactor = .ONE,
@@ -146,10 +147,10 @@ raster_create :: proc(
 		pColorAttachmentFormats = &color_format,
 		depthAttachmentFormat   = depth_format,
 	}
-	gpci := vk.GraphicsPipelineCreateInfo {
+	info := vk.GraphicsPipelineCreateInfo {
 		sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
 		pNext               = &rendering,
-		flags               = {.CAPTURE_STATISTICS_KHR} if g.shader_stats else {},
+		flags               = program_flags(),
 		stageCount          = 2,
 		pStages             = &stages[0],
 		pVertexInputState   = &vertex_input,
@@ -160,42 +161,34 @@ raster_create :: proc(
 		pDepthStencilState  = &depth,
 		pColorBlendState    = &blend,
 		pDynamicState       = &dyn,
-		layout              = c.layout,
+		layout              = p.layout,
 	}
-	check(
-		vk.CreateGraphicsPipelines(g.device, g.programs, 1, &gpci, nil, &c.pipeline),
+	vk_check(
+		vk.CreateGraphicsPipelines(vkx.device, vkx.program_cache, 1, &info, nil, &p.pipeline),
 		"vkCreateGraphicsPipelines",
 	)
-	if g.shader_stats do print_shader_stats(g, name, c.pipeline)
+	print_statistics(&p)
 	return
 }
 
-Raster_More :: struct {
-	program:   ^Compute,
-	instances: u32,
-	vertices:  u32, // 0: as the first program's
+// A further program of a raster_draw, drawn into the same images with the same push constants
+RasterMore :: struct {
+	program:   ^GpuProgram,
+	instances: u32, // 0: not drawn
+	vertices:  u32, // 0: as the draw's own program
 }
 
-// A further program into the same images (its bindings its own)
 @(private = "file")
-also_draw :: proc(cmd: vk.CommandBuffer, then: Raster_More, push: rawptr, vertices: u32) {
-	vk.CmdBindPipeline(cmd, .GRAPHICS, then.program.pipeline)
-	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, then.program.layout, 0, 1, &then.program.set, 0, nil)
-	vk.CmdPushConstants(
-		cmd,
-		then.program.layout,
-		then.program.stages,
-		0,
-		then.program.push_size,
-		push,
-	)
-	vk.CmdDraw(cmd, then.vertices if then.vertices > 0 else vertices, then.instances, 0, 0)
+draw_more :: proc(cmd: vk.CommandBuffer, more: RasterMore, push: rawptr, vertices: u32) {
+	use_program(cmd, .GRAPHICS, more.program, push)
+	vk.CmdDraw(cmd, more.vertices if more.vertices > 0 else vertices, more.instances, 0, 0)
 }
 
-// raster_draw's depth, kept, for a compute pass to read; then drawn onto again (onto)
-depth_to_read :: proc(g: ^Gpu, depth: ^Image) {
+// Readies a raster_draw's depth (kept with keep_depth) for compute passes to read; it can be
+// drawn onto again afterwards (onto)
+depth_to_read :: proc(depth: ^Image) {
 	image_barrier(
-		g.cmd,
+		frame_commands(),
 		depth.image,
 		.DEPTH_ATTACHMENT_OPTIMAL,
 		.GENERAL,
@@ -207,26 +200,39 @@ depth_to_read :: proc(g: ^Gpu, depth: ^Image) {
 	)
 }
 
-// Draws `instances` Ã— `vertices` into `color` (kept in GENERAL, cleared to `clear`, then read by
-// compute passes) and `depth` (cleared to 0), then a barrier for the compute passes after it. args: the number of
-// instances from the GPU itself, a draw's four numbers at args_at; onto: what is there stays; first: drawn before c, timed on its own
+// Draws `instances` × `vertices` in the frame into `color` (kept in GENERAL layout, cleared to
+// `clear`) and `depth` (nil: none; cleared to 0), then readies the color for the compute passes
+// after it. Timed as the program's pass.
+//   size        only the images' corner, so large ({}: all)
+//   first       drawn before the program, timed on its own
+//   more        drawn after it
+//   args        the draw's four numbers come from this buffer at args_at, written on the GPU
+//   keep_depth  the depth is read or drawn onto later
+//   onto        what the images hold stays (the depth after depth_to_read)
 raster_draw :: proc(
-	g: ^Gpu,
-	c: ^Compute,
+	p: ^GpuProgram,
 	color, depth: ^Image,
 	clear: [4]u32,
 	vertices, instances: u32,
 	push: rawptr = nil,
 	size: [2]u32 = {},
-	more: []Raster_More = nil,
+	more: []RasterMore = nil,
 	args: ^Buffer = nil,
 	args_at := 0,
 	keep_depth := false,
 	onto := false,
-	first: Raster_More = {},
+	first: RasterMore = {},
 ) {
-	cmd := g.cmd
-	if args != nil do memory_barrier(cmd, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}, {.DRAW_INDIRECT, .VERTEX_SHADER}, {.INDIRECT_COMMAND_READ, .SHADER_SAMPLED_READ, .SHADER_STORAGE_READ})
+	cmd := frame_commands()
+	if args != nil {
+		memory_barrier(
+			cmd,
+			{.COMPUTE_SHADER},
+			{.SHADER_STORAGE_WRITE},
+			{.DRAW_INDIRECT, .VERTEX_SHADER},
+			{.INDIRECT_COMMAND_READ, .SHADER_SAMPLED_READ, .SHADER_STORAGE_READ},
+		)
+	}
 	image_barrier(
 		cmd,
 		color.image,
@@ -237,16 +243,28 @@ raster_draw :: proc(
 		{.COLOR_ATTACHMENT_OUTPUT},
 		{.COLOR_ATTACHMENT_WRITE, .COLOR_ATTACHMENT_READ},
 	)
-	if depth != nil do image_barrier(cmd, depth.image, .GENERAL if onto else .UNDEFINED, .DEPTH_ATTACHMENT_OPTIMAL, {.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS, .COMPUTE_SHADER}, {.DEPTH_STENCIL_ATTACHMENT_WRITE}, {.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS}, {.DEPTH_STENCIL_ATTACHMENT_READ, .DEPTH_STENCIL_ATTACHMENT_WRITE}, {.DEPTH})
-	color_att := vk.RenderingAttachmentInfo {
+	if depth != nil {
+		image_barrier(
+			cmd,
+			depth.image,
+			.GENERAL if onto else .UNDEFINED,
+			.DEPTH_ATTACHMENT_OPTIMAL,
+			{.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS, .COMPUTE_SHADER},
+			{.DEPTH_STENCIL_ATTACHMENT_WRITE},
+			{.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
+			{.DEPTH_STENCIL_ATTACHMENT_READ, .DEPTH_STENCIL_ATTACHMENT_WRITE},
+			{.DEPTH},
+		)
+	}
+	color_target := vk.RenderingAttachmentInfo {
 		sType       = .RENDERING_ATTACHMENT_INFO,
 		imageView   = color.view,
 		imageLayout = .GENERAL,
 		loadOp      = .LOAD if onto else .CLEAR,
 		storeOp     = .STORE,
 	}
-	color_att.clearValue.color.uint32 = clear
-	depth_att := vk.RenderingAttachmentInfo {
+	color_target.clearValue.color.uint32 = clear
+	depth_target := vk.RenderingAttachmentInfo {
 		sType       = .RENDERING_ATTACHMENT_INFO,
 		imageView   = depth.view if depth != nil else 0,
 		imageLayout = .DEPTH_ATTACHMENT_OPTIMAL,
@@ -255,34 +273,39 @@ raster_draw :: proc(
 	}
 	area := vk.Rect2D {
 		extent = color.extent if size == {} else {size.x, size.y},
-	} 	// (size: only the images' corner)
-	ri := vk.RenderingInfo {
+	}
+	rendering := vk.RenderingInfo {
 		sType                = .RENDERING_INFO,
 		renderArea           = area,
 		layerCount           = 1,
 		colorAttachmentCount = 1,
-		pColorAttachments    = &color_att,
-		pDepthAttachment     = &depth_att if depth != nil else nil,
+		pColorAttachments    = &color_target,
+		pDepthAttachment     = &depth_target if depth != nil else nil,
 	}
-	vk.CmdBeginRendering(cmd, &ri)
-	vp := vk.Viewport {
+	vk.CmdBeginRendering(cmd, &rendering)
+	viewport := vk.Viewport {
 		width    = f32(area.extent.width),
 		height   = f32(area.extent.height),
 		minDepth = 0,
 		maxDepth = 1,
 	}
-	vk.CmdSetViewport(cmd, 0, 1, &vp)
+	vk.CmdSetViewport(cmd, 0, 1, &viewport)
 	vk.CmdSetScissor(cmd, 0, 1, &area)
 	if first.instances > 0 {
-		also_draw(cmd, first, push, vertices)
-		stamp(g, first.program.name)
+		draw_more(cmd, first, push, vertices)
+		gpu_pass(first.program.name)
 	}
-	vk.CmdBindPipeline(cmd, .GRAPHICS, c.pipeline)
-	if c.set != 0 do vk.CmdBindDescriptorSets(cmd, .GRAPHICS, c.layout, 0, 1, &c.set, 0, nil)
-	if c.push_size > 0 do vk.CmdPushConstants(cmd, c.layout, c.stages, 0, c.push_size, push)
-	if args != nil do vk.CmdDrawIndirect(cmd, args.buffer, vk.DeviceSize(args_at), 1, 16)
-	else do vk.CmdDraw(cmd, vertices, instances, 0, 0)
-	for then in more do if then.instances > 0 do also_draw(cmd, then, push, vertices)
+	use_program(cmd, .GRAPHICS, p, push)
+	if args != nil {
+		vk.CmdDrawIndirect(cmd, args.buffer, vk.DeviceSize(args_at), 1, 16)
+	} else {
+		vk.CmdDraw(cmd, vertices, instances, 0, 0)
+	}
+	for m in more {
+		if m.instances > 0 {
+			draw_more(cmd, m, push, vertices)
+		}
+	}
 	vk.CmdEndRendering(cmd)
 	image_barrier(
 		cmd,
@@ -294,5 +317,5 @@ raster_draw :: proc(
 		{.COMPUTE_SHADER},
 		{.SHADER_STORAGE_READ},
 	)
-	stamp(g, c.name)
+	gpu_pass(p.name)
 }

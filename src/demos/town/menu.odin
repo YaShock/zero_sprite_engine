@@ -6,8 +6,9 @@
 // not written (an F12 debug shot lists the menu's values).
 package main
 
+import eng "../../engine"
 import nw "../../engine/world"
-import eng "../../engine/world/gpu"
+import "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -188,22 +189,22 @@ ITEM_ROW0 :: LEVER_ROW0 + len(Lever_Id) + 1
 
 Menu :: struct {
 	open:  bool,
-	text:  eng.Text,
+	text:  gpu.Text,
 	at:    [Lever_Id]int, // each lever's step
 	start: [Lever_Id]int, // at the program's start (Reset)
 	drag:  int, // the lever held (-1: none)
 	gi_on: bool, // (the world's, for menu_summary)
 }
 
-menu_create :: proc(m: ^Menu, g: ^eng.Gpu, frame: ^eng.Image, w: ^nw.World) {
-	m.text = eng.text_create(g, frame, MENU_COLS, MENU_ROWS, MENU_SCALE)
+menu_create :: proc(m: ^Menu, g: ^gpu.Gpu, frame: ^eng.Image, w: ^nw.World) {
+	m.text = gpu.text_create(g, frame, MENU_COLS, MENU_ROWS, MENU_SCALE)
 	m.drag = -1
 	menu_sync(m, w)
 	m.start = m.at
 	m.gi_on = w.gi_on
 }
 
-menu_destroy :: proc(m: ^Menu, g: ^eng.Gpu) {eng.text_destroy(g, &m.text)}
+menu_destroy :: proc(m: ^Menu, g: ^gpu.Gpu) {gpu.text_destroy(g, &m.text)}
 
 // the levers at the world's values now (the nearest step)
 menu_sync :: proc(m: ^Menu, w: ^nw.World) {
@@ -354,7 +355,7 @@ Menu_Actions :: struct {
 // the returned toggles and buttons.
 menu_frame :: proc(
 	m: ^Menu,
-	g: ^eng.Gpu,
+	g: ^gpu.Gpu,
 	w: ^nw.World,
 	frame: ^eng.Image,
 	stats, boxes: bool,
@@ -363,18 +364,18 @@ menu_frame :: proc(
 ) -> (
 	act: Menu_Actions,
 ) {
-	eng.mouse_capture(g, false)
+	gpu.mouse_capture(g, false)
 	// the cursor in the frame's pixels (the frame may be drawn at another size than the window)
 	ww, wh := glfw.GetWindowSize(g.window)
-	c := eng.mouse_position(g)
+	c := gpu.mouse_position(g)
 	fx := c.x * f32(frame.extent.width) / f32(max(ww, 1)) - f32(MENU_ORIGIN.x)
 	fy := c.y * f32(frame.extent.height) / f32(max(wh, 1)) - f32(MENU_ORIGIN.y)
 	col_f := fx / f32(6 * MENU_SCALE)
 	row := int(math.floor(fy / f32(12 * MENU_SCALE)))
 	col := int(math.floor(col_f))
 	inside := fx >= 0 && row >= 0 && row < MENU_ROWS && col < MENU_COLS
-	pressed := eng.mouse_pressed(g, glfw.MOUSE_BUTTON_LEFT)
-	held := eng.mouse_down(g, glfw.MOUSE_BUTTON_LEFT)
+	pressed := gpu.mouse_pressed(g, glfw.MOUSE_BUTTON_LEFT)
+	held := gpu.mouse_down(g, glfw.MOUSE_BUTTON_LEFT)
 	if !held do m.drag = -1
 	m.gi_on = w.gi_on
 	if m.drag < 0 do menu_sync(m, w) // (the scene file's look may have changed under it)
@@ -428,7 +429,7 @@ menu_frame :: proc(
 
 	// the text
 	t := &m.text
-	eng.text_line(t, 0, "SETTINGS   click or drag a lever (it snaps), < > a step   F1: close")
+	gpu.text_line(t, 0, "SETTINGS   click or drag a lever (it snaps), < > a step   F1: close")
 	for id in Lever_Id {
 		r := LEVER_ROW0 + int(id)
 		bar: [BAR_W]u8
@@ -436,7 +437,7 @@ menu_frame :: proc(
 		n := len(LEVERS[id].steps)
 		bar[int(math.round(f32(m.at[id]) / f32(max(n - 1, 1)) * f32(BAR_W - 1)))] = '#'
 		mark := ">" if inside && row == r || m.drag == int(id) else " "
-		eng.text_line(
+		gpu.text_line(
 			t,
 			r,
 			fmt.tprintf(
@@ -449,8 +450,8 @@ menu_frame :: proc(
 		)
 	}
 	moon_has := w.s.file.moon.to_moon != {}
-	item :: proc(t: ^eng.Text, it: Menu_Item, s: string, hover: bool) {
-		eng.text_line(t, ITEM_ROW0 + int(it) - 1, fmt.tprintf("%s %s", ">" if hover else " ", s))
+	item :: proc(t: ^gpu.Text, it: Menu_Item, s: string, hover: bool) {
+		gpu.text_line(t, ITEM_ROW0 + int(it) - 1, fmt.tprintf("%s %s", ">" if hover else " ", s))
 	}
 	hov :: proc(inside: bool, row: int, it: Menu_Item) -> bool {return(
 			inside &&

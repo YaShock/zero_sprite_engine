@@ -3,7 +3,7 @@
 package main
 
 import nw "../../engine/world"
-import eng "../../engine/world/gpu"
+import "../../engine/world/gpu"
 import "../../engine/world/sound"
 import "core:encoding/json"
 import "core:fmt"
@@ -17,7 +17,7 @@ SOUND_FLIT :: "assets/sounds/flit.json"
 SOUND_NEAR :: f32(4.5) // m: as loud as aboard up to here, then by the distance
 
 Sounds :: struct {
-	out:    eng.Sound,
+	out:    gpu.Sound,
 	lock:   sync.Mutex, // over `now` and `params`: a copy each
 	now:    sound.Flit_Now,
 	params: sound.Flit_Params,
@@ -35,11 +35,11 @@ Sounds :: struct {
 // `s` stays where it is from here on
 sounds_open :: proc(s: ^Sounds) {
 	s.body = nw.NO_ID
-	s.off = eng.env("NME_SOUND") == "off"
+	s.off = gpu.env("NME_SOUND") == "off"
 	sounds_read(s)
-	eng.sound_open(&s.out, sounds_fill, s)
+	gpu.sound_open(&s.out, sounds_fill, s)
 }
-sounds_close :: proc(s: ^Sounds) {eng.sound_close(&s.out)}
+sounds_close :: proc(s: ^Sounds) {gpu.sound_close(&s.out)}
 
 @(private = "file")
 sounds_fill :: proc(user: rawptr, out: [][2]f32) {
@@ -51,7 +51,7 @@ sounds_fill :: proc(user: rawptr, out: [][2]f32) {
 }
 
 // The next 1/60 s of a film's sound, after sounds_frame
-sounds_film :: proc(s: ^Sounds) -> (part: [eng.RECORD_SOUND][2]f32) {
+sounds_film :: proc(s: ^Sounds) -> (part: [gpu.RECORD_SOUND][2]f32) {
 	sound.flit(&s.film, &s.params, s.now, part[:])
 	return
 }
@@ -115,5 +115,5 @@ sounds_frame :: proc(s: ^Sounds, w: ^nw.World, y: ^Gyro, eye, forward: [3]f32, d
 	sync.lock(&s.lock)
 	s.now = now
 	sync.unlock(&s.lock)
-	eng.sound_frame(&s.out, dt)
+	gpu.sound_frame(&s.out, dt)
 }

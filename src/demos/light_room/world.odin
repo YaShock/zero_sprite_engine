@@ -28,7 +28,7 @@ package main
 import eng "../../engine"
 import fx "../../engine/vfx"
 import nw "../../engine/world"
-import wg "../../engine/world/gpu"
+import "../../engine/world/gpu"
 import wscene "../../engine/world/scene"
 import "core:fmt"
 import "core:math"
@@ -351,8 +351,8 @@ world_update :: proc(w: ^nw.World, wr: ^World_Room, t: f32) {
 
 // Light Room's scene 1 on the world renderer, until the window closes or Escape
 world_main :: proc(width, height: i32, fullscreen, vsync: bool) {
-	g: wg.Gpu
-	wg.init(
+	g: gpu.Gpu
+	gpu.init(
 		&g,
 		{
 			title = "Light Room (world)",
@@ -362,7 +362,7 @@ world_main :: proc(width, height: i32, fullscreen, vsync: bool) {
 			vsync = vsync,
 		},
 	)
-	defer wg.shutdown(&g)
+	defer gpu.shutdown(&g)
 
 	// The scene as build_room makes it, as far as scene 1 goes (the same random numbers)
 	rand.reset(room.seed)
@@ -397,8 +397,8 @@ world_main :: proc(width, height: i32, fullscreen, vsync: bool) {
 	w.day = false
 	if !nw.open(w, &g, WORLD_SCENE) do return
 	defer nw.close(w)
-	if wg.env("NME_UPSCALE") == "" do w.up.mode = .Temporal // (anti-aliased over time, as the looks' room)
-	if wg.env("NME_SCALE") == "" do w.scale = 1
+	if gpu.env("NME_UPSCALE") == "" do w.up.mode = .Temporal // (anti-aliased over time, as the looks' room)
+	if gpu.env("NME_SCALE") == "" do w.scale = 1
 
 	wr: World_Room
 	resize(&wr.objects, len(room.objects))
@@ -419,10 +419,10 @@ world_main :: proc(width, height: i32, fullscreen, vsync: bool) {
 
 	frame := &w.frame
 	for {
-		if !wg.frame_begin(&g, frame) do break
+		if !gpu.frame_begin(&g, frame) do break
 		t := eng.time()
 		world_update(w, &wr, t)
 		nw.draw(w, mx(room.camera.pos), mx(room.camera.fwd), t)
-		wg.frame_end(&g, frame)
+		gpu.frame_end(&g, frame)
 	}
 }

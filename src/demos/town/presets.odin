@@ -1,7 +1,7 @@
 #+feature dynamic-literals
 package main
 
-import zse "../../engine"
+import eng "../../engine"
 import "core:os"
 import "core:strings"
 
@@ -35,7 +35,7 @@ town_presets :: proc() {
 	if len(words) == 0 && os.get_env("NME_SCENE", context.temp_allocator) != "" do return
 	// The engine's autoplay (benchmarks, ZSE_AUTOPLAY=on): a flight by itself over the hills,
 	// the forest and the hilltop town
-	if len(words) == 0 && zse.autoplay() do words = {"hills", "forest", "auto"}
+	if len(words) == 0 && eng.autoplay() do words = {"hills", "forest", "auto"}
 	has :: proc(words: []string, w: string) -> bool {
 		for x in words do if x == w do return true
 		return false

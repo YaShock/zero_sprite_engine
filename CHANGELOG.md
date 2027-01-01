@@ -10,7 +10,61 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Move town's game out of the 3D world, behind hooks
+## Move the world's images, buffers and programs into the engine
+
+The first part of phase 3 of `docs/LAYOUT.md`.
+
+- `src/engine/world/gpu`'s `resources.odin` and `raster.odin` and most of its `card.odin` are the engine's now, public for any code that draws with programs of its own: `vk_resources.odin` (images, buffers, samplers, writes during a frame), `vk_compute.odin` (compute programs and the time of each pass), `vk_raster.odin` (raster programs) and `vk_limits.odin` (the GPU's limits and the memory taken). They work on the engine's device and command buffer, so the calls lost their `^Gpu` argument. What is left of `world/gpu` went from 3,704 lines to 2,200.
+- In the world's code `eng` is the engine now, as everywhere else, and `gpu` what is left of the world's layer (it was `eng`, and the engine `zse`).
+- Some names changed on the way: `Compute` is `GpuProgram` (raster programs are ones too), `Pictures` `PictureStack`, `Mix` `RasterMix`, `once` `run_once`, `stamp` `gpu_pass`, `card_left` `gpu_memory_left`.
+- Programs take SPIR-V; `gpu.compute_create` and `gpu.raster_create` find it by the world shader's name.
+- Writes during a frame go through the engine's ring in place of two 16 MB buffers of the world's own, with the same limit a frame (`FRAME_WRITES`).
+- `time_passes` and `pass_times`: every pass's GPU time without the profiler, in place of the world's own queries. `DeviceRequest.statistics` prints the driver's statistics of each program (`NME_SHADER_STATS=on`).
+- Fixed: `NME_T=time` of the terrain demo crashed on the pass `picture` (renamed from `present blit` when NME was merged), and the pass report's size of the data on disk counted the old `scenes` folder in place of `assets`.
+- Touched `.odin` files are formatted.
+- Frames: of 17 frames of the demos and presets, 10 are identical to the old build's; the other seven (AlgoGame, Light Room and town's street, bricks, column, sun and looks presets) differ as much as two runs of the old build do. Eight scripted plays have identical positions, seven of them identical last pictures. Wood's other kinds, terrain's sea, and runs with the validation layers, `NME_STATS=clock`, `NME_SHADER_STATS=on` and `NME_CARD=memory=300` draw the same pictures, and the layers report the same messages. A recorded film has the same length and size. Every demo and tool type-checks, also for Windows; `editor --check` passes.
+- Performance: no change but two small ones in town: its CPU work a frame (`update`) is 0.05 ms longer (0.82 and 0.84 ms old, 0.90 and 0.87 ms new), and its memory peak about 30 MB lower, without the two staging buffers (750 and 758 MB old, 725 and 723 MB new). Town's and Light Room's GPU times are not gains: one old run of each was slow (town 5.44 and 2.68 ms old, 2.64 and 2.70 ms new).
+
+Measured alternately with 9f2a94a in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 77.7 | 12.89 / 17.65 / 25.23 | 1 | 1.48 | 96% | 36 | 0 (36 from manifest in 6–7 ms) |
+| Tower defense | 59.5 | 16.75 / 19.39 / 27.43 | 0 | 0.41 | 85% | 49 | 0 (42 from manifest in 8 ms) |
+| Galcon | 59.1 | 16.76 / 21.11 / 38.28 | 2 | 1.01 | 88% | 35 | 0 (29 from manifest in 4–5 ms) |
+| AlgoGame | 52.8 | 18.53 / 26.24 / 38.31 | 1 | 2.16 | 95% | 62 | 0 (24 from manifest in 4 ms) |
+| Light Room | 40.7 | 23.77 / 33.63 / 39.68 | 0 | 3.80 | 98% | 202 | 0 (37 from manifest in 18–19 ms) |
+| Town | 57.8 | 16.38 / 27.99 / 39.90 | 6 | 2.67 | 146% | 5505 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.77 ms, `brick_look` 0.57 ms; Tower defense: `terrain_look` 0.10 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.72 ms, `planet_look` 0.24 ms; AlgoGame: `light_splats_look` 0.46 ms, `unless_hidden` 0.43 ms, `jelly_look` 0.38 ms; Light Room: `surface_buffer_look` 0.87 ms, `room_look` 0.55 ms, `object_gbuffer_look` 0.49 ms; Town: `land` 0.74 ms, `scene_shade_land` 0.47 ms, `upscale_blend` 0.23 ms.
+
+Stress test, the average of two runs (compute-old-1, compute-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.2 | 21.8 (21.0) | 27.9 (27.2) |
+| 2. animated | 800 | 11.7 | 25.2 (24.9) | 31.6 (30.1) |
+| 3. movers and lights | 1,160 | 7.8 | 26.4 (26.6) | 31.7 (31.3) |
+| 4. spawn churn | 1,160 | 0 | 27.1 (27.8) | 33.9 (33.2) |
+| 5. double load | 1,860 | 17.8 | 28.2 (28.0) | 34.7 (34.5) |
+
+Over the whole run: draw calls per frame 603 → 606 on Vulkan; GPU 2.66 → 2.59 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 78.5 → 77.7 (-1%) | 1.40 → 1.48 (+5%) | 0.126 → 0.121 (-3%) | 0.229 → 0.234 (+2%) | 11.58 → 11.72 (+1%) | 35 → 36 (+2%) |
+| Tower defense | 59.4 → 59.5 | 0.38 → 0.41 (+6%) | 0.051 → 0.051 | 0.271 → 0.282 (+4%) | 13.70 → 13.69 | 47 → 49 (+5%) |
+| Galcon | 59.2 → 59.1 | 1.05 → 1.01 (-3%) | 0.142 → 0.137 (-4%) | 0.352 → 0.343 (-3%) | 14.06 → 14.05 | 36 → 35 (-2%) |
+| Stress test | 38.9 → 38.7 (-1%) | 2.66 → 2.59 (-2%) | 0.323 → 0.326 (+1%) | 1.776 → 1.796 (+1%) | 22.85 → 22.94 | 68 → 71 (+5%) |
+| AlgoGame | 52.7 → 52.8 | 2.24 → 2.16 (-3%) | 1.913 → 1.956 (+2%) | 0.854 → 0.800 (-6%) | 15.23 → 15.17 | 62 → 62 (+1%) |
+| Light Room | 38.8 → 40.7 (+5%) | 4.82 → 3.80 (-21%) | 0.639 → 0.655 (+3%) | 0.616 → 0.570 (-7%) | 23.86 → 22.60 (-5%) | 204 → 202 (-1%) |
+| Town | 54.5 → 57.8 (+6%) | 4.06 → 2.67 (-34%) | 0.830 → 0.883 (+6%) | 0.195 → 0.154 (-21%) | 17.12 → 15.96 (-7%) | 5540 → 5505 (-1%) |
+
+## 9f2a94a — Move town's game out of the 3D world, behind hooks
 
 Phase 2 of `docs/LAYOUT.md`.
 

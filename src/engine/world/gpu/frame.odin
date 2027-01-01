@@ -1,13 +1,12 @@
 // The frame loop, GPU pass timers, the benchmark profile, clock and screenshots.
 //
-// Every compute_run writes a timestamp named after its program, so a pass's
-// time is from the previous stamp to its own. Settings come from env vars:
+// The passes' times are the engine's (eng.time_passes, eng.pass_times). Settings come from env vars:
 //   NME_PROFILE_SECONDS=10 NME_PROFILE_WARMUP=2  benchmark, report in profiles/
 //   NME_FIXED_DT=0.016667                         fixed clock (repeatable runs)
 //   NME_SHOT=file.png NME_SHOT_FRAMES=30          save one frame and quit
 package gpu
 
-import zse "../.."
+import eng "../.."
 import "core:fmt"
 import "core:mem"
 import "core:os"
@@ -19,32 +18,28 @@ import "vendor:glfw"
 import stbi "vendor:stb/image"
 import vk "vendor:vulkan"
 
-// Starts a frame (zse.begin_frame): collects the timings of the frame that last used this slot,
+// Starts a frame (eng.begin_frame): collects the timings of the frame that last used this slot,
 // takes the engine's command buffer and reads the input. `target` is the image the frame's
 // passes write (discarded: they write all of it). Returns false when the window should close
 // (or Esc, or the engine's benchmark is over).
-frame_begin :: proc(g: ^Gpu, target: ^Image) -> bool {
-	if zse.key_down(.ESCAPE) do return false
-	if _, ok := zse.begin_frame(); !ok do return false
-	zse.profile_begin("update") // (the world's work for the frame, until frame_end, as a game's update)
-	g.cmd, g.slot = zse.vulkan_frame()
-	f := g.slot
-	read_stamps(g, f)
-	g.staged = 0 // this slot's staging buffer is free again
+frame_begin :: proc(g: ^Gpu, target: ^eng.Image) -> bool {
+	if eng.key_down(.ESCAPE) do return false
+	if _, ok := eng.begin_frame(); !ok do return false
+	eng.profile_begin("update") // (the world's work for the frame, until frame_end, as a game's update)
+	g.cmd, g.slot = eng.vulkan_frame()
+	eng.time_passes()
+	timings(g)
 	g.pace.began = glfw.GetTime()
 	input_frame(g)
 	texts_hide(g)
 	g.distance = nil
-	vk.CmdResetQueryPool(g.cmd, g.queries, u32(f * MAX_STAMPS), MAX_STAMPS)
-	clear(&g.stamps[f])
-	stamp(g, "start")
 	frame_target(g, target)
 	return true
 }
 
 // Another target for the frame begun (a portal's other world): give it to frame_end too
-frame_target :: proc(g: ^Gpu, target: ^Image) {
-	image_barrier(
+frame_target :: proc(g: ^Gpu, target: ^eng.Image) {
+	eng.image_barrier(
 		g.cmd,
 		target.image,
 		.UNDEFINED,
@@ -57,12 +52,12 @@ frame_target :: proc(g: ^Gpu, target: ^Image) {
 }
 
 // Ends a frame: copies `target` (scaled if needed) onto the engine's picture layer, then the
-// engine draws its layers and shows the frame (zse.end_frame). `target` is left in
+// engine draws its layers and shows the frame (eng.end_frame). `target` is left in
 // TRANSFER_SRC_OPTIMAL layout (image_save_png).
-frame_end :: proc(g: ^Gpu, target: ^Image) {
+frame_end :: proc(g: ^Gpu, target: ^eng.Image) {
 	cmd := g.cmd
-	picture := zse.layer_picture(PICTURE_LAYER, i32(g.extent.width), i32(g.extent.height))
-	image_barrier(
+	picture := eng.layer_picture(PICTURE_LAYER, i32(g.extent.width), i32(g.extent.height))
+	eng.image_barrier(
 		cmd,
 		target.image,
 		.GENERAL,
@@ -94,8 +89,8 @@ frame_end :: proc(g: ^Gpu, target: ^Image) {
 		.NEAREST if same else .LINEAR,
 	)
 	if d := g.distance; d != nil {
-		depth := zse.layer_picture_depth(PICTURE_LAYER, i32(d.extent.width), i32(d.extent.height))
-		image_barrier(
+		depth := eng.layer_picture_depth(PICTURE_LAYER, i32(d.extent.width), i32(d.extent.height))
+		eng.image_barrier(
 			cmd,
 			d.image,
 			.GENERAL,
@@ -119,7 +114,7 @@ frame_end :: proc(g: ^Gpu, target: ^Image) {
 			1,
 			&region,
 		)
-		image_barrier(
+		eng.image_barrier(
 			cmd,
 			d.image,
 			.TRANSFER_SRC_OPTIMAL,
@@ -130,17 +125,17 @@ frame_end :: proc(g: ^Gpu, target: ^Image) {
 			{.SHADER_STORAGE_WRITE},
 		)
 	}
-	stamp(g, "picture")
-	zse.profile_end()
+	eng.gpu_pass("picture")
+	eng.profile_end()
 	g.pace.submitted = glfw.GetTime()
-	zse.end_frame()
+	eng.end_frame()
 }
 
 // Shares the frame's distances with the engine (frame_end copies them to the picture layer's
 // depth): `d` is an R32_SFLOAT image of the frame's size, in GENERAL layout, written by the
 // frame's passes: per pixel the distance along the camera's ray to what the picture shows, 1e30
 // where nothing. Then the engine's looks on LOOKS_LAYER hide behind the world.
-picture_distance :: proc(g: ^Gpu, d: ^Image) {
+picture_distance :: proc(g: ^Gpu, d: ^eng.Image) {
 	g.distance = d
 }
 
@@ -148,7 +143,7 @@ picture_distance :: proc(g: ^Gpu, d: ^Image) {
 // frame, and `focal` as the world's (1 / tan of half the view's height), centered on the frame
 set_camera :: proc(g: ^Gpu, eye, forward, right, up: [3]f32, focal: f32) {
 	w, h := f32(g.extent.width), f32(g.extent.height)
-	zse.set_camera(
+	eng.set_camera(
 		0,
 		{
 			pos = eye,
@@ -161,36 +156,19 @@ set_camera :: proc(g: ^Gpu, eye, forward, right, up: [3]f32, focal: f32) {
 	)
 }
 
-// Marks the end of a timed section named `name` (from the previous stamp).
-stamp :: proc(g: ^Gpu, name: string) {
-	f := g.slot
-	i := len(g.stamps[f])
-	if i >= MAX_STAMPS do return
-	vk.CmdWriteTimestamp2(g.cmd, {.ALL_COMMANDS}, g.queries, u32(f * MAX_STAMPS + i))
-	append(&g.stamps[f], name)
-	if name != "start" do zse.gpu_pass(name) // (the engine's profiler, while it runs: its overlay and report)
-}
-
+// Takes the pass times of the last finished frame
 @(private)
-read_stamps :: proc(g: ^Gpu, f: int) {
-	n := len(g.stamps[f])
-	if n < 2 do return
-	ticks: [MAX_STAMPS]u64
-	r := vk.GetQueryPoolResults(
-		g.device,
-		g.queries,
-		u32(f * MAX_STAMPS),
-		u32(n),
-		n * 8,
-		&ticks[0],
-		8,
-		{._64},
-	)
-	if r != .SUCCESS do return
-	ms: [MAX_STAMPS]f64
-	for i in 1 ..< n do ms[i] = f64(ticks[i] - ticks[i - 1]) * g.timestamp_ns / 1e6
-	g.gpu_ms = f64(ticks[n - 1] - ticks[0]) * g.timestamp_ns / 1e6
-	if g.on_timings != nil do g.on_timings(g, g.stamps[f][1:n], ms[1:n])
+timings :: proc(g: ^Gpu) {
+	times := eng.pass_times()
+	if len(times) == 0 do return
+	names := make([]string, len(times), context.temp_allocator)
+	ms := make([]f64, len(times), context.temp_allocator)
+	g.gpu_ms = 0
+	for t, i in times {
+		names[i], ms[i] = t.name, t.ms
+		g.gpu_ms += t.ms
+	}
+	if g.on_timings != nil do g.on_timings(g, names, ms)
 }
 
 // ---------------------------------------------------------------- clock
@@ -308,11 +286,12 @@ profile_report :: proc(p: ^Profile, g: ^Gpu) {
 		pct(sorted, 0.99),
 		1000 / max(avg, 1e-6),
 	)
+	now, most := eng.gpu_memory_taken()
 	fmt.sbprintf(
 		&b,
 		"card memory: %.0f MB, at most %.0f since the start\n",
-		f64(card_memory.now) / 1e6,
-		f64(card_memory.most) / 1e6,
+		f64(now) / 1e6,
+		f64(most) / 1e6,
 	)
 	strings.write_string(&b, usage_text())
 	gf := f64(max(p.gpu_frames, 1))
@@ -358,17 +337,17 @@ shot_due :: proc(frame: int) -> string {
 
 // Saves an RGBA8 image as PNG. Call after frame_end (the image is then in
 // TRANSFER_SRC_OPTIMAL layout). Blocks until the GPU is idle.
-image_save_png :: proc(g: ^Gpu, img: ^Image, path: string) -> bool {
-	vk.DeviceWaitIdle(g.device)
+image_save_png :: proc(g: ^Gpu, img: ^eng.Image, path: string) -> bool {
+	eng.wait_idle()
 	w, h := img.extent.width, img.extent.height
-	buf := buffer_create(g, int(w * h * 4), {.TRANSFER_DST}, host = true)
-	defer buffer_destroy(g, &buf)
+	buf := eng.buffer_create(int(w * h * 4), {.TRANSFER_DST}, host = true)
+	defer eng.buffer_destroy(&buf)
 	Copy :: struct {
-		img: ^Image,
-		buf: ^Buffer,
+		img: ^eng.Image,
+		buf: ^eng.Buffer,
 	}
 	c := Copy{img, &buf}
-	once(g, proc(cmd: vk.CommandBuffer, user: rawptr) {
+	eng.run_once(proc(cmd: vk.CommandBuffer, user: rawptr) {
 			c := (^Copy)(user)
 			region := vk.BufferImageCopy {
 				imageSubresource = {aspectMask = {.COLOR}, layerCount = 1},

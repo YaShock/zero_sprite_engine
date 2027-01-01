@@ -4,11 +4,12 @@
 // other points of the picture; the last frame's shapes, distances and lights are kept to tell what may stay.
 package world
 
+import eng ".."
 import "core:math"
 import "core:math/linalg"
 import "core:slice"
 import "core:strconv"
-import eng "gpu"
+import "gpu"
 import "scene"
 
 Upscaler :: enum {
@@ -48,7 +49,7 @@ Upscale :: struct {
 	info:                    eng.Image,
 	notes:                   [2]eng.Image, // what each pixel shows (scene_shade writes them): this frame's and the last one's, turn about
 	states, built:           [2]eng.Image, // alike
-	prepare, blend, sharpen: [2]eng.Compute,
+	prepare, blend, sharpen: [2]eng.GpuProgram,
 }
 Placed :: struct {
 	at:   [3]f32,
@@ -66,9 +67,8 @@ upscale_notes_open :: proc(w: ^World) {
 upscale_open :: proc(w: ^World) {
 	g, up := w.g, &w.up
 	fw, fh := w.frame.extent.width, w.frame.extent.height
-	up.ubo = eng.buffer_create(g, size_of(Upscale_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	up.ubo = eng.buffer_create(size_of(Upscale_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	up.motions = eng.buffer_create(
-		g,
 		scene.MAX_INSTANCES * 48,
 		{.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST},
 	)
@@ -92,8 +92,7 @@ upscale_open :: proc(w: ^World) {
 		)
 	}
 	for i in 0 ..< 2 {
-		up.prepare[i] = eng.compute_create(
-			g,
+		up.prepare[i] = gpu.compute_create(
 			"upscale_prepare",
 			[]eng.Binding {
 				&w.vis,
@@ -110,8 +109,7 @@ upscale_open :: proc(w: ^World) {
 				&w.faces,
 			},
 		)
-		up.blend[i] = eng.compute_create(
-			g,
+		up.blend[i] = gpu.compute_create(
 			"upscale_blend",
 			[]eng.Binding {
 				eng.Sampled{&w.low, w.bricks.sampler},
@@ -122,16 +120,15 @@ upscale_open :: proc(w: ^World) {
 				eng.Sampled{&w.fires.image, w.bricks.sampler},
 			},
 		)
-		up.sharpen[i] = eng.compute_create(
-			g,
+		up.sharpen[i] = gpu.compute_create(
 			"upscale_sharpen",
 			[]eng.Binding{eng.Sampled{&up.built[i], w.bricks.sampler}, &w.frame},
 			16,
 		)
 	}
 	up.sharpness = 0.5
-	if v, ok := strconv.parse_f32(eng.env("NME_SHARPNESS")); ok do up.sharpness = clamp(v, 0, 1)
-	switch eng.env("NME_UPSCALE") {
+	if v, ok := strconv.parse_f32(gpu.env("NME_SHARPNESS")); ok do up.sharpness = clamp(v, 0, 1)
+	switch gpu.env("NME_UPSCALE") {
 	case "fsr":
 		up.mode = .Temporal
 	case "stretch":
@@ -146,10 +143,10 @@ upscale_close :: proc(w: ^World) {
 	g, up := w.g, &w.up
 	if up.ubo.buffer == 0 do return
 	for i in 0 ..< 2 {
-		for c in ([]^eng.Compute{&up.prepare[i], &up.blend[i], &up.sharpen[i]}) do eng.compute_destroy(g, c)
+		for c in ([]^eng.GpuProgram{&up.prepare[i], &up.blend[i], &up.sharpen[i]}) do eng.program_destroy(c)
 	}
-	eng.buffer_destroy(g, &up.ubo)
-	eng.buffer_destroy(g, &up.motions)
+	eng.buffer_destroy(&up.ubo)
+	eng.buffer_destroy(&up.motions)
 	delete(up.last)
 	delete(up.lively)
 }
@@ -206,9 +203,9 @@ upscale_motions :: proc(w: ^World) {
 			was^ = {inst.at, inst.turn, true}
 		}
 		if len(up.lively) > 0 do up.block.flags.x = 1
-		eng.writes_begin(w.g)
+		eng.writes_begin()
 		runs_write(w.g, &up.motions, 0, rows, which[:])
-		eng.writes_end(w.g)
+		eng.writes_end()
 		return
 	}
 	clear(&up.lively)
@@ -226,18 +223,17 @@ upscale_motions :: proc(w: ^World) {
 		}
 		up.last[id] = {inst.at, inst.turn, true}
 	}
-	eng.writes_begin(w.g)
-	eng.buffer_write(w.g, &up.motions, 0, slice.to_bytes(rows))
+	eng.writes_begin()
+	eng.buffer_write(&up.motions, 0, slice.to_bytes(rows))
 	if w.forest.on { 	// all the forest's trees are the last object: they stand
 		still := [3][4]f32{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}
 		eng.buffer_write(
-			w.g,
 			&up.motions,
 			(scene.MAX_INSTANCES - 1) * size_of(still),
 			slice.bytes_from_ptr(&still, size_of(still)),
 		)
 	}
-	eng.writes_end(w.g)
+	eng.writes_end()
 }
 
 // Where an instance's points were, from where they are
@@ -373,12 +369,12 @@ upscale_end :: proc(w: ^World, view: [2]u32, lb: ^Lights_Block) {
 	e := &w.eye_push // (the glow as eye_apply shows it)
 	up.block.up0.w = 0
 	if e.up.w > 0 do up.block.up0.w = (RADIANCE_CD * 0.18 / math.pow(10, e.adapt.x) * (e.eye.x if e.eye.x > 0 else 1) if e.eye.w == 1 else e.adapt.y) / 1024
-	eng.buffer_update(g, &up.ubo, ([^]byte)(&up.block)[:size_of(Upscale_Block)])
+	eng.buffer_update(&up.ubo, ([^]byte)(&up.block)[:size_of(Upscale_Block)])
 	k := up.frame & 1
 	fw, fh := w.frame.extent.width, w.frame.extent.height
-	eng.compute_run(g, &up.prepare[k], view.x, view.y)
-	eng.compute_run(g, &up.blend[k], fw, fh)
+	eng.compute_run(&up.prepare[k], view.x, view.y)
+	eng.compute_run(&up.blend[k], fw, fh)
 	push := [4]f32{f32(fw), f32(fh), up.sharpness, 0}
-	eng.compute_run(g, &up.sharpen[k], fw, fh, &push)
+	eng.compute_run(&up.sharpen[k], fw, fh, &push)
 	up.frame += 1
 }

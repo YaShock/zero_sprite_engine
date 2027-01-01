@@ -9,7 +9,8 @@
 // instances' boxes was 0.53.
 package scene
 
-import eng "../gpu"
+import eng "../.."
+import "../gpu"
 import "core:math"
 import "core:math/linalg"
 
@@ -35,28 +36,27 @@ Sun_Lists :: struct {
 SUN_IDS_ROOM :: 1 << 20 // entries the lists may hold (E1: rebuilt while running, into buffers made once)
 
 // pad: the instances' boxes grown by this much (soft shadows: the march reaches past the shapes)
-sun_lists_build :: proc(g: ^eng.Gpu, s: ^Scene, to_sun: [3]f32, pad: f32 = 0) -> (out: Sun_Lists) {
-	out.grid = eng.buffer_create(g, size_of(Sun_Grid), {.UNIFORM_BUFFER, .TRANSFER_DST})
+sun_lists_build :: proc(g: ^gpu.Gpu, s: ^Scene, to_sun: [3]f32, pad: f32 = 0) -> (out: Sun_Lists) {
+	out.grid = eng.buffer_create(size_of(Sun_Grid), {.UNIFORM_BUFFER, .TRANSFER_DST})
 	out.cells = eng.buffer_create(
-		g,
 		SUN_GRID_MAX * SUN_GRID_MAX * 8,
 		{.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST},
 	)
-	out.ids = eng.buffer_create(g, SUN_IDS_ROOM * 4, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
+	out.ids = eng.buffer_create(SUN_IDS_ROOM * 4, {.UNIFORM_TEXEL_BUFFER, .TRANSFER_DST})
 	grid, cells, ids := sun_lists_compute(&out, s, to_sun, pad)
-	eng.buffer_upload(g, &out.grid, ([^]byte)(&grid)[:size_of(Sun_Grid)])
-	eng.buffer_upload(g, &out.cells, slice_bytes(cells))
-	eng.buffer_upload(g, &out.ids, slice_bytes(ids))
+	eng.buffer_upload(&out.grid, ([^]byte)(&grid)[:size_of(Sun_Grid)])
+	eng.buffer_upload(&out.cells, slice_bytes(cells))
+	eng.buffer_upload(&out.ids, slice_bytes(ids))
 	return
 }
 
 // E1: the lists again for instances that moved, came or went, written inside the frame (between
 // eng.writes_begin and writes_end). Built on the CPU (town_same's 30 instances: well under a ms).
-sun_lists_update :: proc(g: ^eng.Gpu, l: ^Sun_Lists, s: ^Scene, to_sun: [3]f32, pad: f32 = 0) {
+sun_lists_update :: proc(g: ^gpu.Gpu, l: ^Sun_Lists, s: ^Scene, to_sun: [3]f32, pad: f32 = 0) {
 	grid, cells, ids := sun_lists_compute(l, s, to_sun, pad)
-	eng.buffer_write(g, &l.grid, 0, ([^]byte)(&grid)[:size_of(Sun_Grid)])
-	eng.buffer_write(g, &l.cells, 0, slice_bytes(cells))
-	eng.buffer_write(g, &l.ids, 0, slice_bytes(ids))
+	eng.buffer_write(&l.grid, 0, ([^]byte)(&grid)[:size_of(Sun_Grid)])
+	eng.buffer_write(&l.cells, 0, slice_bytes(cells))
+	eng.buffer_write(&l.ids, 0, slice_bytes(ids))
 }
 
 // The grid and its lists (temp allocator); the counts into l
@@ -145,8 +145,8 @@ sun_lists_compute :: proc(
 	return
 }
 
-sun_lists_destroy :: proc(g: ^eng.Gpu, l: ^Sun_Lists) {
-	eng.buffer_destroy(g, &l.grid)
-	eng.buffer_destroy(g, &l.cells)
-	eng.buffer_destroy(g, &l.ids)
+sun_lists_destroy :: proc(g: ^gpu.Gpu, l: ^Sun_Lists) {
+	eng.buffer_destroy(&l.grid)
+	eng.buffer_destroy(&l.cells)
+	eng.buffer_destroy(&l.ids)
 }

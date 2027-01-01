@@ -2,12 +2,13 @@
 // values. Drawn at the end of scene_shade's pixel, and over the flames in fire_march.
 package world
 
+import eng ".."
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:strconv"
 import "core:strings"
-import eng "gpu"
+import "gpu"
 import "scene"
 import shade "shade"
 
@@ -42,12 +43,12 @@ FOG_LIGHT_N :: 64 // each way: a light's map (shaders/lib/light_map.slang), for 
 @(private)
 fog_open :: proc(w: ^World) {
 	f := &w.s.file.fog
-	if e := eng.env("NME_FOG"); e != "" && !w.linked {
+	if e := gpu.env("NME_FOG"); e != "" && !w.linked {
 		v: [4]f32
 		for part, i in strings.split(e, ",", context.temp_allocator) do if i < 4 do v[i], _ = strconv.parse_f32(part)
 		f.haze_visibility, f.haze_height, f.mist_visibility, f.mist_height = v[0], v[1], v[2], v[3]
 	}
-	w.fog = eng.buffer_create(w.g, size_of(Fog_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	w.fog = eng.buffer_create(size_of(Fog_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
 }
 
 // Which light each layer of w.light_map holds, and where it was when its map was traced
@@ -213,7 +214,7 @@ fog_update :: proc(w: ^World, lb: ^Light_Block) {
 		block.mist_key[k] = b.mist.w * mc * b.key[k] * b.key.w
 		block.mist_sky[k] = b.mist.w * b.low[k]
 	}
-	eng.buffer_upload(w.g, &w.fog, ([^]byte)(&block)[:size_of(Fog_Block)])
+	eng.buffer_upload(&w.fog, ([^]byte)(&block)[:size_of(Fog_Block)])
 	w.eye_push.eye.z = 1 if b.haze.x > 0 || b.mist.x > 0 else 0
 	if w.eye_push.eye.z > 0 do w.flags |= FOG_FLAG
 	else do w.flags &~= FOG_FLAG
@@ -226,7 +227,7 @@ fog_update :: proc(w: ^World, lb: ^Light_Block) {
 			1.5 * (1 - FOG_MIST_ON * FOG_MIST_G),
 		}
 	}
-	if w.gi_built && eng.env("NME_SKY") != "off" do w.gi.block.gains.y = w.fog_sky // (the GI's rays that meet the sky)
+	if w.gi_built && gpu.env("NME_SKY") != "off" do w.gi.block.gains.y = w.fog_sky // (the GI's rays that meet the sky)
 }
 
 // The sky's light on level ground (pbr_sh straight up, luminance)

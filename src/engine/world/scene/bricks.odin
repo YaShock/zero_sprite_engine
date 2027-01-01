@@ -7,7 +7,8 @@
 // (gi_common's scene_ao, sky_open) alone does, in the GI's grids; and the lists had held whole copies of the shapes.
 package scene
 
-import eng "../gpu"
+import eng "../.."
+import "../gpu"
 import "core:fmt"
 import "core:math"
 import "core:time"
@@ -67,7 +68,7 @@ Distances :: enum {
 // room: bytes the distances may take; more, and all is built again with voxels a quarter larger (coarser: so many times), up to 4
 // times: the darkening in corners a little softer, the shapes and their shadows as exact as ever.
 bricks_build :: proc(
-	g: ^eng.Gpu,
+	g: ^gpu.Gpu,
 	s: ^Scene,
 	gs: ^Gpu_Scene,
 	voxel: f32,
@@ -127,11 +128,11 @@ bricks_build :: proc(
 			b.n_cells += int(dims.x * dims.y * dims.z)
 		}
 	}
-	table := eng.buffer_create(g, len(grids) * size_of(Gpu_Grid), {.STORAGE_BUFFER, .TRANSFER_DST})
-	defer eng.buffer_destroy(g, &table)
-	eng.buffer_upload(g, &table, ([^]byte)(raw_data(grids))[:len(grids) * size_of(Gpu_Grid)])
-	marked := eng.buffer_create(g, max(b.n_cells, 1) * 8, {.STORAGE_BUFFER, .TRANSFER_SRC})
-	defer eng.buffer_destroy(g, &marked)
+	table := eng.buffer_create(len(grids) * size_of(Gpu_Grid), {.STORAGE_BUFFER, .TRANSFER_DST})
+	defer eng.buffer_destroy(&table)
+	eng.buffer_upload(&table, ([^]byte)(raw_data(grids))[:len(grids) * size_of(Gpu_Grid)])
+	marked := eng.buffer_create(max(b.n_cells, 1) * 8, {.STORAGE_BUFFER, .TRANSFER_SRC})
+	defer eng.buffer_destroy(&marked)
 	if len(gs.instances_cpu) > MAX_INSTANCES || len(s.protos) > LIT_GRIDS {
 		fmt.panicf(
 			"%d instances, %d prototypes: room for %d and %d",
@@ -148,28 +149,27 @@ bricks_build :: proc(
 		top.grids[i] = grids[i]
 		top.grids[LIT_GRIDS + i] = grids[lit[i]]
 	}
-	b.top = eng.buffer_create(g, size_of(Top_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
-	eng.buffer_upload(g, &b.top, ([^]byte)(top)[:size_of(Top_Block)])
-	brick_cell := eng.buffer_create(g, max(b.n_cells, 1) * 4, {.STORAGE_BUFFER}) // the sampled bricks' from its start, the others' from its end
-	defer eng.buffer_destroy(g, &brick_cell)
-	tally := eng.buffer_create(g, 32, {.STORAGE_BUFFER}, host = true)
-	defer eng.buffer_destroy(g, &tally)
+	b.top = eng.buffer_create(size_of(Top_Block), {.UNIFORM_BUFFER, .TRANSFER_DST})
+	eng.buffer_upload(&b.top, ([^]byte)(top)[:size_of(Top_Block)])
+	brick_cell := eng.buffer_create(max(b.n_cells, 1) * 4, {.STORAGE_BUFFER}) // the sampled bricks' from its start, the others' from its end
+	defer eng.buffer_destroy(&brick_cell)
+	tally := eng.buffer_create(32, {.STORAGE_BUFFER}, host = true)
+	defer eng.buffer_destroy(&tally)
 	counter := ([^]u32)(tally.mapped)
 	for i in 0 ..< 8 do counter[i] = 0
 
 	// 1: which cells get a brick
 	if b.n_cells > 0 {
-		mark := eng.compute_create(
-			g,
+		mark := gpu.compute_create(
 			"brick_mark",
 			[]eng.Binding{&gs.shapes, &gs.planes, &table, &marked, &brick_cell, &tally},
 			16,
 		)
-		defer eng.compute_destroy(g, &mark)
+		defer eng.program_destroy(&mark)
 		groups := u32((b.n_cells + 63) / 64)
 		row := min(groups, 32768)
 		push := [4]u32{u32(b.n_cells), u32(len(grids)), row * 64, transmute(u32)pad}
-		eng.compute_once(g, &mark, {row, (groups + row - 1) / row, 1}, &push)
+		eng.compute_once(&mark, {row, (groups + row - 1) / row, 1}, &push)
 	}
 	b.n_sampled = int(counter[0])
 	b.n_bricks = b.n_sampled + int(counter[5])
@@ -192,15 +192,15 @@ bricks_build :: proc(
 		u32(1 if small else ATLAS_X * SAMPLES),
 		u32(1 if small else ATLAS_Y * SAMPLES),
 		u32(1 if small else b.layers * SAMPLES)
-	b.atlas = eng.image_create(g, ax, ay, .R16_SFLOAT, {.STORAGE, .SAMPLED}, depth = az)
-	eng.image_general(g, &b.atlas)
-	b.sampler = eng.sampler_create(g)
+	b.atlas = eng.image_create(ax, ay, .R16_SFLOAT, {.STORAGE, .SAMPLED}, depth = az)
+	eng.image_general(&b.atlas)
+	b.sampler = eng.sampler_create()
 	Fill :: struct {
 		counts: [4]u32, // bricks, grids, groups a row, the pad
 		more:   [4]u32, // the sampled bricks, the cells, 1: count the lists' entries alone
 	}
 	run :: proc(
-		g: ^eng.Gpu,
+		g: ^gpu.Gpu,
 		b: ^Bricks,
 		gs: ^Gpu_Scene,
 		table, brick_cell, cells, tally: ^eng.Buffer,
@@ -208,8 +208,7 @@ bricks_build :: proc(
 		count: bool,
 	) {
 		if b.n_bricks == 0 do return
-		fill := eng.compute_create(
-			g,
+		fill := gpu.compute_create(
 			"brick_fill",
 			[]eng.Binding {
 				&gs.shapes,
@@ -223,25 +222,24 @@ bricks_build :: proc(
 			},
 			size_of(Fill),
 		)
-		defer eng.compute_destroy(g, &fill)
+		defer eng.program_destroy(&fill)
 		n := u32(b.n_bricks)
 		row := min(n, 32768)
 		push := Fill {
 			{n, u32(grids), row, transmute(u32)b.pad},
 			{u32(b.n_sampled), u32(b.n_cells), 1 if count else 0, 0},
 		}
-		eng.compute_once(g, &fill, {row, (n + row - 1) / row, 1}, &push)
+		eng.compute_once(&fill, {row, (n + row - 1) / row, 1}, &push)
 	}
 	run(g, &b, gs, &table, &brick_cell, &marked, &tally, len(grids), true)
 	b.listed = int(counter[2])
 	first := 2 * b.n_cells // (counted in uints from the cells' start)
 	if first + b.listed >= 1 << 24 do fmt.panicf("bricks: %d cells and %d list entries: more than a cell's 24 bits can point at", b.n_cells, b.listed)
 	b.cells = eng.buffer_create(
-		g,
 		max(first + b.listed + 1, 2) * 4,
 		{.STORAGE_BUFFER, .UNIFORM_TEXEL_BUFFER, .TRANSFER_DST},
 	)
-	if b.n_cells > 0 do eng.buffer_copy_once(g, &marked, &b.cells, b.n_cells * 8)
+	if b.n_cells > 0 do eng.buffer_copy_once(&marked, &b.cells, b.n_cells * 8)
 	for i in 1 ..< 5 do counter[i] = 0
 	counter[2], counter[3] = u32(first), u32(first + b.listed)
 	run(g, &b, gs, &table, &brick_cell, &b.cells, &tally, len(grids), false)
@@ -273,9 +271,9 @@ bricks_report :: proc(b: ^Bricks) {
 	)
 }
 
-bricks_destroy :: proc(g: ^eng.Gpu, b: ^Bricks) {
-	eng.buffer_destroy(g, &b.cells)
-	eng.image_destroy(g, &b.atlas)
-	eng.buffer_destroy(g, &b.top)
-	vk.DestroySampler(g.device, b.sampler, nil)
+bricks_destroy :: proc(g: ^gpu.Gpu, b: ^Bricks) {
+	eng.buffer_destroy(&b.cells)
+	eng.image_destroy(&b.atlas)
+	eng.buffer_destroy(&b.top)
+	eng.sampler_destroy(&b.sampler)
 }
