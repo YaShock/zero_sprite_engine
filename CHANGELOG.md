@@ -10,7 +10,56 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Compute Blender's AgX from its formula; drop NME's Windows leftovers
+## Draw Light Room's first scene on the world renderer too
+
+Step 8 of "Merging NME" in `docs/3D_TRANSITION.md`: Light Room on the world renderer, if it turned out cheaper there. It doesn't, so Light Room stays on quads, with the world mode beside it.
+
+- `ROOM_RENDERER=world` (`src/demos/light_room/world.odin`): scene 1 made by Light Room's own code and seed, written into a scene file (`debug/light_room/scene.json`) and drawn by the world, the objects, letters and lights moved every frame. Spheres, boxes and capsules are the world's own shapes, the other solids props wearing `solid_shape` as a look, the floor a look of its tiles; everything goes in mirrored in x (the world's x runs the other way); the eye adapts to the lamps (`NME_NIGHT=off`). Without the reflections, glows, bloom, patterns, cables and soft shadow edges, which the world has no counterpart for. `ROOM_SHADOWS=off` and `ROOM_GI=on` work there too.
+- `scene.add_code_look`: a program gives the world's scene loader a look built as vfx nodes, which scene files name as `"code:<name>"` (`src/world/scene/looks.odin`).
+- The letters' pose moved out of `update_logo` (`letter_pose`, `pose_move`) for both modes; Light Room's frames are unchanged (the old and new build differ in 473 pixels of 1.44 million, two runs of the old one in 1,036).
+- The comparison, GPU time a frame on the real display (a window of 950 × 1030, Vsync off; under Xvfb the GPU's clock followed the load and the ratios swung), two runs each: quads 1.32 and 1.34 ms, the world 2.58 and 2.45 ms; without the flying lights' shadows 1.00 and 1.00 ms against 1.21 and 1.20 ms. The world traces every moving light's shadow at every pixel every frame (1.4 ms); Light Room two of four lights a frame at half resolution.
+- Light Room now links the world (its binary 3.0 → 7.9 MB) and loads libslang at startup, even drawing quads: startup 196 and 204 ms old, 208 and 198 ms new. GPU: Light Room 3.60 and 3.65 ms old, 3.72 and 3.71 ms new, with the same shaders (the refactor is on the CPU), its looks 3–8% slower in the first new run but the cables 8% faster, as the clock moves them; no other demo's frame work changed and all are within their runs' spread.
+
+Measured alternately with f3c62ec in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 79.9 | 11.74 / 18.63 / 28.71 | 4 | 0.98 | 96% | 37 | 0 (36 from manifest in 6–7 ms) |
+| Tower defense | 59.6 | 16.72 / 18.77 / 24.68 | 0 | 0.38 | 86% | 50 | 0 (42 from manifest in 8 ms) |
+| Galcon | 59.2 | 16.71 / 20.90 / 37.98 | 1 | 0.97 | 88% | 35 | 0 (29 from manifest in 5 ms) |
+| AlgoGame | 53.5 | 18.03 / 25.59 / 42.18 | 1 | 2.11 | 96% | 63 | 0 (24 from manifest in 4 ms) |
+| Light Room | 41.3 | 23.62 / 33.35 / 35.70 | 0 | 3.72 | 98% | 203 | 0 (42 from manifest in 20 ms) |
+| Town | 57.8 | 16.37 / 28.55 / 42.59 | 14 | 2.73 | 146% | 5548 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.51 ms, `brick_look` 0.38 ms; Tower defense: `terrain_look` 0.10 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.69 ms, `planet_look` 0.23 ms; AlgoGame: `unless_hidden` 0.43 ms, `light_splats_look` 0.43 ms, `jelly_look` 0.37 ms; Light Room: `surface_buffer_look` 0.84 ms, `room_look` 0.57 ms, `object_gbuffer_look` 0.49 ms; Town: `land` 0.78 ms, `scene_shade_land` 0.48 ms, `upscale_blend` 0.24 ms.
+
+Stress test, the average of two runs (step8-old-1, step8-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.0 | 21.0 (20.7) | 26.8 (25.3) |
+| 2. animated | 800 | 11.9 | 24.6 (24.3) | 31.1 (29.5) |
+| 3. movers and lights | 1,160 | 7.0 | 26.8 (26.3) | 32.6 (31.6) |
+| 4. spawn churn | 1,160 | 0 | 26.7 (27.3) | 33.4 (38.2) |
+| 5. double load | 1,860 | 18.8 | 28.3 (28.1) | 34.2 (33.9) |
+
+Over the whole run: draw calls per frame 602 → 603 on Vulkan; GPU 2.54 → 2.58 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 81.1 → 79.9 (-1%) | 0.95 → 0.98 (+4%) | 0.127 → 0.128 (+1%) | 0.192 → 0.189 (-2%) | 11.18 → 11.35 (+2%) | 37 → 37 |
+| Tower defense | 59.5 → 59.6 | 0.38 → 0.38 (+1%) | 0.053 → 0.050 (-6%) | 0.277 → 0.263 (-5%) | 13.66 → 13.74 (+1%) | 50 → 50 (-1%) |
+| Galcon | 59.4 → 59.2 | 1.01 → 0.97 (-4%) | 0.135 → 0.137 (+1%) | 0.343 → 0.347 (+1%) | 13.90 → 14.03 (+1%) | 35 → 35 |
+| Stress test | 39.4 → 39.0 (-1%) | 2.54 → 2.58 (+2%) | 0.320 → 0.317 (-1%) | 1.766 → 1.745 (-1%) | 22.54 → 22.73 (+1%) | 83 → 71 (-15%) |
+| AlgoGame | 54.8 → 53.5 (-2%) | 2.08 → 2.11 (+2%) | 1.888 → 1.901 (+1%) | 0.754 → 0.763 (+1%) | 14.62 → 15.03 (+3%) | 63 → 63 (+1%) |
+| Light Room | 41.0 → 41.3 (+1%) | 3.63 → 3.72 (+2%) | 0.651 → 0.646 (-1%) | 0.552 → 0.550 | 22.44 → 22.25 (-1%) | 200 → 203 (+2%) |
+| Town | 59.2 → 57.8 (-2%) | 2.70 → 2.73 (+1%) | 0.845 → 0.861 (+2%) | 0.157 → 0.153 (-2%) | 15.57 → 15.97 (+3%) | 5509 → 5548 (+1%) |
+
+## f3c62ec — Compute Blender's AgX from its formula; drop NME's Windows leftovers
 
 Step 7 of "Merging NME" in `docs/3D_TRANSITION.md`: platform clean-up.
 

@@ -64,6 +64,7 @@ package main
 //   ZSE_AUTOPLAY=on ...                                   the benchmark's seed and autoplay, no report
 //   ROOM_PART=flood ...                                   straight into the flood (looping with the two above)
 //   ROOM_PART=deep ...                                    straight to the bubble screen, then scene 2 (deep.odin)
+//   ROOM_RENDERER=world ...                               scene 1 on the 3D world renderer (world.odin)
 //
 // Keys: Space starts the sequence, goes on from scene 1 to the flood (flood.odin), once the
 // room is under water on to scene 2 (deep.odin), and at its end closes the demo. Up / Down
@@ -772,34 +773,42 @@ place_logo :: proc() {
 // cables around its pivot, slowly, out of step with the others; its capsules, proxies,
 // cable tops and bounds follow; `still`: each where it was placed, let down onto the floor and
 // sunk PIPE_SINK into it (the pipe letters of the deep)
+// A letter's pose: lifted, leaning in its own plane (cos, sin), turned around y
+Pose :: struct {
+	pivot, lift: Vec3,
+	lean, turn:  [2]f32,
+}
+
+// Where a point of a letter as placed is in the pose m
+pose_move :: proc(p: Vec3, m: Pose) -> Vec3 {
+	v := p - m.pivot
+	v = {m.lean[0] * v.x - m.lean[1] * v.y, m.lean[1] * v.x + m.lean[0] * v.y, v.z}
+	return(
+		m.pivot +
+		m.lift +
+		Vec3{m.turn[0] * v.x + m.turn[1] * v.z, v.y, -m.turn[1] * v.x + m.turn[0] * v.z} \
+	)
+}
+
+// A letter's pose `t` seconds in: bobbing, leaning and turning on its cables
+letter_pose :: proc(letter: Letter, t: f32) -> Pose {
+	phase := LETTER_PACE * t + letter.bob_phase
+	turn := f32(LETTER_SWAY) * math.RAD_PER_DEG * math.sin(0.63 * phase + 1)
+	lean := f32(LETTER_LEAN) * math.RAD_PER_DEG * math.sin(0.81 * phase + 2.3)
+	return {
+		pivot = letter.pivot,
+		lift = {0, LETTER_BOB * math.sin(phase), 0},
+		lean = {math.cos(lean), math.sin(lean)},
+		turn = {math.cos(turn), math.sin(turn)},
+	}
+}
+
 update_logo :: proc(t: f32, still := false) {
 	logo := &room.logo
 	resize(&logo.capsules, len(logo.placed[0]))
 	resize(&logo.proxies, len(logo.placed[1]))
-	// A letter's pose: lifted, leaning in its own plane (cos, sin), turned around y
-	Pose :: struct {
-		pivot, lift: Vec3,
-		lean, turn:  [2]f32,
-	}
-	move :: proc(p: Vec3, m: Pose) -> Vec3 {
-		v := p - m.pivot
-		v = {m.lean[0] * v.x - m.lean[1] * v.y, m.lean[1] * v.x + m.lean[0] * v.y, v.z}
-		return(
-			m.pivot +
-			m.lift +
-			Vec3{m.turn[0] * v.x + m.turn[1] * v.z, v.y, -m.turn[1] * v.x + m.turn[0] * v.z} \
-		)
-	}
 	for &letter in logo.letters {
-		phase := LETTER_PACE * t + letter.bob_phase
-		turn := f32(LETTER_SWAY) * math.RAD_PER_DEG * math.sin(0.63 * phase + 1)
-		lean := f32(LETTER_LEAN) * math.RAD_PER_DEG * math.sin(0.81 * phase + 2.3)
-		pose := Pose {
-			pivot = letter.pivot,
-			lift  = {0, LETTER_BOB * math.sin(phase), 0},
-			lean  = {math.cos(lean), math.sin(lean)},
-			turn  = {math.cos(turn), math.sin(turn)},
-		}
+		pose := letter_pose(letter, t)
 		if still {
 			lowest := f32(math.F32_MAX)
 			for c in logo.placed[0] {
@@ -818,7 +827,7 @@ update_logo :: proc(t: f32, still := false) {
 			to := logo.capsules[:] if group == 0 else logo.proxies[:]
 			for k in span[0] ..< span[0] + span[1] {
 				from := logo.placed[group][k]
-				to[k] = {move(from.a, pose), move(from.b, pose), from.prev, from.next}
+				to[k] = {pose_move(from.a, pose), pose_move(from.b, pose), from.prev, from.next}
 			}
 		}
 		// Bounds around its capsules
@@ -832,7 +841,7 @@ update_logo :: proc(t: f32, still := false) {
 		letter.center = (lo + hi) / 2
 		letter.bound = linalg.length(hi - lo) / 2
 		for &cable in letter.cables {
-			cable.at = move(cable.top, pose)
+			cable.at = pose_move(cable.top, pose)
 		}
 		for k in 0 ..< 8 {
 			letter.box[k] = {
@@ -2163,6 +2172,16 @@ main :: proc() {
 		temporal    = os.get_env("ROOM_TEMPORAL", context.temp_allocator) != "off",
 	}
 	room.effects.buffered_occlusion = os.get_env("ROOM_AO", context.temp_allocator) != "full"
+	if os.get_env("ROOM_RENDERER", context.temp_allocator) == "world" {
+		// Scene 1 on the 3D world renderer instead (world.odin)
+		world_main(
+			width,
+			height,
+			os.get_env("ROOM_FULLSCREEN", context.temp_allocator) != "off",
+			os.get_env("ROOM_VSYNC", context.temp_allocator) != "off",
+		)
+		return
+	}
 
 	eng.init_context(
 		eng.InitOptions {

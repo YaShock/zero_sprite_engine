@@ -10,6 +10,10 @@
 // face surfaces. The look gives the albedo (its colors as sRGB, over the material's colour by
 // its alpha); the roughness is the material's, and there is no relief.
 //
+// Looks built in code: a program gives a vfx look it made as nodes (vfx.world_function's) a name with
+// add_code_look before it loads the scene, and the scene's file names it as "code:<name>", as a
+// material's look or a prop's (Light Room's solids on the world renderer).
+//
 // Shapes that are a look: a prop (scene.odin's Prop_Ref) with shape "look", its look a 3D shape (a
 // distance, a float expression of point3(), y up) living in the box of the prop's size, turned by
 // its yaw, scale look units a metre (SHAPE_SCALE: metres) and set as above. On the CPU it is that
@@ -35,25 +39,47 @@ LOOK_SCALE :: 100 // a material's look units a metre, unless it says
 SHAPE_SCALE :: 1 // a shape's
 LOOKS_FOLDER :: "src/shared/looks" // where a bare look name is
 
+CODE_LOOK :: "code:" // a look's name that starts so is one built in code (add_code_look)
+
 Scene_Look :: struct {
 	path: string,
 	look: vfx.WorldFunction,
 }
 
+// The looks programs built in code, by name (add_code_look)
+@(private)
+code_looks: map[string]vfx.WorldFunction
+
+// A look built in code, which scene files loaded from now on name as "code:<name>" (kept for
+// the program's life; a name given again replaces the look)
+add_code_look :: proc(name: string, look: vfx.WorldFunction) {
+	if name in code_looks do code_looks[name] = look
+	else do code_looks[strings.clone(name)] = look
+}
+
 // A look's file: a bare name from LOOKS_FOLDER, a .look file from the folder of the file at path
 @(private)
 look_file :: proc(path, look: string) -> (file: string) {
+	if strings.has_prefix(look, CODE_LOOK) do return look
 	if strings.has_suffix(look, ".look") do file, _ = filepath.join({filepath.dir(path), look}, context.temp_allocator)
 	else do file, _ = filepath.join({LOOKS_FOLDER, strings.concatenate({look, ".look"}, context.temp_allocator)}, context.temp_allocator)
 	return
 }
 
-// The look script at `file` compiled for the world as a material or a shape (its number in
+// The look script at `file` (or the look built in code it names) compiled for the world as a material or a shape (its number in
 // s.looks or s.shape_looks; added if new), or -1 with what is wrong
 @(private)
 look_number :: proc(s: ^Scene, file: string, shape: bool) -> (k: int, problem: string) {
 	list := &s.shape_looks if shape else &s.looks
 	for l, i in list do if l.path == file do return i, ""
+	if strings.has_prefix(file, CODE_LOOK) {
+		look, known := code_looks[file[len(CODE_LOOK):]]
+		if !known do return -1, "no such look built in code"
+		if look.error != "" do return -1, look.error
+		if look.shape != shape do return -1, "a shape where a material is wanted, or a material where a shape is"
+		append(list, Scene_Look{strings.clone(file), look})
+		return len(list) - 1, ""
+	}
 	noted(s, file)
 	text, err := os.read_entire_file(file, context.temp_allocator)
 	if err != nil do return -1, "cannot read it"
