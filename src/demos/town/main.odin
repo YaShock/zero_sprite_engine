@@ -1,9 +1,9 @@
-// S0b-E1: the benchmark scene file (default ../courtyard/town_same.json), drawn by the world package
+// S0b-E1: the benchmark scene file (default scenes/town.json), drawn by the world package
 // (src/world: prototypes and instances on the GPU, the drawn shapes' outlines, sun shadow, probe GI
 // and AO). E1 (2026-12-12): a free camera, on-screen stats, and moving objects through the world's
 // calls (box, move, remove).
 //
-//   build.bat town && build\town.exe
+//   odin run src/demos/town (TOWN=<words>: presets.odin)
 //   keys: F walk on foot or fly; on foot W A S D and the mouse, Shift: run, C: crouch and stand up; flying W A S D move, Q E down and up, Shift faster, right mouse button held: look around;
 //         G over a land: a flight by itself, 50 m/s where the mouse looks, W S higher and lower, A D aside; G again: stops there;
 //         any of them leaves the walk for the free camera; F1 the settings menu (menu.odin: the night's
@@ -50,7 +50,7 @@
 //                        cache, the probe grid removed; NME_GI_CHECKER=off every surface probe every
 //                        frame), NME_GI_BOUNCE=<x>
 //   NME_SURFACE=off      the ground flat in its surface's mean colour (S3: a material's "surface", e.g.
-//                        ../shared/surface/setts.json, drawn per pixel by scene_shade)
+//                        src/shared/surface/setts.json, drawn per pixel by scene_shade)
 //   NME_TONEMAP=linear   instead of the file's tone mapper (for comparing with Cycles)
 //   NME_SUN=off, NME_SKY=off  the sun or the sky lights nothing (as ZSE's COURTYARD_SUN, _SKY)
 //   NME_EXACT=off        march the bricks' samples alone (no exact shapes in brick cells)
@@ -648,21 +648,30 @@ debug_shot :: proc(
 	fmt.sbprintfln(&b, "frame %.2f ms, GPU %.2f ms", cpu_ms, g.gpu_ms)
 	fmt.sbprintfln(&b, "settings (F1 menu): %s", settings)
 	fmt.sbprintln(&b, "")
-	fmt.sbprintln(&b, "draw it again (PowerShell):")
-	fmt.sbprintf(
-		&b,
-		"cd \"%s\"; $env:NME_SCENE=\"%s\"; $env:NME_SIZE=\"%s\"; $env:NME_CAMERA=\"%s\"; $env:NME_TIME=\"%.3f\"; ",
-		cwd,
-		scene_path,
-		size,
-		camera,
-		t,
+	// the settings that draw it again, as a command for the platform's shell
+	vars := make([dynamic][2]string, context.temp_allocator)
+	append(
+		&vars,
+		[2]string{"NME_SCENE", scene_path},
+		[2]string{"NME_SIZE", size},
+		[2]string{"NME_CAMERA", camera},
 	)
-	if fov := eng.env("NME_FOV"); fov != "" do fmt.sbprintf(&b, "$env:NME_FOV=\"%s\"; ", fov)
-	if boxes do fmt.sbprint(&b, "$env:NME_DEMO=\"boxes\"; ")
-	fmt.sbprintf(&b, "$env:NME_DAY=\"%s\"; ", "on" if nw.is_day(w) else "off")
-	if w.s.file.moon.to_moon != {} do fmt.sbprintf(&b, "$env:NME_MOON=\"%s\"; ", "off" if w.moon_off else "on")
-	fmt.sbprintfln(&b, "$env:NME_SHOT=\"%s-repro.png\"; .\\build\\town.exe", name)
+	append(&vars, [2]string{"NME_TIME", fmt.tprintf("%.3f", t)})
+	if fov := eng.env("NME_FOV"); fov != "" do append(&vars, [2]string{"NME_FOV", fov})
+	if boxes do append(&vars, [2]string{"NME_DEMO", "boxes"})
+	append(&vars, [2]string{"NME_DAY", "on" if nw.is_day(w) else "off"})
+	if w.s.file.moon.to_moon != {} do append(&vars, [2]string{"NME_MOON", "off" if w.moon_off else "on"})
+	append(&vars, [2]string{"NME_SHOT", fmt.tprintf("%s-repro.png", name)})
+	when ODIN_OS == .Windows {
+		fmt.sbprintln(&b, "draw it again (PowerShell):")
+		fmt.sbprintf(&b, "cd \"%s\"; ", cwd)
+		for v in vars do fmt.sbprintf(&b, "$env:%s=\"%s\"; ", v[0], v[1])
+	} else {
+		fmt.sbprintln(&b, "draw it again:")
+		fmt.sbprintf(&b, "cd '%s' && ", cwd)
+		for v in vars do fmt.sbprintf(&b, "%s='%s' ", v[0], v[1])
+	}
+	fmt.sbprintln(&b, "odin run src/demos/town")
 	fmt.sbprintln(&b, "(leave out NME_SHOT to look around from there; the clock stays held)")
 	text := strings.to_string(b)
 	if err := os.write_entire_file(fmt.tprintf("%s.txt", name), transmute([]byte)text); err != nil do ok = false

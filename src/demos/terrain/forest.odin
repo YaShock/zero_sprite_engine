@@ -1,6 +1,6 @@
 // FOREST.md, stage 1: where may a forest of single trees turn into a raised layer of the land? Plain cone trees at a real forest's
-// density, by one rule asked on the card (shaders/terrain/forest.slang); nothing of them is kept but the layer's points.
-//   run_terrain.bat forest: the mouse looks, W A S D, Shift fast, F walk or fly, G a flight by itself (50 m/s), V the next view
+// density, by one rule asked on the card (src/world/shaders/terrain/forest.slang); nothing of them is kept but the layer's points.
+//   NME_T=forest odin run src/demos/terrain: the mouse looks, W A S D, Shift fast, F walk or fly, G a flight by itself (50 m/s), V the next view
 //   1 .. 5 the change begins at 200, 300, 500, 800, 1,200 m   B how wide it is   L trees and layer, trees alone, layer alone
 //   C the layer sharp (each pixel finds its crown by the rule) or soft (by its points)
 //   E trees at a forest's edges stay longer   X the layer in colours   H air   F12 a picture into debug/terrain   Esc

@@ -76,6 +76,12 @@ made: struct {
 	slanted:         bool,
 }
 
+// Blender's AgX with a look (contrast, white point; 1 and 1 for AgX Base), as the engine bakes
+// and caches it (zse.agx_table_data): 57³ nodes of r, g, b, red fastest
+agx_table :: proc(contrast, white: f64) -> []f32 {
+	return zse.agx_table_data({contrast, white})
+}
+
 check :: proc(r: vk.Result, what: string, loc := #caller_location) {
 	if r != .SUCCESS {
 		fmt.panicf("%s failed: %v", what, r, loc = loc)

@@ -33,7 +33,7 @@ placed :: proc(v: [3]f32, cs, sn: f32) -> [3]f32 {return {
 		-sn * v.x + cs * v.z,
 	}}
 
-// far.exe kind(full, whole) samples(a pixel: n x n) first count pairs(0: one after another; n: two frames every n)
+// odin run src/tools/world_far -- kind(full, whole) samples(a pixel: n x n) first count pairs(0: one after another; n: two frames every n)
 main :: proc() {
 	num :: proc(i: int) -> int {return strconv.parse_int(os.args[i]) or_else 0}
 	kind, SS, first, count, pairs := os.args[1], num(2), num(3), num(4), num(5)

@@ -16,7 +16,7 @@ usage :: proc() -> (u: Usage) {
 	if len(os.args) > 0 do if info, err := os.stat(os.args[0], context.temp_allocator); err == nil do u.program = int(info.size)
 	u.program += disk_size(cache_path("shaders"))
 	u.made = disk_size(cache_path("sky")) + disk_size(store_dir())
-	u.data = disk_size("src/world/data") + disk_size("scenes")
+	u.data = disk_size("scenes")
 	return
 }
 

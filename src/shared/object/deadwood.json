@@ -1,5 +1,5 @@
 {
-	"about": "Dead wood on a forest's floor: a fallen trunk (the first), heaps of dry branches (the others). Grown by shared/gen/undergrowth.odin. Lengths in m, colours linear",
+	"about": "Dead wood on a forest's floor: a fallen trunk (the first), heaps of dry branches (the others). Grown by src/shared/gen/undergrowth.odin. Lengths in m, colours linear",
 	"seed": 81,
 	"differing": 3,
 	"tall": [1.0, 1.0],

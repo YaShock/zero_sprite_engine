@@ -1,5 +1,5 @@
 {
-	"about": "Meadow grass: blades by rule (nme/shaders/lib/grass.slang), nothing stored. Lengths in m, colours linear. Shown by nme/run_wood.bat meadow, which takes it anew on every save",
+	"about": "Meadow grass: blades by rule (src/world/shaders/lib/grass.slang), nothing stored. Lengths in m, colours linear. Shown by NME_W_TREE=meadow odin run src/demos/wood, which takes it anew on every save",
 	"blade": {"tall": [0.14, 0.4], "wide": 0.0075, "lean": [0.15, 0.95]},
 	"place": {"step": 0.2, "blades": 26, "full_to": 3.5, "thins": 1.25},
 	"clump": {"size": 0.55, "height": 0.4, "together": 0.6, "colour": 0.3},

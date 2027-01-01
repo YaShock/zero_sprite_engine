@@ -1,5 +1,5 @@
 {
-	"about": "ZSE's basalt maze (play_rooms_b.bat, the user's map: its seed) as solids: shared/gen/basalt.odin, whose defaults are the rest. Lengths in metres.",
+	"about": "ZSE's basalt maze (the older ZSE's rooms_b map, the user's: its seed) as solids: src/shared/gen/basalt.odin, whose defaults are the rest. Lengths in metres.",
 	"seed": 1796669537623522500,
 	"nodes": 8,
 	"plazas": 3,

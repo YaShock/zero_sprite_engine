@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:math"
 import "core:os"
 import "core:strconv"
+import "core:strings"
 import eng "gpu"
 
 // The eye's picture after exposure (2026-12-15, nme/LIGHT_CURVE.md, the design case): AgX Base
@@ -12,12 +13,12 @@ import eng "gpu"
 // display's (night: brightness, contrast, colour as measured; by day close to identity).
 //
 // AgX: Sobotka's picture formation as Blender ships it (its OCIO config's view "AgX", = "AgX Base
-// Rec.1886" on the sRGB display; tools/bake_agx.py): linear Rec.709 to Linear FilmLight E-Gamut,
-// log2 over -12.47393 to +12.5260688, Blender's AgX_Base_sRGB.cube (57^3, tetrahedral; the file
-// data/agx_base.bin), its Rec.1886 code values to display-linear (^2.4). Checked against Blender's
-// own output of a Cycles render: within half an 8-bit level (2026-12-15). The "minimal AgX" fit
-// (three.js, Godot) used first was 8-10 levels brighter: it is the older AgX and decodes with 2.2.
-// eye_apply.slang reads the same LUT.
+// Rec.1886" on the sRGB display): linear Rec.709 to Linear FilmLight E-Gamut, log2 over -12.47393
+// to +12.5260688, Blender's AgX_Base_sRGB.cube (57^3, tetrahedral; computed from its formula by the
+// engine, src/engine/agx.odin, with this look), its Rec.1886 code values to display-linear (^2.4).
+// Checked against Blender's own output of a Cycles render: within half an 8-bit level
+// (2026-12-15). The "minimal AgX" fit (three.js, Godot) used first was 8-10 levels brighter: it is
+// the older AgX and decodes with 2.2. eye_apply.slang reads the same LUT.
 //
 // W&M (ACM TOG 33(4), sec. 4.1.1): one tone curve T (log10 cd/m² of the source, log10 cd/m² on the
 // display) minimising (G - Gt(l) - T'(l) G + Gt_display(T(l)))² + τ (l - T(l))² (Kulikowski 1976's
@@ -48,10 +49,12 @@ display_white :: proc() -> (white, black: f32) {
 }
 
 AGX_LUT_N :: 57
-AGX_LUT_FILE :: "src/world/data/agx_base.bin"
-AGX_LOOK_DEFAULT :: "c125_w1.2" // the user, 2026-12-15: AgX with contrast 1.25 and the white point 1.2 (tools/bake_agx_look.py contrast=1.25 white=1.2: the stops above mid grey x1.2, the noon white card ~230); NME_AGX_LOOK=c125: without it
-// linear Rec.709 to Linear FilmLight E-Gamut (rows; tools/bake_agx.py: the config's XYZ to E-Gamut
-// times Rec.709 to XYZ)
+// The user, 2026-12-15: AgX with contrast 1.25 and the white point 1.2 (the stops above mid grey
+// x1.2, the noon white card ~230). NME_AGX_LOOK names another: base (AgX Base, as NME_EYE=agx, the
+// Cycles check, Blender's own view, has it), c<contrast x 100>, with _w<white point> (c125: contrast
+// 1.25 without the white point; c120 is Blender's "AgX - Medium High Contrast")
+AGX_LOOK_DEFAULT :: "c125_w1.2"
+// linear Rec.709 to Linear FilmLight E-Gamut (rows; the config's XYZ to E-Gamut times Rec.709 to XYZ)
 AGX_IN :: matrix[3, 3]f32{
 	0.559371130, 0.304783259, 0.135845563,
 	0.076220705, 0.787971829, 0.135807478,
@@ -61,21 +64,30 @@ agx_lut: []f32 // r, g, b a node, red fastest (the .cube's order)
 
 agx_lut_load :: proc() -> []f32 {
 	if agx_lut != nil do return agx_lut
-	// 2026-12-15: NME_AGX_LOOK=punchy|mhc: Blender's AgX look ("AgX - Punchy", "AgX - Medium High
-	// Contrast") baked into the same LUT (tools/bake_agx_look.py: data/agx_<look>.bin)
-	// Default (the user, 2026-12-15): contrast 1.25 (data/agx_c125.bin, Blender's contrast step);
-	// NME_AGX_LOOK=base: Blender's AgX Base, as NME_EYE=agx (the Cycles check, Blender's own view) has it
 	look := eng.env("NME_AGX_LOOK")
 	if look == "" do look = "base" if eng.env("NME_EYE") == "agx" else AGX_LOOK_DEFAULT
-	file := fmt.tprintf("src/world/data/agx_%s.bin", look)
-	data, err := os.read_entire_file(file, context.allocator)
-	if err != nil || len(data) != AGX_LUT_N * AGX_LUT_N * AGX_LUT_N * 12 {
-		fmt.eprintfln("eye: cannot read %s (tools/bake_agx.py, bake_agx_look.py make it)", file)
+	contrast, white, ok := agx_look_parse(look)
+	if !ok {
+		fmt.eprintfln(
+			"eye: NME_AGX_LOOK=%s is not base, c<contrast x 100> or c<contrast x 100>_w<white point>",
+			look,
+		)
 		os.exit(1)
 	}
-	fmt.printfln("eye: AgX %s", file)
-	agx_lut = ([^]f32)(raw_data(data))[:len(data) / 4]
+	fmt.printfln("eye: AgX contrast %g, white point %g", contrast, white)
+	agx_lut = eng.agx_table(contrast, white)
 	return agx_lut
+}
+
+// NME_AGX_LOOK's names: base, c125 (contrast 1.25), c125_w1.2 (and the white point 1.2)
+agx_look_parse :: proc(name: string) -> (contrast, white: f64, ok: bool) {
+	if name == "base" do return 1, 1, true
+	if !strings.has_prefix(name, "c") do return
+	c, _, w := strings.partition(name[1:], "_w")
+	percent := strconv.parse_f64(c) or_return
+	white = 1
+	if w != "" do white = strconv.parse_f64(w) or_return
+	return percent / 100, white, percent > 0 && white > 0
 }
 
 // Blender's AgX Base: scene-referred linear Rec.709 (mid grey 0.18) to display-linear Rec.709

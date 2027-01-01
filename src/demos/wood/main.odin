@@ -1,8 +1,8 @@
 // FOREST.md, stage 2: a small pine wood, 30 x 30 m, close up, to judge the tree before anything is built on it, and what its twigs cost.
-// The tree is ../shared/object/pine.json, grown by ../shared/gen/pine.odin; saved, it grows anew.
-//   run_wood.bat: the mouse looks, W A S D, Shift fast, F walk or fly, V the next view, T the sun's height, B the wood's size
+// The tree is src/shared/object/pine.json, grown by src/shared/gen/pine.odin; saved, it grows anew.
+//   odin run src/demos/wood (NME_W_TREE=under|birch|meadow|field|soft): the mouse looks, W A S D, Shift fast, F walk or fly, V the next view, T the sun's height, B the wood's size
 //   1 twigs by formula, 2 twigs from the engine's picture of them   F12 a picture into debug/wood   Esc
-//   NME_W=test: the views both ways: pictures into build/wood, then what each costs
+//   NME_W=test: the views both ways: pictures into debug/wood, then what each costs
 package main
 
 import gen "../../shared/gen"

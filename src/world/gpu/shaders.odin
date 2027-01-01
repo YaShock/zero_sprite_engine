@@ -39,7 +39,7 @@ Shader_Rule :: struct {
 
 @(private)
 SHADER_RULES := [?]Shader_Rule {
-	// build.bat: the forest's and the meadow's
+	// the forest's and the meadow's (town, terrain)
 	{"forest_trunks", "forest/forest_limbs.slang", {"TRUNK"}},
 	{"shade_crowns", "forest/shade_draw.slang", nil},
 	{"shade_trunks", "forest/shade_draw.slang", {"TRUNK"}},
@@ -50,7 +50,7 @@ SHADER_RULES := [?]Shader_Rule {
 	{"grass_mean", "wood/map_mean.slang", {"HILLS"}},
 	{"grass_see", "wood/tile_draw.slang", {"HILLS", "PARTS=2"}},
 	{"grass_place", "forest/grass_pick.slang", {"PLACES"}},
-	// run_terrain.bat
+	// terrain's tests (NME_T)
 	{"terrain_march_a", "terrain/march.slang", {"LID"}},
 	{"terrain_march_b", "terrain/march.slang", nil},
 	{"terrain_count_a", "terrain/march.slang", {"LID", "COUNT"}},
@@ -64,7 +64,7 @@ SHADER_RULES := [?]Shader_Rule {
 	{"terrain_far_mask", "terrain/live_far_check.slang", {"MASK"}},
 	{"terrain_far_check", "terrain/live_far_check.slang", nil},
 	{"terrain_forest_grid", "terrain/live_grid.slang", {"FOREST"}},
-	// run_wood.bat
+	// wood's
 	{"wood_trunks", "wood/limbs.slang", {"TRUNK"}},
 	{"wood_grass1", "wood/grass.slang", {"PARTS=1"}},
 	{"wood_grass2", "wood/grass.slang", {"PARTS=2"}},

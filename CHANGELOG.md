@@ -10,7 +10,56 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Describe the 3D world renderer in the architecture document
+## Compute Blender's AgX from its formula; drop NME's Windows leftovers
+
+Step 7 of "Merging NME" in `docs/3D_TRANSITION.md`: platform clean-up.
+
+- AgX: `src/engine/agx.odin` computes the 57³ tables of Blender's AgX that came with NME as files (`src/world/data/agx_base.bin`, `agx_c125_w1.2.bin`, 2.2 MB each, now gone), from the generator of Blender's `AgX_Base_sRGB.cube` (Eary Chow's AgX_LUT_Gen: guard rails, inset and outset from rotated Rec.2020 primaries, log2, Jed Smith's sigmoid, the hue mix) and, for a look, Blender's OCIO config ("AgX Log" with its 37³ guard rail table, the contrast round the pivot, the white point on the E-Gamut stops). Against the old files on every node: AgX Base within 2e-5 (mean 2e-8), contrast 1.25 and white 1.2 within 1.2e-4 (mean 1.4e-6); it needs the generator's earlier luminance weights, with which Blender's cube was made. `agx_table_data` bakes a table on up to 8 threads (about 50 ms, 30 ms optimized) and caches it in the user's cache directory (`zero_sprite_engine/agx`, named by a hash of `agx.odin`'s source and the look), read in under 2 ms after. The engine's tone map and the world's eye (`gpu.agx_table`) take it from there; `NME_AGX_LOOK` takes any `c<contrast×100>[_w<white>]` or `base`.
+- Windows: town's F12 debug shot writes its repro command for the shell, ending in `odin run src/demos/town` (PowerShell on Windows); comments and the recipes' `about` texts give `odin run` commands and this repository's paths in place of NME's `.bat` scripts, `.exe` files and folders.
+- The Python generators (scenes, the shapeshifter block house) stay in NME: their JSON is here and is the source now (`CLAUDE.md`, `docs/world/README.md`).
+- Frames: Light Room's (`ZSE_SHOT=6`, autoplay, fixed step) and town's street (`NME_SHOT`) differ from the previous build's by one 8-bit level in about 6,000 of 1.44 million pixels (the tables' last digits), beyond that no more than two runs of one build differ (Light Room's 10+ level pixels: 593 between two new runs, 60 between an old and a new one). Every demo, tool and the editor type-check, also for Windows; `editor --check` passes.
+- Performance: no demo's frame work changed. Startup: Light Room's first new run baked the table (247 ms against 195 and 203 ms old), the second read it from the cache (197 ms). GPU: Light Room 4.31 and 3.71 ms new against 3.61 and 3.61 old and town 3.60 and 3.00 against 2.63 and 2.73, but per look the same share slower across every pass, as the GPU's clock; Light Room's looks match within 0.04 ms in the second new run and in an extra pair (new 4.03, old 3.84 ms in total, each look within 5%). Town came out slower in three new runs in a row, so four more town runs tested it, the new code also from a worktree beside the old: 3.00 (new), 3.89 (old), 5.34 (new), 4.44 ms (new), the clock falling over the session by up to 1.8×, an old run slower than a new one.
+
+Measured alternately with 575962a in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 79.8 | 11.87 / 17.57 / 28.26 | 3 | 0.97 | 96% | 35 | 0 (36 from manifest in 6 ms) |
+| Tower defense | 59.5 | 16.75 / 18.66 / 27.67 | 0 | 0.38 | 86% | 48 | 0 (42 from manifest in 8–9 ms) |
+| Galcon | 59.4 | 16.74 / 20.31 / 32.35 | 0 | 0.99 | 87% | 34 | 0 (29 from manifest in 4 ms) |
+| AlgoGame | 54.0 | 17.73 / 26.49 / 38.05 | 4 | 2.04 | 96% | 59 | 0 (24 from manifest in 4 ms) |
+| Light Room | 40.0 | 24.22 / 34.78 / 40.99 | 0 | 4.01 | 98% | 222 | 0 (37 from manifest in 17–19 ms) |
+| Town | 57.5 | 16.18 / 26.94 / 36.84 | 7 | 3.30 | 146% | 5317 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.51 ms, `brick_look` 0.38 ms; Tower defense: `terrain_look` 0.10 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.71 ms, `planet_look` 0.24 ms; AlgoGame: `unless_hidden` 0.42 ms, `light_splats_look` 0.39 ms, `jelly_look` 0.37 ms; Light Room: `surface_buffer_look` 0.90 ms, `room_look` 0.58 ms, `object_gbuffer_look` 0.51 ms; Town: `land` 0.86 ms, `scene_shade_land` 0.53 ms, `upscale_blend` 0.30 ms.
+
+Stress test, the average of two runs (step7-old-1, step7-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 11.3 | 20.6 (21.2) | 24.6 (27.5) |
+| 2. animated | 800 | 11.5 | 23.7 (23.8) | 28.7 (28.9) |
+| 3. movers and lights | 1,160 | 7.2 | 26.8 (26.4) | 30.5 (30.4) |
+| 4. spawn churn | 1,160 | 0 | 26.0 (26.6) | 32.5 (32.7) |
+| 5. double load | 1,860 | 17.1 | 28.2 (28.3) | 35.0 (35.8) |
+
+Over the whole run: draw calls per frame 604 → 603 on Vulkan; GPU 2.63 → 2.59 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 80.7 → 79.8 (-1%) | 0.95 → 0.97 (+2%) | 0.124 → 0.128 (+3%) | 0.183 → 0.199 (+8%) | 11.27 → 11.39 (+1%) | 32 → 35 (+9%) |
+| Tower defense | 59.4 → 59.5 | 0.47 → 0.38 (-19%) | 0.049 → 0.050 (+2%) | 0.275 → 0.258 (-6%) | 13.76 → 13.76 | 44 → 48 (+9%) |
+| Galcon | 59.3 → 59.4 | 1.02 → 0.99 (-2%) | 0.136 → 0.137 (+1%) | 0.352 → 0.330 (-6%) | 14.00 → 13.81 (-1%) | 35 → 34 (-5%) |
+| Stress test | 39.5 → 39.9 (+1%) | 2.63 → 2.59 (-1%) | 0.317 → 0.310 (-2%) | 1.771 → 1.724 (-3%) | 22.45 → 22.29 (-1%) | 74 → 66 (-11%) |
+| AlgoGame | 55.0 → 54.0 (-2%) | 2.06 → 2.04 (-1%) | 1.892 → 1.901 | 0.760 → 0.780 (+3%) | 14.58 → 14.88 (+2%) | 61 → 59 (-3%) |
+| Light Room | 41.4 → 40.0 (-3%) | 3.61 → 4.01 (+11%) | 0.645 → 0.643 | 0.545 → 0.575 (+5%) | 22.26 → 23.11 (+4%) | 199 → 222 (+11%) |
+| Town | 59.7 → 57.5 (-4%) | 2.68 → 3.30 (+23%) | 0.854 → 0.815 (-5%) | 0.156 → 0.172 (+11%) | 15.44 → 16.11 (+4%) | 5403 → 5317 (-2%) |
+
+## 575962a — Describe the 3D world renderer in the architecture document
 
 Step 6 of "Merging NME" in `docs/3D_TRANSITION.md`: the docs.
 

@@ -1,4 +1,4 @@
-// The surface preview: one surface of the shared procedural library (../shared/surface) on a flat
+// The surface preview: one surface of the shared procedural library (src/shared/surface) on a flat
 // ground under a scene file's sun and sky, through the shared shading model, to tune it before it
 // goes into a scene. It reads the surface's parameters (a JSON block, the same as a scene
 // material's) and redraws whenever that file is saved.
@@ -6,11 +6,11 @@
 // The frame is 2×2 panels, the camera looking across the sun's light (the relief shows most):
 //   top left: close (0.5 m up, looking down)    top right: walking (1.7 m, 22° down)
 //   bottom left: far (1.7 m, 5° down: to 100 m)  bottom right: walking, relief halved
-// Keys: 1..4 one panel alone, 0 the four; F12 saves the frame as build/preview/<n>.png.
+// Keys: 1..4 one panel alone, 0 the four; F12 saves the frame as debug/preview/<n>.png.
 //
-//   build.bat preview && build\preview.exe
-//   NME_SURFACE=<file>   the parameters (default ../shared/surface/setts.json)
-//   NME_SCENE=<file>     the sun, sky, tone mapper and base material (default ../courtyard/town_same.json)
+//   odin run src/tools/surface_preview
+//   NME_SURFACE=<file>   the parameters (default src/shared/surface/setts.json)
+//   NME_SCENE=<file>     the sun, sky, tone mapper and base material (default scenes/town_same.json)
 //   NME_MATERIAL=<name>  the scene's material the surface sits on (default: the ground's)
 //   NME_PANEL=1..4       start with one panel alone
 //   NME_SHOT=<png>       save after NME_SHOT_FRAMES frames (default 30) and quit

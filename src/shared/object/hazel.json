@@ -1,5 +1,5 @@
 {
-	"about": "Hazel, a bush at a wood's edge and in its gaps: several stems from one foot, broad leaves. Grown by shared/gen/undergrowth.odin. Lengths in m, angles in degrees, colours linear. Shown by nme/run_wood.bat under, which grows it anew on every save",
+	"about": "Hazel, a bush at a wood's edge and in its gaps: several stems from one foot, broad leaves. Grown by src/shared/gen/undergrowth.odin. Lengths in m, angles in degrees, colours linear. Shown by NME_W_TREE=under odin run src/demos/wood, which grows it anew on every save",
 	"seed": 41,
 	"differing": 4,
 	"tall": [1.6, 2.8],

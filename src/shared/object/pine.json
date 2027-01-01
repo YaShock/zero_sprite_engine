@@ -1,5 +1,5 @@
 {
-	"about": "A Scots pine as it grows in a wood: a tall bare trunk, a crown on its upper half, needles in tufts at the shoots' ends. Lengths in m, angles in degrees, colours linear. Shown by nme/run_wood.bat, which grows it anew on every save",
+	"about": "A Scots pine as it grows in a wood: a tall bare trunk, a crown on its upper half, needles in tufts at the shoots' ends. Lengths in m, angles in degrees, colours linear. Shown by odin run src/demos/wood, which grows it anew on every save",
 	"seed": 7,
 	"differing": 8,
 	"tall": [13.0, 18.0],

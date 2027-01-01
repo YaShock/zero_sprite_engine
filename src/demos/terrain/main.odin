@@ -4,10 +4,10 @@
 //   C  the ground as triangles: C1 every stored point in the nearest ring, every second one further out (the one taken); C2 every
 //      second everywhere; C4 every fourth
 //
-//   run_terrain.bat                 build and time all (NME_T=time)
+//   odin run src/demos/terrain      build and time all (NME_T=time)
 //   NME_T=holes                     50 random views about each place, against the exact search
 //   NME_T=check                     against the slow exact search, at half size
-//   NME_T=shots                     a picture of each view and way in build/terrain
+//   NME_T=shots                     a picture of each view and way in debug/terrain
 //   NME_T=calm                      how much the picture flickers at a run, against a clean one of the same moment
 //   NME_T_VIEW=<name>  NME_T_WAY=<A, B, C1, C2, C4>  only these
 package main

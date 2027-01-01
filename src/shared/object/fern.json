@@ -1,5 +1,5 @@
 {
-	"about": "Bracken and wood fern under pines and birches: arching leaves from one foot. Grown by shared/gen/undergrowth.odin. Lengths in m, angles in degrees, colours linear. Shown by nme/run_wood.bat under, which grows it anew on every save",
+	"about": "Bracken and wood fern under pines and birches: arching leaves from one foot. Grown by src/shared/gen/undergrowth.odin. Lengths in m, angles in degrees, colours linear. Shown by NME_W_TREE=under odin run src/demos/wood, which grows it anew on every save",
 	"seed": 21,
 	"differing": 4,
 	"tall": [0.5, 0.75],

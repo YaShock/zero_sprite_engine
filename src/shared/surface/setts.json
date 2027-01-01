@@ -1,5 +1,5 @@
 {
-	"about": "Setts in rows (shared/surface/setts.glsl), old and worn (after Jeremy Estrellado's Substance cobblestones). Tuned in NME's preview (build.bat preview); a scene material takes this block as its \"surface\". Lengths in metres, slopes as rise over run, angles in degrees, albedo (the stones') and dirt_colour (optional; else the stones' \u00d7 joint_darkness) in sRGB.",
+	"about": "Setts in rows (src/shared/surface/setts.glsl), old and worn (after Jeremy Estrellado's Substance cobblestones). Tuned in the surface preview (odin run src/tools/surface_preview); a scene material takes this block as its \"surface\". Lengths in metres, slopes as rise over run, angles in degrees, albedo (the stones') and dirt_colour (optional; else the stones' \u00d7 joint_darkness) in sRGB.",
 	"pattern": "setts",
 	"albedo": [
 		0.31,

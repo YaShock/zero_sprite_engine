@@ -1,4 +1,4 @@
-// LARGE_TERRAIN.md, stage 1b: the ground that follows a walker and changes, live (run_terrain.bat walk) and checked (change).
+// LARGE_TERRAIN.md, stage 1b: the ground that follows a walker and changes, live (NME_T=walk) and checked (NME_T=change).
 //   the mouse looks, W A S D walk, Shift runs, F flies and back, the left button throws a meteor where you look, V a volcano grows
 //   there, Q an earthquake from there, R hills or broken rock, F12 a picture into debug/terrain, Esc ends
 package main

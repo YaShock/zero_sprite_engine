@@ -1,6 +1,6 @@
 // Cost follows size, stage 2: how many shapes each of a scene's objects would draw at each distance (scene/tree.odin).
 // No graphics card, no picture of the engine's.
-//   count.exe [scene.json] [object's name, part of it] [folder: pictures of the stand-ins against the full model]
+//   odin run src/tools/world_count -- [scene.json] [object's name, part of it] [folder: pictures of the stand-ins against the full model]
 package main
 
 import sh "../../shared/shape"

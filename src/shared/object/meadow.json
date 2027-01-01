@@ -1,5 +1,5 @@
 {
-	"about": "A meadow for any angle and height (nme/shaders/lib/meadow.slang): clumps first, every blade out of them. Lengths in m, colours linear. Shown by nme/run_wood.bat field, which takes it anew on every save",
+	"about": "A meadow for any angle and height (src/world/shaders/lib/meadow.slang): clumps first, every blade out of them. Lengths in m, colours linear. Shown by NME_W_TREE=field odin run src/demos/wood, which takes it anew on every save",
 	"clump": {"apart": 0.4, "half_across": [0.18, 0.42], "share": 0.95},
 	"tall": {"clump": [0.22, 0.48], "between": 0.17, "differs": 0.35},
 	"blade": {"wide": 0.0085, "in_a_cell": 47, "cell": 0.2, "curved_to": 7.0},

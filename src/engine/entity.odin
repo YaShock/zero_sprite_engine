@@ -2,7 +2,6 @@ package engine
 
 import "core:fmt"
 import "core:math"
-import "core:mem"
 import "core:slice"
 import "core:strings"
 import "vfx"
@@ -283,13 +282,9 @@ set_layer_tone_map :: proc(z_index: int, exposure: f32 = 1) {
 	gfx_set_screen_float(true)
 }
 
-// The AgX curve's table (the 3D world's, src/world/data: Blender's AgX Base with the world's
-// look, contrast 1.25 and white 1.2; 57³ nodes of r, g, b, red fastest), as a float texture
-// of 57 × 57 nodes a row (agx_table); in the binary, so that it needs no file at runtime
-@(private)
-AGX_TABLE := #load("../world/data/agx_c125_w1.2.bin")
-AGX_NODES :: 57
-
+// The AgX curve's table (agx_table_data: Blender's AgX Base with the 3D world's look, contrast 1.25
+// and white 1.2; 57³ nodes of r, g, b, red fastest), as a float texture of 57 × 57 nodes a row,
+// computed the first time a tone map draws
 @(private)
 agx_texture: Texture
 
@@ -299,9 +294,7 @@ agx_table :: proc() -> Texture {
 		return agx_texture
 	}
 	N :: AGX_NODES
-	assert(len(AGX_TABLE) == N * N * N * 12, "tone map: the AgX table has the wrong size")
-	rgb := make([]f32, N * N * N * 3, context.temp_allocator) // aligned for f32
-	mem.copy(raw_data(rgb), raw_data(AGX_TABLE), len(AGX_TABLE))
+	rgb := agx_table_data(AGX_DEFAULT, context.temp_allocator)
 	rgba := make([]f32, N * N * N * 4, context.temp_allocator)
 	for i in 0 ..< N * N * N {
 		rgba[i * 4 + 0], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] =

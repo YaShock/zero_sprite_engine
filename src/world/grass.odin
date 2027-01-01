@@ -1,5 +1,5 @@
 // The meadow on a forest's open ground (GRASS.md): one map of a piece of it, 6.4 m across, that every pixel follows its own ray down into (shaders/lib/meadow_map.slang,
-// in scene_shade), and real blades near the eye. The same grass as the preview's (run_wood.bat soft): the same shaders, the same recipe (../shared/object/meadow_soft.json)
+// in scene_shade), and real blades near the eye. The same grass as the wood's (NME_W_TREE=soft): the same shaders, the same recipe (src/shared/object/meadow_soft.json)
 package world
 
 import "../shared/gen"

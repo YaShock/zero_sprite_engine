@@ -1,5 +1,5 @@
 {
-	"about": "A silver birch as it grows among pines: a slender white trunk, dark at its foot, branches that rise and hang over at their ends, small leaves. Grown by the pine's own generator (shared/gen/pine.odin): leaves instead of needles where `leaf` is given. Lengths in m, angles in degrees, colours linear. Shown by nme/run_wood.bat birch, which grows it anew on every save",
+	"about": "A silver birch as it grows among pines: a slender white trunk, dark at its foot, branches that rise and hang over at their ends, small leaves. Grown by the pine's own generator (src/shared/gen/pine.odin): leaves instead of needles where `leaf` is given. Lengths in m, angles in degrees, colours linear. Shown by NME_W_TREE=birch odin run src/demos/wood, which grows it anew on every save",
 	"seed": 11,
 	"differing": 8,
 	"tall": [13.0, 18.0],

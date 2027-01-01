@@ -1,5 +1,5 @@
 {
-	"about": "The combined meadow (nme/shaders/lib/meadow.slang): the long arching blades, one calm green and soft light of the first grass (grass.json) on gentle swells instead of tufts. Lengths in m, colours linear. Shown by nme/run_wood.bat soft, which takes it anew on every save",
+	"about": "The combined meadow (src/world/shaders/lib/meadow.slang): the long arching blades, one calm green and soft light of the first grass (grass.json) on gentle swells instead of tufts. Lengths in m, colours linear. Shown by NME_W_TREE=soft odin run src/demos/wood, which takes it anew on every save",
 	"clump": {"apart": 0.6, "half_across": [0.32, 0.62], "share": 0.8},
 	"tall": {"clump": [0.3, 0.42], "between": 0.24, "differs": 0.45},
 	"blade": {"wide": 0.0075, "in_a_cell": 42, "cell": 0.2, "curved_to": 7.0},
