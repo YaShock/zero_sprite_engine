@@ -1,6 +1,6 @@
 # NME — No Mesh Engine (concept)
 
-> NME's design document, kept as written, with its measurements and history; paths are NME's (`docs/world/README.md`, "Now"). How the world renderer works now: section 6 of [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
+> NME's design document, kept as written, with its measurements and history; paths are NME's ([`README.md`](README.md), "Now"). How the world renderer works now: section 6 of [`docs/ARCHITECTURE.md`](../../ARCHITECTURE.md).
 
 *Pronounced "enemy": the enemy of mesh, raster and polygon engines.*
 

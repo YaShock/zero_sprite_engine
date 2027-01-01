@@ -10,7 +10,16 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Merge the duplicate settings into the engine's
+## Move NME's documents into the history
+
+Phase 5 of `docs/LAYOUT.md`, documents only.
+
+- **NME's documents are history** (`docs/history/nme/`, they were `docs/world/`): its designs and development log, kept as written. The courtyard's development log, which lay among the scene files as `assets/scenes/README.md`, is with them as `COURTYARD.md`.
+- **`docs/ARCHITECTURE.md`** lists the world's packages and what may import what, and no longer names files that are gone. Every file and procedure it cites was checked against the code.
+- **The plan has a phase 6:** the 126 settings still named `NME_*` get names after what reads them (`ZSE_WORLD_*`, `TOWN_*`, `WOOD_*`, `TERRAIN_*`, `PREVIEW_*`).
+- Performance: not measured, since only documents changed.
+
+## 8944e3c — Merge the duplicate settings into the engine's
 
 Phase 4 of `docs/LAYOUT.md`.
 

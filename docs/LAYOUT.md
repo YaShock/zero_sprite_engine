@@ -10,7 +10,9 @@ Phase 3 (`world/gpu` into the engine) is done, in five commits, and the package 
 
 Phase 4 (the duplicate settings) is done, decision 8 as recommended. The window's size, full screen, monitor and Vsync are the engine's settings for every game (`src/engine/settings.odin`: `ZSE_SIZE`, `ZSE_FULLSCREEN`, `ZSE_MONITOR`, `ZSE_VSYNC`), and so are a screenshot after a number of frames (`ZSE_SHOT_FRAMES`) and the pretended smaller GPU (`ZSE_CARD`). NME's names for them are gone, and so are those Light Room and AlgoGame had (`ROOM_SIZE`, `ALGO_VSYNC`, …). Two turned out not to be duplicates and have names of their own: `ZSE_WORLD_SHOT` (it was `NME_SHOT`) saves the world's picture at its own size and without text (the wood draws 2560×1440 whatever the window), not the screen, and `ZSE_WORLD_PROFILE_SECONDS` (`NME_PROFILE_SECONDS`) measures the scene as it is set up, while `ZSE_PROFILE_SECONDS` lets town play itself. The world's lights are made and moved with the engine's kind of names (`add_point_light`, `add_spot_light`, `move_light`, `set_light`, `remove_light`), in watts as before. Its camera stays the scene file's (a place, a direction and the file's view height), which the world hands to the engine as a `Camera3D` every frame.
 
-Phase 5 (the documents) is next.
+Phase 5 (the documents) is done, decision 9 as recommended: NME's documents are in `docs/history/nme/`, and with them the courtyard's development log, which was `assets/scenes/README.md`. `docs/ARCHITECTURE.md` describes the packages as they are and the order they import each other in.
+
+Phase 6 (renaming the remaining `NME_*` settings) is next, and the last.
 
 ## What is wrong now
 
@@ -150,8 +152,19 @@ Each phase is one commit, or a few, checked as every commit is: `odin check` for
 3. **Fold `world/gpu` into the engine.** Piece by piece: the compute and raster programs first (everything else uses them), then frames, then input, text, recording and sound, each merged with the engine's own and tested on its own. This is the one phase with real design work; it may be several commits.
 4. **Merge the duplicate settings**, and rename the rest as decided.
 5. **Documents.** `docs/world/` to `docs/history/nme/` (or wherever decided), `ARCHITECTURE.md` describing the new packages.
+6. **Rename the remaining `NME_*` settings**, so that no setting refers to NME (added after phase 4, in place of decision 8's "leave the world's own settings named `NME_*`"). 126 variables are left, none of them a duplicate. Each takes the prefix of what reads it, as `ROOM_*` and `ALGO_*` do:
 
-Phases 1 and 2 are mostly mechanical. Phase 3 is larger: `resources.odin` alone is 1,000 lines whose API the whole world uses.
+   | Read by | Variables | New prefix | Examples |
+   |---|---|---|---|
+   | the world (`src/engine/world`), also when a demo sets or reads it | 72 | `ZSE_WORLD_*` | `NME_GI` → `ZSE_WORLD_GI`, `NME_FOV` → `ZSE_WORLD_FOV`, `NME_UPSCALE` → `ZSE_WORLD_UPSCALE` |
+   | town | 29 | `TOWN_*` | `NME_SCENE` → `TOWN_SCENE`, `NME_VIEW` → `TOWN_VIEW`, `NME_WALK` → `TOWN_WALK` |
+   | wood | 13 | `WOOD_*` | `NME_W_TREE` → `WOOD_TREE`, `NME_W` → `WOOD_MODE` |
+   | terrain | 10 | `TERRAIN_*` | `NME_T_VIEW` → `TERRAIN_VIEW`, `NME_T` → `TERRAIN_MODE` |
+   | the surface preview | 2, and `NME_SCENE` and `NME_SURFACE`, which it shares | `PREVIEW_*` | `NME_PANEL` → `PREVIEW_PANEL`, `NME_SCENE` → `PREVIEW_SCENE` |
+
+   The old names stop working, as in phase 4. With them go the window titles ("NME town", "NME pine wood"), which also name the profiler's reports. `NME_SURFACE` means two things, one in the world and one in the preview, which get a name each, and so do other names that are unclear without their history (`NME_WM`, `NME_EYE`). What changes: the code, town's presets and debug shot, `CLAUDE.md`, the headers of the demos, and the recipes in `assets/` whose `about` text gives a command. Documents in `docs/history/nme/` keep the old names, with a table of old and new in its README.
+
+Phases 1, 2 and 6 are mostly mechanical. Phase 3 is larger: `resources.odin` alone is 1,000 lines whose API the whole world uses.
 
 ## Decisions to make
 
@@ -187,7 +200,7 @@ Each with the options and a recommendation.
    - Move to town (recommended for now): only town uses it.
    - Keep in the world as a reusable controller, for the next 3D game.
 
-8. **The `NME_*` settings.**
+8. **The `NME_*` settings.** Decided: the duplicates merged in phase 4, without the old names, and the rest renamed in phase 6.
    - Merge only the duplicates into their `ZSE_*` twins, and leave the world's own settings named `NME_*` (recommended): the least churn, and the name still says where a setting came from.
    - Rename all to `ZSE_WORLD_*` or `WORLD_*`: consistent, but 144 variables, town's presets, scripts and every document change.
    - Leave all as they are.

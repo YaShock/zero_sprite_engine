@@ -235,9 +235,9 @@ After phase 3, the engine would support small and medium SDF-based 3D games abou
 
 ## Merging NME
 
-> The paths in this section are those of the time of the merge. Since then the files have moved (`docs/LAYOUT.md`): `src/world` is `src/engine/world`, `src/shared` is split between `src/engine/surface`, `src/engine/world` and `assets/`, and `scenes/` is `assets/scenes/`.
+> The paths in this section are those of the time of the merge. Since then the files have moved (`docs/LAYOUT.md`): `src/world` is `src/engine/world`, `src/shared` is split between `src/engine/surface`, `src/engine/world` and `assets/`, `scenes/` is `assets/scenes/`, and `docs/world/` is `docs/history/nme/`.
 
-NME ("No Mesh Engine", `docs/world/CONCEPT.md`) is a sister engine that branched off a line of ZSE that isn't in this repository: the courtyard and town scenes, on Windows and OpenGL 3.3. It was rebuilt on Vulkan as a 3D-only, fully procedural engine and has gone much further in 3D than this repository: it is most of phase 4 above, and more. Instead of porting its features one at a time, its renderer is merged into this repository as the engine's 3D world renderer, and the two are then unified step by step.
+NME ("No Mesh Engine", `docs/history/nme/CONCEPT.md`) is a sister engine that branched off a line of ZSE that isn't in this repository: the courtyard and town scenes, on Windows and OpenGL 3.3. It was rebuilt on Vulkan as a 3D-only, fully procedural engine and has gone much further in 3D than this repository: it is most of phase 4 above, and more. Instead of porting its features one at a time, its renderer is merged into this repository as the engine's 3D world renderer, and the two are then unified step by step.
 
 ### What NME has
 
@@ -246,7 +246,7 @@ NME ("No Mesh Engine", `docs/world/CONCEPT.md`) is a sister engine that branched
 - **Shading:** a PBR model written once in GLSL (`src/shared/shade/shade.glsl`, imported by the Slang shaders), a physical sky and atmosphere (baked tables, cached), an eye model with AgX tone mapping.
 - **Lighting:** the sun's shadow map in tiles, point and spot lights with traced shadows, GI from surface cells, ambient occlusion.
 - **Materials and effects:** parametric surfaces (setts, stones, planks, glass…), rooms, fire, sparks, smoke, fog and mist, lens flare; an FSR-like temporal upscaler.
-- **Large worlds:** 16 km of terrain (heights as triangles in rings), forests, grass, the world streamed in pieces (`docs/world/LARGE_TERRAIN.md`, `FOREST.md`, `GRASS.md`, `WORLD_IN_PIECES.md`).
+- **Large worlds:** 16 km of terrain (heights as triangles in rings), forests, grass, the world streamed in pieces (`docs/history/nme/LARGE_TERRAIN.md`, `FOREST.md`, `GRASS.md`, `WORLD_IN_PIECES.md`).
 - **Game parts:** a walker, a gyrocopter, goblins, a maze, a portal, a breakable wall and its debris, CPU queries of the world, sound (miniaudio), films (ffmpeg), controllers.
 - About 30,000 lines of Odin, 12,000 of Slang and 2,600 of shared GLSL.
 

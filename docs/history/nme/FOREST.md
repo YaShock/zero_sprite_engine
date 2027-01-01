@@ -1,6 +1,6 @@
 # Forests: design and test plan
 
-> NME's design document, kept as written, with its measurements and history; paths are NME's (`docs/world/README.md`, "Now"). How the world renderer works now: section 6 of [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
+> NME's design document, kept as written, with its measurements and history; paths are NME's ([`README.md`](README.md), "Now"). How the world renderer works now: section 6 of [`docs/ARCHITECTURE.md`](../../ARCHITECTURE.md).
 
 Status (2026-12-28): **stage 1 built (`run_terrain.bat forest`; section 7.1), stage 2 built (`run_wood.bat`; section 7.2), its look approved by the user (2026-12-28), stage 3 built (`run_town.bat hills forest`; section 7.3): near, middle and far in the engine, stage 4 built (section 7.4): the trees' shadows; seen in motion by the user, "it looks good" (2026-12-28). Stage 5 begun (section 7.5): wind built, the birch approved by the user and mixed into the forest; undergrowth approved by the user (2026-12-28) and planted in the engine, bushes and young trees at the edges; open: the cost (3.6 to 4.6 ms in and beside the wood, 3 planned), edges further than about 150 m still bare trunks.** Part of E7 step 7 (CONCEPT.md §7.2), on the ground of LARGE_TERRAIN.md. The user: "a very large and difficult one, let's take a cautious
 and forward looking approach."
