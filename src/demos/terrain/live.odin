@@ -13,7 +13,6 @@ import "core:os"
 import "core:slice"
 import "core:thread"
 import "core:time"
-import "vendor:glfw"
 import vk "vendor:vulkan"
 
 Live_Push :: struct {
@@ -42,7 +41,7 @@ Live :: struct {
 	tiles, house_buffer, sums, counts:          eng.Buffer,
 	found, exact, depth, frame:                 eng.Image,
 	grid, house_pass, shade, exact_pass, check: eng.GpuProgram,
-	text:                                       gpu.Text,
+	text:                                       eng.TextGrid,
 	n_tiles:                                    int,
 	samples:                                    int,
 	far:                                        Far,
@@ -90,7 +89,7 @@ live_main :: proc(mode: string) {
 	a.house_buffer = eng.buffer_create(HOUSES * 32, {.STORAGE_BUFFER, .TRANSFER_DST})
 	a.sums = eng.buffer_create(int(a.size.x * a.size.y) * 16, {.STORAGE_BUFFER})
 	a.counts = eng.buffer_create(64, {.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST})
-	a.text = gpu.text_create(g, &a.frame, rows = 4)
+	a.text = eng.add_text_grid(gpu.TEXT_LAYER, rows = 4)
 	stand := views()[3].eye // the foot of the mountain
 	look := views()[3].forward
 	if mode == "sea" || mode == "reach" {
@@ -384,13 +383,13 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 	worst, shown: f64
 	since := time.tick_now()
 	auto, n := gpu.env("NME_T_AUTO") != "", 0 // the keys pressed by itself, two pictures, the end
-	gpu.mouse_capture(g, true)
+	eng.capture_mouse(true)
 	for gpu.frame_begin(g, &a.frame) {
 		dt := f32(time.duration_seconds(time.tick_since(last)))
 		last = time.tick_now()
 		worst = max(worst, f64(dt) * 1000)
 		dt = min(dt, 0.05)
-		m := gpu.mouse_moved(g)
+		m := eng.mouse_moved()
 		yaw += m.x * 0.06
 		pitch = clamp(pitch - m.y * 0.06, -89, 89)
 		y, q := math.to_radians(yaw), math.to_radians(pitch)
@@ -398,11 +397,11 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 		right := [3]f32{math.cos(y), 0, math.sin(y)}
 		ahead := f if fly else [3]f32{math.sin(y), 0, -math.cos(y)}
 		move: [3]f32
-		if gpu.key_down(g, glfw.KEY_W) do move += ahead
-		if gpu.key_down(g, glfw.KEY_S) do move -= ahead
-		if gpu.key_down(g, glfw.KEY_D) do move += right
-		if gpu.key_down(g, glfw.KEY_A) do move -= right
-		fast := gpu.key_down(g, glfw.KEY_LEFT_SHIFT)
+		if eng.key_down(.W) do move += ahead
+		if eng.key_down(.S) do move -= ahead
+		if eng.key_down(.D) do move += right
+		if eng.key_down(.A) do move -= right
+		fast := eng.key_down(.LEFT_SHIFT)
 		speed := (f32(100) if fast else 25) if fly else (f32(6) if fast else 3)
 		if move != {} do eye += linalg.normalize(move) * speed * dt
 		eye.x, eye.z = clamp(eye.x, -12000, 12000), clamp(eye.z, -12000, 12000)
@@ -412,23 +411,23 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 			eye += linalg.normalize([3]f32{look.x, 0, look.z}) * 6 * dt
 			if n > 760 do break
 		}
-		if gpu.key_pressed(g, glfw.KEY_F) do fly = !fly
-		if gpu.mouse_pressed(g, glfw.MOUSE_BUTTON_LEFT) || auto && n % 100 == 50 do if p, met := land_hit(l, eye, f); met {
+		if eng.key_pressed(.F) do fly = !fly
+		if eng.mouse_pressed(.LEFT) || auto && n % 100 == 50 do if p, met := land_hit(l, eye, f); met {
 			r := clamp(linalg.length(p - eye) * 0.12, 4, 60)
 			crater_at(l, {p.x, p.z}, r)
 			eng.writes_begin()
 			things_hit(g, &a.things, {p.x, p.z}, 1.3 * r)
 			eng.writes_end()
 		}
-		if (gpu.key_pressed(g, glfw.KEY_V) || auto && n % 400 == 120) && !l.growing do if p, met := land_hit(l, eye, f); met do volcano_at(l, {p.x, p.z})
-		if gpu.key_pressed(g, glfw.KEY_Q) || auto && n % 400 == 200 do if p, met := land_hit(l, eye, f); met do quake_from(l, {p.x, p.z})
-		if gpu.key_pressed(g, glfw.KEY_C) do a.far.on = !a.far.on
-		if gpu.key_pressed(g, glfw.KEY_X) do a.far.tint = !a.far.tint
-		if gpu.key_pressed(g, glfw.KEY_H) do a.haze = 3 if a.haze == 1 else 0.3 if a.haze == 3 else 1
-		if gpu.key_pressed(g, glfw.KEY_L) do a.reach_most = 45000 if a.reach_most == 0 else 30000 if a.reach_most == 45000 else 20000 if a.reach_most == 30000 else 0
-		if gpu.key_pressed(g, glfw.KEY_T) do a.with_things = !a.with_things
-		if gpu.key_pressed(g, glfw.KEY_C) || gpu.key_pressed(g, glfw.KEY_T) do far_forget(&a.far)
-		if gpu.key_pressed(g, glfw.KEY_R) || auto && n == 380 {
+		if (eng.key_pressed(.V) || auto && n % 400 == 120) && !l.growing do if p, met := land_hit(l, eye, f); met do volcano_at(l, {p.x, p.z})
+		if eng.key_pressed(.Q) || auto && n % 400 == 200 do if p, met := land_hit(l, eye, f); met do quake_from(l, {p.x, p.z})
+		if eng.key_pressed(.C) do a.far.on = !a.far.on
+		if eng.key_pressed(.X) do a.far.tint = !a.far.tint
+		if eng.key_pressed(.H) do a.haze = 3 if a.haze == 1 else 0.3 if a.haze == 3 else 1
+		if eng.key_pressed(.L) do a.reach_most = 45000 if a.reach_most == 0 else 30000 if a.reach_most == 45000 else 20000 if a.reach_most == 30000 else 0
+		if eng.key_pressed(.T) do a.with_things = !a.with_things
+		if eng.key_pressed(.C) || eng.key_pressed(.T) do far_forget(&a.far)
+		if eng.key_pressed(.R) || auto && n == 380 {
 			// hills, broken rock, the coast
 			if sea_world do sea_world = false
 			else if rough_world do rough_world, sea_world = false, true
@@ -448,7 +447,7 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 		eye.y = max(eye.y, ground) if fly else ground
 		live_draw(a, {"", eye, f}, true, true)
 		if time.duration_seconds(time.tick_since(since)) > 1 do shown, worst, since = worst, 0, time.tick_now()
-		gpu.text_line(
+		eng.text_grid_line(
 			&a.text,
 			0,
 			fmt.tprintf(
@@ -459,7 +458,7 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 				shown,
 			),
 		)
-		gpu.text_line(
+		eng.text_grid_line(
 			&a.text,
 			1,
 			fmt.tprintf(
@@ -469,12 +468,12 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 				a.far.stats.taken,
 			),
 		)
-		gpu.text_line(
+		eng.text_grid_line(
 			&a.text,
 			2,
 			"W A S D, Shift fast, F fly/walk   left button: meteor   V: volcano   Q: earthquake   R: hills/rock/coast   Esc",
 		)
-		gpu.text_line(
+		eng.text_grid_line(
 			&a.text,
 			3,
 			fmt.tprintf(
@@ -484,10 +483,10 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 				fmt.tprintf("   the volcano grows: %.0f%%", 100 * l.grown / l.lasts) if l.growing else "",
 			),
 		)
-		gpu.text_draw(g, &a.text)
+		eng.show_text_grid(&a.text)
 		gpu.frame_end(g, &a.frame)
 		if path := gpu.shot_due(n - 1); path != "" {eng.image_save(&a.frame, path); break}
-		if gpu.key_pressed(g, glfw.KEY_F12) || auto && (n == 360 || n == 740) {
+		if eng.key_pressed(.F12) || auto && (n == 360 || n == 740) {
 			os.make_directory_all("debug/terrain")
 			shot += 1
 			eng.image_save(

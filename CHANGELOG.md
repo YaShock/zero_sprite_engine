@@ -10,7 +10,59 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Move the world's frames, clock and report into the engine
+## Move the world's input and text into the engine
+
+The third part of phase 3 of `docs/LAYOUT.md`.
+
+- **Controllers are the engine's** (`input.odin`): `eng.gamepad()` returns the first controller's sticks, triggers and buttons, and whether it was touched last. Controllers are looked for only once a program asks.
+- **Scripted input works in every game**: `ZSE_KEYS=W@100-200,x3@50-80` (or `@<file>`) plays keys, mouse moves and a controller by frame in place of the real ones, but Escape. `NME_KEYS` is another name for it in the 3D world's demos.
+- `eng.mouse_moved` and `eng.capture_mouse` join the mouse's procedures in `window.odin`.
+- **Lines of text are the engine's** (`text_grid.odin`): `add_text_grid` makes lines of text in columns on dark bands, for statistics, help and simple menus; a program writes and shows them each frame (`text_grid_line`, `show_text_grid`).
+- Town, wood, terrain and the surface preview use these, and no longer import GLFW. Town's text and menu stay as they are through a reload or a portal instead of being made again. `world/gpu` went from 1,800 lines to 1,500; its `input.odin` and `text.odin` are gone.
+- Touched `.odin` files are formatted.
+- Frames, compared with the old build: of 17 frames of the demos and presets, 10 are identical; the other seven (AlgoGame, Light Room and town's street, bricks, column, sun and looks presets) differ as much as two runs of the old build do. Eight scripted plays have identical positions, and seven of them identical last pictures (the eighth, `gyro`, varies between runs). Pictures with the menu, the help lines and a scripted controller match too, and a recorded film is identical byte for byte. Walking, looking around, the menu and its levers also work with real key and mouse events. The validation layers report as many messages as before. Every demo and tool type-checks, also for Windows; `editor --check` passes. Not tested: a real controller, and running on Windows.
+- Performance: no loss. In some runs the GPU stays slow for the whole run, with either build, which makes up the GPU differences in the tables below (Light Room's 3.73 and 5.56 ms old, 3.68 and 5.96 ms new). Town ran twice more with each build, and over its four runs takes 4.88 ms of GPU time a frame old (2.68 to 6.07) and 4.28 ms new (2.75 to 6.02), its `update` 0.93 ms old and 0.84 ms new.
+
+Measured alternately with 5e1f4b6 in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 78.5 | 12.03 / 18.39 / 27.24 | 5 | 0.96 | 94% | 36 | 0 (36 from manifest in 6 ms) |
+| Tower defense | 59.3 | 16.71 / 21.20 / 34.06 | 1 | 0.41 | 85% | 48 | 0 (42 from manifest in 8–9 ms) |
+| Galcon | 57.5 | 17.28 / 22.17 / 38.02 | 2 | 1.68 | 90% | 34 | 0 (29 from manifest in 4–5 ms) |
+| AlgoGame | 51.0 | 19.82 / 26.37 / 33.47 | 0 | 2.82 | 96% | 63 | 0 (24 from manifest in 4 ms) |
+| Light Room | 38.7 | 26.06 / 34.42 / 38.23 | 0 | 4.82 | 98% | 197 | 0 (37 from manifest in 18–19 ms) |
+| Town | 55.7 | 17.61 / 30.08 / 40.83 | 5 | 3.52 | 146% | 5445 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.50 ms, `brick_look` 0.37 ms; Tower defense: `terrain_look` 0.10 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 1.20 ms, `planet_look` 0.41 ms; AlgoGame: `unless_hidden` 0.58 ms, `jelly_look` 0.54 ms, `light_splats_look` 0.53 ms; Light Room: `surface_buffer_look` 1.05 ms, `room_look` 0.68 ms, `object_gbuffer_look` 0.60 ms; Town: `land` 0.91 ms, `scene_shade_land` 0.57 ms, `upscale_blend` 0.32 ms.
+
+Stress test, the average of two runs (input-old-1, input-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 11.9 | 20.3 (21.3) | 25.5 (30.5) |
+| 2. animated | 800 | 11.0 | 26.7 (26.5) | 32.3 (31.4) |
+| 3. movers and lights | 1,160 | 6.9 | 29.1 (29.9) | 35.3 (34.8) |
+| 4. spawn churn | 1,160 | 0 | 30.4 (30.9) | 36.5 (36.6) |
+| 5. double load | 1,860 | 19.5 | 32.0 (33.2) | 40.5 (44.1) |
+
+Over the whole run: draw calls per frame 596 on Vulkan; GPU 4.11 → 3.76 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 76.1 → 78.5 (+3%) | 1.41 → 0.96 (-32%) | 0.129 → 0.119 (-7%) | 0.237 → 0.182 (-23%) | 11.98 → 12.13 (+1%) | 36 → 36 (-1%) |
+| Tower defense | 58.3 → 59.3 (+2%) | 0.61 → 0.41 (-33%) | 0.052 → 0.049 (-8%) | 0.319 → 0.286 (-10%) | 14.54 → 14.59 | 49 → 48 (-2%) |
+| Galcon | 56.0 → 57.5 (+3%) | 1.73 → 1.68 (-3%) | 0.138 → 0.124 (-10%) | 0.389 → 0.380 (-3%) | 15.42 → 15.54 (+1%) | 36 → 34 (-8%) |
+| Stress test | 35.9 → 36.8 (+2%) | 4.11 → 3.76 (-9%) | 0.317 → 0.315 (-1%) | 1.821 → 1.808 (-1%) | 25.23 → 24.76 (-2%) | 74 → 72 (-3%) |
+| AlgoGame | 48.5 → 51.0 (+5%) | 3.02 → 2.82 (-7%) | 1.932 → 1.875 (-3%) | 0.983 → 0.917 (-7%) | 16.79 → 16.51 (-2%) | 63 → 63 (+1%) |
+| Light Room | 37.4 → 38.7 (+3%) | 4.64 → 4.82 (+4%) | 0.669 → 0.636 (-5%) | 0.637 → 0.610 (-4%) | 24.81 → 24.31 (-2%) | 219 → 197 (-10%) |
+| Town | 53.5 → 55.7 (+4%) | 3.75 → 3.52 (-6%) | 0.911 → 0.807 (-11%) | 0.158 → 0.142 (-10%) | 17.44 → 16.70 (-4%) | 5625 → 5445 (-3%) |
+
+## 5e1f4b6 — Move the world's frames, clock and report into the engine
 
 The second part of phase 3 of `docs/LAYOUT.md`.
 

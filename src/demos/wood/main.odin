@@ -19,7 +19,6 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import "vendor:glfw"
 
 FULL :: [2]u32{2176, 1224} // 1440p at 85%
 FOCAL_UP :: f32(35.25) // half the view, up and down
@@ -118,7 +117,7 @@ App :: struct {
 	what, depth, frame, sun_deep, sun_depth, picture:                 eng.Image,
 	block, light, trees, twigs, limbs, shoots, sky, mats, list, sums: eng.Buffer,
 	twig_pass, limb_pass, trunk_pass, shade_pass:                     eng.GpuProgram,
-	text:                                                             gpu.Text,
+	text:                                                             eng.TextGrid,
 	params:                                                           []gen.Pine_Params,
 	of:                                                               [][2]int, // each kind's plants: the first, how many
 	pines:                                                            []gen.Pine, // of all kinds, one after another
@@ -228,7 +227,7 @@ main :: proc() {
 		store(g, size_of(a.sky_map.texels)),
 		store(g, 64)
 	a.list, a.sums = store(g, MOST_LIST * 4), store(g, int(a.size.x * a.size.y) * 16)
-	a.text = gpu.text_create(g, &a.frame, rows = 4)
+	a.text = eng.add_text_grid(gpu.TEXT_LAYER, rows = 4)
 	a.sky_map = new(shade.Sky_Map)
 	pic := eng.Sampled{&a.picture, eng.sampler_create()}
 	common := []eng.Binding {
@@ -1126,7 +1125,7 @@ walk :: proc(a: ^App) {
 	was: [4][3]f32
 	auto, n := gpu.env("NME_W_AUTO") != "", 0
 	compared := a.soft == 1 // G: from the map, every blade of it, the grass of the hills
-	gpu.mouse_capture(g, true)
+	eng.capture_mouse(true)
 	for {
 		if time.tick_since(looked) > 250 * time.Millisecond {
 			looked = time.tick_now()
@@ -1137,29 +1136,27 @@ walk :: proc(a: ^App) {
 		n += 1
 		dt := min(f32(time.duration_seconds(time.tick_since(last))), 0.05)
 		last = time.tick_now()
-		m := gpu.mouse_moved(g)
+		m := eng.mouse_moved()
 		if !auto {yaw += m.x * 0.06; pitch = clamp(pitch - m.y * 0.06, -89, 89)}
-		if gpu.key_pressed(g, glfw.KEY_1) && !a.by_formula do a.by_formula, a.shadow_due = true, true
-		if gpu.key_pressed(g, glfw.KEY_2) && a.by_formula do a.by_formula, a.shadow_due = false, true
-		if gpu.key_pressed(g, glfw.KEY_F) do fly = !fly
-		if gpu.key_pressed(g, glfw.KEY_V) || auto && n % 40 == 0 {
+		if eng.key_pressed(.ONE) && !a.by_formula do a.by_formula, a.shadow_due = true, true
+		if eng.key_pressed(.TWO) && a.by_formula do a.by_formula, a.shadow_due = false, true
+		if eng.key_pressed(.F) do fly = !fly
+		if eng.key_pressed(.V) || auto && n % 40 == 0 {
 			spot = (spot + 1) % 4
 			stand(views(a)[spot], &eye, &yaw, &pitch)
 			fly = spot >= (1 if a.meadow_new else 2)
 		}
-		if gpu.key_pressed(g, glfw.KEY_T) ||
-		   auto && n == 90 {a.sun = (a.sun + 1) % len(SUNS); sun_due = true}
-		if gpu.key_pressed(
-			g,
-			glfw.KEY_M,
+		if eng.key_pressed(.T) || auto && n == 90 {a.sun = (a.sun + 1) % len(SUNS); sun_due = true}
+		if eng.key_pressed(
+			.M,
 		) {a.meadow = !a.meadow; wood_due = true; if a.side == 3 do a.side = 1}
-		if gpu.key_pressed(g, glfw.KEY_G) && compared {
+		if eng.key_pressed(.G) && compared {
 			a.grass_way =
 				.Meadow if a.grass_way == .Map else .Engine if a.grass_way == .Meadow else .Map
-		} else if gpu.key_pressed(g, glfw.KEY_G) && a.meadow_new do a.grass_way = .Meadow if a.grass_way == .Tile else .Engine if a.grass_way == .Meadow else .Tile
-		if gpu.key_pressed(g, glfw.KEY_G) && MOST_BLADES > 1 << 18 do a.grass_way = .Engine if a.grass_way == .Whole else .Whole
-		if gpu.key_pressed(g, glfw.KEY_U) {a.under = !a.under; wood_due = true}
-		if gpu.key_pressed(g, glfw.KEY_B) && !a.meadow_new ||
+		} else if eng.key_pressed(.G) && a.meadow_new do a.grass_way = .Meadow if a.grass_way == .Tile else .Engine if a.grass_way == .Meadow else .Tile
+		if eng.key_pressed(.G) && MOST_BLADES > 1 << 18 do a.grass_way = .Engine if a.grass_way == .Whole else .Whole
+		if eng.key_pressed(.U) {a.under = !a.under; wood_due = true}
+		if eng.key_pressed(.B) && !a.meadow_new ||
 		   auto &&
 			   n ==
 				   130 {a.side = (a.side + 1) % (4 if a.meadow && MOST_BLADES > 1 << 18 else 3); wood_due = true}
@@ -1168,11 +1165,11 @@ walk :: proc(a: ^App) {
 		right, level := [3]f32{math.cos(y), 0, math.sin(y)}, [3]f32{math.sin(y), 0, -math.cos(y)}
 		ahead := f if fly else level
 		move: [3]f32
-		if gpu.key_down(g, glfw.KEY_W) do move += ahead
-		if gpu.key_down(g, glfw.KEY_S) do move -= ahead
-		if gpu.key_down(g, glfw.KEY_D) do move += right
-		if gpu.key_down(g, glfw.KEY_A) do move -= right
-		if move != {} do eye += linalg.normalize(move) * (f32(6) if gpu.key_down(g, glfw.KEY_LEFT_SHIFT) else f32(3)) * (2 if fly else 1) * dt
+		if eng.key_down(.W) do move += ahead
+		if eng.key_down(.S) do move -= ahead
+		if eng.key_down(.D) do move += right
+		if eng.key_down(.A) do move -= right
+		if move != {} do eye += linalg.normalize(move) * (f32(6) if eng.key_down(.LEFT_SHIFT) else f32(3)) * (2 if fly else 1) * dt
 		eye.y = max(eye.y, 0.3) if fly else 1.6
 		if a.meadow_new && a.grass_way == .Meadow { 	// one sample a frame; standing still the picture gathers them
 			now := [4][3]f32{eye, f, a.to_sun, {f32(a.meadow_sun_due ? 1 : 0), 0, 0}}
@@ -1181,7 +1178,7 @@ walk :: proc(a: ^App) {
 			was = now
 		} else do a.live, a.samples, a.first = false, 4, 0
 		draw(a, {"", eye, f})
-		gpu.text_line(
+		eng.text_grid_line(
 			&a.text,
 			0,
 			fmt.tprintf(
@@ -1192,14 +1189,14 @@ walk :: proc(a: ^App) {
 				len(a.standing),
 			),
 		)
-		if a.meadow && MOST_BLADES > 1 << 18 do gpu.text_line(&a.text, 0, fmt.tprintf("grass: %s (G)   %.0f m wide   %.1f m up   sun (T)", "EVERY BLADE" if a.grass_way == .Whole else "as in the hills", SIDES[a.side], eye.y))
-		if a.meadow_new do gpu.text_line(&a.text, 0, fmt.tprintf("%s (G)   %.0f m wide   %.1f m up   sun (T)%s", "THE COMBINED GRASS, CHEAP" if a.grass_way == .Map else "THE NEW MEADOW" if a.grass_way == .Tile else "THE COMBINED GRASS, EVERY BLADE" if a.grass_way == .Meadow && a.soft == 1 else "the new meadow, EVERY BLADE" if a.grass_way == .Meadow else "the grass of the hills", SIDES[a.side], eye.y, "   EVERY BLADE: stand still, the picture clears up" if a.grass_way == .Meadow else ""))
-		gpu.text_line(
+		if a.meadow && MOST_BLADES > 1 << 18 do eng.text_grid_line(&a.text, 0, fmt.tprintf("grass: %s (G)   %.0f m wide   %.1f m up   sun (T)", "EVERY BLADE" if a.grass_way == .Whole else "as in the hills", SIDES[a.side], eye.y))
+		if a.meadow_new do eng.text_grid_line(&a.text, 0, fmt.tprintf("%s (G)   %.0f m wide   %.1f m up   sun (T)%s", "THE COMBINED GRASS, CHEAP" if a.grass_way == .Map else "THE NEW MEADOW" if a.grass_way == .Tile else "THE COMBINED GRASS, EVERY BLADE" if a.grass_way == .Meadow && a.soft == 1 else "the new meadow, EVERY BLADE" if a.grass_way == .Meadow else "the grass of the hills", SIDES[a.side], eye.y, "   EVERY BLADE: stand still, the picture clears up" if a.grass_way == .Meadow else ""))
+		eng.text_grid_line(
 			&a.text,
 			1,
 			"W A S D, Shift fast, F walk/fly, V next view, F12 picture, Esc; the recipe grows anew when saved",
 		)
-		gpu.text_line(
+		eng.text_grid_line(
 			&a.text,
 			2,
 			fmt.tprintf(
@@ -1208,9 +1205,9 @@ walk :: proc(a: ^App) {
 				a.counts[0],
 			),
 		)
-		gpu.text_draw(g, &a.text)
+		eng.show_text_grid(&a.text)
 		gpu.frame_end(g, &a.frame)
-		if gpu.key_pressed(g, glfw.KEY_F12) {
+		if eng.key_pressed(.F12) {
 			os.make_directory_all("debug/wood")
 			eng.image_save(
 				&a.frame,

@@ -17,7 +17,6 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:time"
-import "vendor:glfw"
 
 F_STEP :: f32(5) // m, forest.slang's STEP
 F_TOP :: f32(16) // the layer's highest
@@ -72,7 +71,7 @@ forest_main :: proc(mode: string) {
 		32,
 		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC},
 	)
-	a.text = gpu.text_create(g, &a.frame, rows = 4)
+	a.text = eng.add_text_grid(gpu.TEXT_LAYER, rows = 4)
 	fo.canopy = eng.image_create(land.N, land.RINGS * land.N, .R32_UINT, {.STORAGE, .SAMPLED})
 	eng.image_general(&fo.canopy)
 	fo.mean = eng.image_create(64, 8, .R32G32B32A32_SFLOAT, {.STORAGE})
@@ -372,27 +371,27 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 	stand(spots[0], &eye, &yaw, &pitch)
 	last := time.tick_now()
 	auto, n := gpu.env("NME_T_AUTO") != "", 0
-	gpu.mouse_capture(g, true)
+	eng.capture_mouse(true)
 	for gpu.frame_begin(g, &a.frame) {
 		dt := min(f32(time.duration_seconds(time.tick_since(last))), 0.05)
 		last = time.tick_now()
 		n += 1
-		m := gpu.mouse_moved(g)
+		m := eng.mouse_moved()
 		if !auto {
 			yaw += m.x * 0.06
 			pitch = clamp(pitch - m.y * 0.06, -89, 89)
 		}
-		for key, i in ([5]i32{glfw.KEY_1, glfw.KEY_2, glfw.KEY_3, glfw.KEY_4, glfw.KEY_5}) do if gpu.key_pressed(g, key) do fo.begins, fo.way = i, 0
-		if gpu.key_pressed(g, glfw.KEY_B) do fo.wide = (fo.wide + 1) % 3
-		if gpu.key_pressed(g, glfw.KEY_L) do fo.way = (fo.way + 1) % 3
-		if gpu.key_pressed(g, glfw.KEY_E) do fo.edges = !fo.edges
-		if gpu.key_pressed(g, glfw.KEY_X) do fo.tint = !fo.tint
-		if gpu.key_pressed(g, glfw.KEY_C) do fo.soft = !fo.soft
-		if gpu.key_pressed(g, glfw.KEY_H) do a.haze = 3 if a.haze == 1 else 0.3 if a.haze == 3 else 1
-		if gpu.key_pressed(g, glfw.KEY_F) do fly, by_itself = !fly, false
-		if gpu.key_pressed(g, glfw.KEY_G) || auto && n == 60 do by_itself = !by_itself
+		for key, i in ([5]eng.Key{.ONE, .TWO, .THREE, .FOUR, .FIVE}) do if eng.key_pressed(key) do fo.begins, fo.way = i, 0
+		if eng.key_pressed(.B) do fo.wide = (fo.wide + 1) % 3
+		if eng.key_pressed(.L) do fo.way = (fo.way + 1) % 3
+		if eng.key_pressed(.E) do fo.edges = !fo.edges
+		if eng.key_pressed(.X) do fo.tint = !fo.tint
+		if eng.key_pressed(.C) do fo.soft = !fo.soft
+		if eng.key_pressed(.H) do a.haze = 3 if a.haze == 1 else 0.3 if a.haze == 3 else 1
+		if eng.key_pressed(.F) do fly, by_itself = !fly, false
+		if eng.key_pressed(.G) || auto && n == 60 do by_itself = !by_itself
 		if by_itself do fly = true
-		if gpu.key_pressed(g, glfw.KEY_V) {
+		if eng.key_pressed(.V) {
 			spot = (spot + 1) % len(spots)
 			stand(spots[spot], &eye, &yaw, &pitch)
 			fly, by_itself = spot == 2, false
@@ -403,11 +402,11 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 		level := [3]f32{math.sin(y), 0, -math.cos(y)}
 		ahead := f if fly else level
 		move: [3]f32
-		if gpu.key_down(g, glfw.KEY_W) do move += ahead
-		if gpu.key_down(g, glfw.KEY_S) do move -= ahead
-		if gpu.key_down(g, glfw.KEY_D) do move += right
-		if gpu.key_down(g, glfw.KEY_A) do move -= right
-		fast := gpu.key_down(g, glfw.KEY_LEFT_SHIFT)
+		if eng.key_down(.W) do move += ahead
+		if eng.key_down(.S) do move -= ahead
+		if eng.key_down(.D) do move += right
+		if eng.key_down(.A) do move -= right
+		fast := eng.key_down(.LEFT_SHIFT)
 		if move != {} do eye += linalg.normalize(move) * ((f32(100) if fast else 25) if fly else (f32(6) if fast else 3)) * dt
 		if by_itself do eye += level * 50 * dt
 		eye.x, eye.z = clamp(eye.x, -12000, 12000), clamp(eye.z, -12000, 12000)
@@ -424,8 +423,8 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 		px := 10 * live_push(a, {"", eye, f}).forward.w * f32(a.size.y) / 2
 		way :=
 			fmt.tprintf("trees turn into the layer from %.0f m (a 10 m crown: %.0f pixels) to %.0f m (%.0f)", from, px / from, to, px / to) if fo.way == 0 else "trees alone, to 3 km" if fo.way == 1 else "the layer alone"
-		gpu.text_line(&a.text, 0, fmt.tprintf("%s   (1 2 3 4 5, L)", way))
-		gpu.text_line(
+		eng.text_grid_line(&a.text, 0, fmt.tprintf("%s   (1 2 3 4 5, L)", way))
+		eng.text_grid_line(
 			&a.text,
 			1,
 			fmt.tprintf(
@@ -437,19 +436,19 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 				"hazy" if a.haze > 1 else "very clear" if a.haze < 1 else "clear",
 			),
 		)
-		gpu.text_line(
+		eng.text_grid_line(
 			&a.text,
 			2,
 			"W A S D, Shift fast, F walk/fly, G flight by itself, V next view, F12 picture, Esc",
 		)
-		gpu.text_line(
+		eng.text_grid_line(
 			&a.text,
 			3,
 			fmt.tprintf("GPU %.1f ms (4 samples a pixel; no upscaler here)", eng.passes_ms()),
 		)
-		gpu.text_draw(g, &a.text)
+		eng.show_text_grid(&a.text)
 		gpu.frame_end(g, &a.frame)
-		if gpu.key_pressed(g, glfw.KEY_F12) || auto && n % 240 == 0 {
+		if eng.key_pressed(.F12) || auto && n % 240 == 0 {
 			os.make_directory_all("debug/terrain")
 			shot += 1
 			eng.image_save(

@@ -17,15 +17,12 @@ import vk "vendor:vulkan"
 // The engine's layers over the world's window (gpu.init):
 PICTURE_LAYER :: 0 // the world's picture, and its depth when the world shares it (picture_distance)
 LOOKS_LAYER :: 1 // the engine's looks in the world: a depth layer, through camera 0, the world's camera (set_camera)
-TEXT_LAYER :: 2 // text and 2D over all of it (text.odin)
+TEXT_LAYER :: 2 // text and 2D over all of it (eng.add_text_grid)
 
 Gpu :: struct {
-	window:          glfw.WindowHandle, // the engine's
 	extent:          vk.Extent2D, // the window's pixels, as the world was opened
 	fragment_writes: bool, // programs that draw may write images too
 	shader_clock:    bool, // NME_STATS=clock: VK_KHR_shader_clock on (scene_march_clock)
-	input:           Input, // input.odin
-	texts:           [dynamic]int, // the engine's entities of the text grids (text.odin)
 	distance:        ^eng.Image, // the frame's distances to share with the engine this frame (picture_distance)
 }
 
@@ -55,7 +52,7 @@ env :: proc(key: string) -> string {
 }
 
 // Opens the engine's window and device for the world (eng.init_context) and readies the
-// world's own parts of it: its input and its shaders.
+// world's own part of it: its shaders.
 init :: proc(g: ^Gpu, s: Settings) {
 	// NME's names of the engine's settings
 	if v := env("NME_FIXED_DT"); v != "" do os.set_env("ZSE_FIXED_DT", v)
@@ -64,6 +61,7 @@ init :: proc(g: ^Gpu, s: Settings) {
 		if env("ZSE_PROFILE_OVERLAY") == "" do os.set_env("ZSE_PROFILE_OVERLAY", "off")
 	}
 	if v := env("NME_PROFILE_WARMUP"); v != "" do os.set_env("ZSE_PROFILE_WARMUP", v)
+	if v := env("NME_KEYS"); v != "" do os.set_env("ZSE_KEYS", v)
 	if env("NME_VALIDATE") == "on" do os.set_env("ZSE_VALIDATE", "on") // (the engine makes the device)
 	g.shader_clock = env("NME_STATS") == "clock"
 	made.stats, made.clock = env("NME_SHADER_STATS") == "on", g.shader_clock
@@ -99,10 +97,9 @@ init :: proc(g: ^Gpu, s: Settings) {
 	}
 
 	c := eng.vulkan_context()
-	g.window = c.window
 	g.fragment_writes = bool(c.features.fragmentStoresAndAtomics)
 	card_print()
-	w, h := glfw.GetFramebufferSize(g.window)
+	w, h := glfw.GetFramebufferSize(c.window)
 	g.extent = {u32(w), u32(h)}
 
 	// the shaders that are stale, all at once (shaders.odin), before the programs ask for them one by one
@@ -140,7 +137,6 @@ device_request :: proc(physical: vk.PhysicalDevice, r: ^eng.DeviceRequest) {
 // Closes the engine (eng.close_context), after everything made on its device is destroyed
 shutdown :: proc(g: ^Gpu) {
 	eng.wait_idle()
-	delete(g.texts)
 	if eng.profiling() do disk_row()
 	eng.close_context()
 }

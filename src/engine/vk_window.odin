@@ -18,21 +18,27 @@ VkButton :: struct {
 
 @(private)
 VkWindow :: struct {
-	handle:        glfw.WindowHandle,
-	keys:          [512]VkButton,
-	buttons:       [8]VkButton,
-	wheel:         f32,
-	wheel_next:    f32, // turned since the last poll
-	chars:         [dynamic]rune, // typed since the last frame, oldest first
-	chars_next:    [dynamic]rune,
-	char_read:     int,
-	frame_time:    f32,
-	last_present:  f64,
-	borderless:    bool,
-	saved_rect:    [4]i32, // the window before it went borderless: x, y, width, height
-	resized:       bool, // the framebuffer changed size since the swapchain was made
-	key_events:    [dynamic]VkKeyEvent,
-	button_events: [dynamic]VkKeyEvent,
+	handle:          glfw.WindowHandle,
+	keys:            [512]VkButton,
+	buttons:         [8]VkButton,
+	cursor:          Vector2, // at the last poll, for `moved`
+	cursor_known:    bool, // not before the first poll, or after the cursor's mode changed (a jump, no move)
+	moved:           Vector2, // the cursor's move since the last frame
+	captured:        bool, // the cursor hidden and unbounded (capture_mouse)
+	scripted:        [512]bool, // the keys a script holds (input.odin)
+	scripted_cursor: Vector2,
+	wheel:           f32,
+	wheel_next:      f32, // turned since the last poll
+	chars:           [dynamic]rune, // typed since the last frame, oldest first
+	chars_next:      [dynamic]rune,
+	char_read:       int,
+	frame_time:      f32,
+	last_present:    f64,
+	borderless:      bool,
+	saved_rect:      [4]i32, // the window before it went borderless: x, y, width, height
+	resized:         bool, // the framebuffer changed size since the swapchain was made
+	key_events:      [dynamic]VkKeyEvent,
+	button_events:   [dynamic]VkKeyEvent,
 }
 
 @(private)
@@ -92,6 +98,9 @@ vk_destroy_window :: proc() {
 	delete(vk_window.key_events)
 	delete(vk_window.button_events)
 	vk_window = {}
+	delete(input_script.parts)
+	input_script = {}
+	gamepad_reader = {}
 }
 
 // Starts the next frame's input: what happened since the last call
@@ -130,6 +139,15 @@ vk_poll_input :: proc() {
 	vk_window.chars, vk_window.chars_next = vk_window.chars_next, vk_window.chars
 	clear(&vk_window.chars_next)
 	vk_window.char_read = 0
+	cursor := vk_mouse_position()
+	vk_window.moved = cursor - vk_window.cursor if vk_window.cursor_known else {}
+	vk_window.cursor, vk_window.cursor_known = cursor, true
+	if input_script.parts != nil {
+		play_input_script(engine.frame + 1)
+	}
+	if gamepad_reader.wanted {
+		read_gamepad()
+	}
 }
 
 @(private)
@@ -178,8 +196,24 @@ vk_mouse_wheel :: proc() -> f32 {
 
 @(private)
 vk_mouse_position :: proc() -> Vector2 {
+	if input_script.parts != nil {
+		return vk_window.scripted_cursor
+	}
 	x, y := glfw.GetCursorPos(vk_window.handle)
 	return {f32(x), f32(y)}
+}
+
+@(private)
+vk_capture_mouse :: proc(on: bool) {
+	if vk_window.captured == on || input_script.parts != nil {
+		return
+	}
+	vk_window.captured, vk_window.cursor_known = on, false
+	glfw.SetInputMode(
+		vk_window.handle,
+		glfw.CURSOR,
+		glfw.CURSOR_DISABLED if on else glfw.CURSOR_NORMAL,
+	)
 }
 
 @(private)

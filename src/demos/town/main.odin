@@ -17,7 +17,7 @@
 //   NME_FULLSCREEN=on|window  the whole screen (window: a frameless window the screen's size)
 //   NME_WALK=on          start on foot (F); ahead: walking straight on (scripts)
 //   NME_AUTO=on          start in G's flight by itself (over a land); up, down: with W or S held (scripts)
-//   NME_KEYS=W@100-200,x3@50-80  these keys and mouse moves instead of the real ones, by frame (engine/input.odin; with NME_SHOT too)
+//   NME_KEYS=W@100-200,x3@50-80  these keys and mouse moves instead of the real ones, by frame (src/engine/input.odin, ZSE_KEYS; with NME_SHOT too)
 //   NME_FLY=<file>       fly along the file's path, round and round (fly.odin); NME_FLY_LOG=<file.csv>: each frame's
 //                        second and milliseconds (with NME_PROFILE_SECONDS: ZSE_PROFILE_SECONDS without playing by itself)
 //   NME_WAY_LOG=<file.csv>  each frame's eye, where it looks (degrees), and the gyrocopter's place, heading, speed, height, state, the real second
@@ -80,7 +80,6 @@ import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import "vendor:glfw"
 
 main :: proc() {
 	town_presets() // TOWN=<words> (presets.odin): NME's run_town.bat
@@ -178,13 +177,13 @@ main :: proc() {
 	message: string // after F12: where the shot went, for a few seconds
 	message_until: f64
 	text_on := interactive && gpu.env("NME_TEXT") != "off" || gpu.env("NME_TEXT") == "on"
-	text := gpu.text_create(&g, frame)
-	defer gpu.text_destroy(&g, &text)
-	said := gpu.text_create(&g, frame, SAID_COLS, 1, SAID_SCALE) // the gyrocopter's line (ride.odin)
-	defer gpu.text_destroy(&g, &said)
+	text := eng.add_text_grid(gpu.TEXT_LAYER)
+	defer eng.remove_text_grid(&text)
+	said := eng.add_text_grid(gpu.TEXT_LAYER, SAID_COLS, 1, SAID_SCALE) // the gyrocopter's line (ride.odin)
+	defer eng.remove_text_grid(&said)
 	menu: Menu
-	menu_create(&menu, &g, frame, wd)
-	defer menu_destroy(&menu, &g)
+	menu_create(&menu, wd)
+	defer menu_destroy(&menu)
 	view_label := view_name
 	demo: Demo
 	if gpu.env("NME_DEMO") == "boxes" do demo_start(&demo, wd)
@@ -226,7 +225,7 @@ main :: proc() {
 			reload_problem = strings.clone(nw.reload(wd))
 			if reload_problem != "" do fmt.eprintln("reload:", reload_problem)
 			else { 	// what the program had of the old world, made again
-				world_new(&g, wd, &text, &said, &menu)
+				menu_sync(&menu, wd)
 				if ride.y.on do foot.on, foot.k.feet = true, ride.y.at // (it stands where the file has it again)
 				ride = {}
 				wd.over = {}
@@ -242,7 +241,7 @@ main :: proc() {
 				nw.watch_start(wd, &live)
 				delete(message)
 				message = fmt.aprintf("Scene reloaded in %.1f s", time.duration_seconds(time.since(from)))
-				message_until = glfw.GetTime() + 3
+				message_until = eng.get_time() + 3
 				fmt.println(message)
 				eng.skip_time()
 			}
@@ -287,23 +286,21 @@ main :: proc() {
 		}
 		snap := false
 		if interactive {
-			snap = gpu.key_pressed(&g, glfw.KEY_F12) || n == f12_at
-			if gpu.key_pressed(&g, glfw.KEY_R) ||
-			   gpu.pad_pressed(&g, glfw.GAMEPAD_BUTTON_START) ||
-			   rec.failed && rec.on {
+			snap = eng.key_pressed(.F12) || n == f12_at
+			if eng.key_pressed(.R) || (.START in eng.gamepad().pressed) || rec.failed && rec.on {
 				said := gpu.record_stop(&rec) if rec.on else gpu.record_start(&rec, frame, "town")
 				if said != "" {
 					fmt.println(said)
 					delete(message)
-					message, message_until = strings.clone(said), glfw.GetTime() + 5
+					message, message_until = strings.clone(said), eng.get_time() + 5
 				}
 			}
-			if gpu.key_pressed(&g, glfw.KEY_F2) do text_on = !text_on // the lines at the top left (the user, 2026-12-31)
-			if gpu.key_pressed(&g, glfw.KEY_F1) { 	// the settings menu (menu.odin)
+			if eng.key_pressed(.F2) do text_on = !text_on // the lines at the top left (the user, 2026-12-31)
+			if eng.key_pressed(.F1) { 	// the settings menu (menu.odin)
 				menu.open = !menu.open
 				if menu.open do menu_sync(&menu, wd)
 			}
-			if gpu.key_pressed(&g, glfw.KEY_N) || n == n_at { 	// day or night, in every world open
+			if eng.key_pressed(.N) || n == n_at { 	// day or night, in every world open
 				from, day := time.now(), !nw.is_day(wd)
 				nw.park(wd)
 				for o in worlds do if o != wd {
@@ -320,25 +317,21 @@ main :: proc() {
 					time.duration_milliseconds(time.since(from)),
 				)
 			}
-			if (gpu.key_pressed(&g, glfw.KEY_F) || foot.wanted) && !ride.y.on {
+			if (eng.key_pressed(.F) || foot.wanted) && !ride.y.on {
 				eye, forward = free_hold(&free, eye, forward)
 				foot_switch(&foot, &free, wd, eye, forward)
 			}
-			if wd.land.on &&
-			   (gpu.key_pressed(&g, glfw.KEY_G) || auto_wanted) &&
-			   !menu.open &&
-			   !ride.y.on { 	// a flight by itself
+			if wd.land.on && (eng.key_pressed(.G) || auto_wanted) && !menu.open && !ride.y.on { 	// a flight by itself
 				auto_wanted = false
 				if foot.on do foot_switch(&foot, &free, wd, eye, forward)
 				auto_switch(&free, wd, eye, forward)
 			}
 			was := foot.k.feet
-			ride_switch(&ride, &foot, &g, wd, menu.open)
+			ride_switch(&ride, &foot, wd, menu.open)
 			if ride.y.on {
 				if menu.open {
 					act := menu_frame(
 						&menu,
-						&g,
 						wd,
 						frame,
 						text_on,
@@ -349,11 +342,10 @@ main :: proc() {
 					if act.toggle_stats do text_on = !text_on
 					if act.toggle_moon && wd.s.file.moon.to_moon != {} do nw.set_moon(wd, wd.moon_off)
 				}
-				eye, forward = ride_frame(&ride, &g, wd, dt, !menu.open)
+				eye, forward = ride_frame(&ride, wd, dt, !menu.open)
 			} else if menu.open {
 				act := menu_frame(
 					&menu,
-					&g,
 					wd,
 					frame,
 					text_on,
@@ -380,14 +372,14 @@ main :: proc() {
 					else do demo_start(&demo, wd)
 				}
 				if act.walk do foot.on, free.on, free.auto, view_label = false, false, false, "walk"
-				if foot.on do eye, forward = foot_frame(&foot, &g, wd, dt, false)
+				if foot.on do eye, forward = foot_frame(&foot, wd, dt, false)
 				else do eye, forward = free_hold(&free, eye, forward) // the camera still while the mouse is the menu's
 			} else if foot.on {
-				eye, forward = foot_frame(&foot, &g, wd, dt, true)
+				eye, forward = foot_frame(&foot, wd, dt, true)
 			} else if free.auto {
-				eye, forward = auto_frame(&free, &g, wd, dt)
+				eye, forward = auto_frame(&free, wd, dt)
 			} else {
-				eye, forward = free_camera(&free, &g, wd, eye, forward, dt)
+				eye, forward = free_camera(&free, wd, eye, forward, dt)
 			}
 			if foot.on do if i := portal_met(wd, was, &foot.k); i >= 0 { 	// E8: through a portal, into the other world
 				to := portal_to(wd, i)
@@ -401,7 +393,7 @@ main :: proc() {
 					nw.resume(wd)
 					s, frame = &wd.s, &wd.frame
 					gpu.frame_target(frame)
-					world_new(&g, wd, &text, &said, &menu)
+					menu_sync(&menu, wd)
 					ruin = {}
 					destruction_start(&ruin, wd)
 					nw.watch_start(wd, &live)
@@ -415,7 +407,7 @@ main :: proc() {
 		if n == f4_at && wd.s.file.moon.to_moon != {} do nw.set_moon(wd, wd.moon_off)
 		if len(demo.boxes) > 0 do demo_frame(&demo, wd, t)
 		destruction_frame(&ruin, wd, t, dt)
-		if interactive && !menu.open && !ride.y.on && gpu.key_pressed(&g, glfw.KEY_SPACE) do fireball_throw(wd, eye, forward) // E8
+		if interactive && !menu.open && !ride.y.on && eng.key_pressed(.SPACE) do fireball_throw(wd, eye, forward) // E8
 		if has_throw && t >= throw_at {
 			throw_at += throw_every
 			has_throw = throw_every > 0
@@ -424,7 +416,7 @@ main :: proc() {
 		if n == 0 && gpu.env("NME_LOOKS") == "on" do looks_place(wd, eye, forward)
 		fireballs_frame(wd, t)
 		nw.draw(wd, eye, forward, t)
-		if y := &ride.y; way_log != "" do fmt.sbprintfln(&way, "%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.5f", g.input.frame, eye.x, eye.y, eye.z, math.to_degrees(math.atan2(forward.x, -forward.z)), math.to_degrees(math.asin(clamp(forward.y, -1, 1))), y.at.x, y.at.y, y.at.z, y.yaw, y.speed, y.high, int(y.state) if y.on else -1, glfw.GetTime())
+		if y := &ride.y; way_log != "" do fmt.sbprintfln(&way, "%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.5f", n + 1, eye.x, eye.y, eye.z, math.to_degrees(math.atan2(forward.x, -forward.z)), math.to_degrees(math.asin(clamp(forward.y, -1, 1))), y.at.x, y.at.y, y.at.z, y.yaw, y.speed, y.high, int(y.state) if y.on else -1, eng.get_time())
 		sounds_frame(sounds, wd, &ride.y, eye, forward, dt)
 		if rec.on {
 			part := sounds_film(sounds)
@@ -433,7 +425,7 @@ main :: proc() {
 		gpu.record_frame(&rec, frame) // (before the text: none in the film)
 		if text_on && !snap { 	// the debug shot without the text
 			fps := 1000 / max(cpu_ms, 0.001)
-			gpu.text_line(
+			eng.text_grid_line(
 				&text,
 				0,
 				fmt.tprintf(
@@ -445,7 +437,7 @@ main :: proc() {
 					frame.extent.height,
 				),
 			)
-			gpu.text_line(
+			eng.text_grid_line(
 				&text,
 				1,
 				fmt.tprintf(
@@ -460,7 +452,7 @@ main :: proc() {
 					len(wd.lights),
 				),
 			)
-			gpu.text_line(
+			eng.text_grid_line(
 				&text,
 				2,
 				fmt.tprintf(
@@ -475,44 +467,42 @@ main :: proc() {
 					nw.display_at(&wd.eye_curve, math.pow(10, wd.eye_push.adapt.x)),
 				),
 			)
-			gpu.text_line(
+			eng.text_grid_line(
 				&text,
 				3,
-				ride_help(&ride, gpu.pad(&g).used) if ride.y.on else "left stick: walk   right stick: look   right trigger: run   X: board the gyrocopter   menu button: record" if foot.on && gpu.pad(&g).used else "W A S D: walk   mouse: look   Shift: run   C: crouch   Space: fireball   F: fly   G: fly by itself   R: record   N: day or night   F1: settings menu   F2: hide this   F12: debug shot   Esc: quit" if foot.on else "W: higher   S: lower   A D: aside   mouse: steer   G: stop   F: walk   R: record   N: day or night   F1: settings menu   F2: hide this   F12: debug shot   Esc: quit" if free.auto else "W A S D, Q E: move   right mouse: look   Shift: fast   Space: fireball   F: walk   G: fly by itself   R: record   N: day or night   F1: settings menu   F2: hide this   F12: debug shot   Esc: quit",
+				ride_help(&ride, eng.gamepad().used) if ride.y.on else "left stick: walk   right stick: look   right trigger: run   X: board the gyrocopter   menu button: record" if foot.on && eng.gamepad().used else "W A S D: walk   mouse: look   Shift: run   C: crouch   Space: fireball   F: fly   G: fly by itself   R: record   N: day or night   F1: settings menu   F2: hide this   F12: debug shot   Esc: quit" if foot.on else "W: higher   S: lower   A D: aside   mouse: steer   G: stop   F: walk   R: record   N: day or night   F1: settings menu   F2: hide this   F12: debug shot   Esc: quit" if free.auto else "W A S D, Q E: move   right mouse: look   Shift: fast   Space: fireball   F: walk   G: fly by itself   R: record   N: day or night   F1: settings menu   F2: hide this   F12: debug shot   Esc: quit",
 			)
 		}
-		if line := ride_line(&ride, &foot, wd, gpu.pad(&g).used) if interactive else "";
+		if line := ride_line(&ride, &foot, wd, eng.gamepad().used) if interactive else "";
 		   !snap && line != "" {
-			gpu.text_line(&said, 0, line)
-			wide, tall := i32(frame.extent.width), i32(frame.extent.height)
-			gpu.text_draw(
-				&g,
+			eng.text_grid_line(&said, 0, line)
+			wide, tall := int(frame.extent.width), int(frame.extent.height)
+			eng.show_text_grid(
 				&said,
 				{
-					(wide - i32(len(line)) * 6 * SAID_SCALE) / 2,
-					tall * 4 / 5 if ride.y.on else tall * 3 / 4,
+					f32((wide - len(line) * 6 * SAID_SCALE) / 2),
+					f32(tall * 4 / 5 if ride.y.on else tall * 3 / 4),
 				},
 			) // (aboard: on the shield before the hands)
 		}
-		if !snap && rec.on do gpu.text_line(&text, 7, fmt.tprintf("REC %.1f s   R: stop", f32(rec.frames) / gpu.RECORD_RATE))
-		if !snap && reload_problem != "" do gpu.text_line(&text, 6, fmt.tprintf("NOT RELOADED: %s", reload_problem))
-		if !snap && message != "" && glfw.GetTime() < message_until do gpu.text_line(&text, 5, message)
+		if !snap && rec.on do eng.text_grid_line(&text, 7, fmt.tprintf("REC %.1f s   R: stop", f32(rec.frames) / gpu.RECORD_RATE))
+		if !snap && reload_problem != "" do eng.text_grid_line(&text, 6, fmt.tprintf("NOT RELOADED: %s", reload_problem))
+		if !snap && message != "" && eng.get_time() < message_until do eng.text_grid_line(&text, 5, message)
 		if !interactive && gpu.env("NME_MENU") == "open" { 	// the menu drawn in a scripted shot (its look checked)
 			menu.open = true
 			if n == 0 { 	// NME_MENU_STEP=<lever number>,<step>: one lever set (checks its relight)
 				if gpu.env("NME_MENU_GI") == "on" do nw.gi_set(wd, true) // (the menu's GI switch, for a check)
 				if ms, mok := parse_floats(gpu.env("NME_MENU_STEP"), 2); mok && int(ms[0]) >= 0 && int(ms[0]) < len(Lever_Id) do lever_set(&menu, wd, Lever_Id(int(ms[0])), int(ms[1]))
 			}
-			menu_frame(&menu, &g, wd, frame, text_on, len(demo.boxes) > 0, view_label)
+			menu_frame(&menu, wd, frame, text_on, len(demo.boxes) > 0, view_label)
 		}
-		gpu.text_draw(&g, &text)
-		if menu.open && !snap do gpu.text_draw(&g, &menu.text, MENU_ORIGIN)
+		eng.show_text_grid(&text)
+		if menu.open && !snap do eng.show_text_grid(&menu.text, MENU_ORIGIN)
 		gpu.frame_end(&g, frame)
 		cpu_ms = math.lerp(cpu_ms, dt * 1000, f32(0.05)) if n > 0 else 0
 		if snap {
 			delete(message)
 			message = debug_shot(
-				&g,
 				wd,
 				wd.s.path,
 				eye,
@@ -523,7 +513,7 @@ main :: proc() {
 				cpu_ms,
 				menu_summary(&menu),
 			)
-			message_until = glfw.GetTime() + 4
+			message_until = eng.get_time() + 4
 			continue
 		}
 		if shot_one != "" {
@@ -563,24 +553,12 @@ main :: proc() {
 	}
 }
 
-// What the program draws on a world's frame, made for this one (after a reload, or through a portal)
-world_new :: proc(g: ^gpu.Gpu, w: ^nw.World, text, said: ^gpu.Text, menu: ^Menu) {
-	gpu.text_destroy(g, text)
-	gpu.text_destroy(g, said)
-	said^ = gpu.text_create(g, &w.frame, SAID_COLS, 1, SAID_SCALE)
-	gpu.text_destroy(g, &menu.text)
-	text^ = gpu.text_create(g, &w.frame)
-	menu.text = gpu.text_create(g, &w.frame, MENU_COLS, MENU_ROWS, MENU_SCALE)
-	menu_sync(menu, w)
-}
-
 // ---------------------------------------------------------------- debug shots
 
 // F12: saves the frame just drawn as debug/town-<UTC time>.png and, beside it, a .txt with what was seen
 // and a command that draws the same view again (NME_CAMERA, NME_TIME, NME_DEMO, NME_SHOT). Returns the
 // line to show on screen.
 debug_shot :: proc(
-	g: ^gpu.Gpu,
 	w: ^nw.World,
 	scene_path: string,
 	eye, forward: [3]f32,
@@ -684,9 +662,9 @@ MOUSE_TURN :: f32(0.085) // degrees a pixel of the mouse (the user, 2026-12-24; 
 PAD_TURN :: [2]f32{120, 80} // degrees/s: a controller's stick held all the way, round and up
 
 // How far one looks round this frame, degrees to the right and up: by the mouse, by a controller
-look_moved :: proc(g: ^gpu.Gpu, dt: f32) -> [2]f32 {return(
-		gpu.mouse_moved(g) * [2]f32{MOUSE_TURN, -MOUSE_TURN} +
-		gpu.pad(g).right * PAD_TURN * min(dt, 0.1) \
+look_moved :: proc(dt: f32) -> [2]f32 {return(
+		eng.mouse_moved() * [2]f32{MOUSE_TURN, -MOUSE_TURN} +
+		eng.gamepad().right * PAD_TURN * min(dt, 0.1) \
 	)}
 
 Free_Camera :: struct {
@@ -707,7 +685,6 @@ free_hold :: proc(c: ^Free_Camera, eye, forward: [3]f32) -> ([3]f32, [3]f32) {
 // The walk's camera until a movement key or the right mouse button is used, then the free one.
 free_camera :: proc(
 	c: ^Free_Camera,
-	g: ^gpu.Gpu,
 	w: ^nw.World,
 	eye, forward: [3]f32,
 	dt: f32,
@@ -715,19 +692,19 @@ free_camera :: proc(
 	[3]f32,
 	[3]f32,
 ) {
-	keys := []i32{glfw.KEY_W, glfw.KEY_A, glfw.KEY_S, glfw.KEY_D, glfw.KEY_Q, glfw.KEY_E}
-	looking := gpu.mouse_down(g, glfw.MOUSE_BUTTON_RIGHT)
-	gpu.mouse_capture(g, looking)
+	keys := []eng.Key{.W, .A, .S, .D, .Q, .E}
+	looking := eng.mouse_down(.RIGHT)
+	eng.capture_mouse(looking)
 	if !c.on {
 		used := looking
-		for k in keys do used ||= gpu.key_down(g, k)
+		for k in keys do used ||= eng.key_down(k)
 		if !used do return eye, forward
 		c.on, c.eye = true, eye // start where the walk is, looking its way
 		c.yaw = math.to_degrees(math.atan2(forward.x, -forward.z))
 		c.pitch = math.to_degrees(math.asin(clamp(forward.y, -1, 1)))
 	}
 	if looking {
-		m := gpu.mouse_moved(g)
+		m := eng.mouse_moved()
 		c.yaw += m.x * MOUSE_TURN
 		c.pitch = clamp(c.pitch - m.y * MOUSE_TURN, -89, 89)
 	}
@@ -735,13 +712,13 @@ free_camera :: proc(
 	f := [3]f32{math.sin(y) * math.cos(p), math.sin(p), -math.cos(y) * math.cos(p)}
 	right := linalg.normalize(linalg.cross(f, [3]f32{0, 1, 0}))
 	move: [3]f32
-	if gpu.key_down(g, glfw.KEY_W) do move += f
-	if gpu.key_down(g, glfw.KEY_S) do move -= f
-	if gpu.key_down(g, glfw.KEY_D) do move += right
-	if gpu.key_down(g, glfw.KEY_A) do move -= right
-	if gpu.key_down(g, glfw.KEY_E) do move.y += 1
-	if gpu.key_down(g, glfw.KEY_Q) do move.y -= 1
-	speed: f32 = (FREE_FAST if w.land.on else 16) if gpu.key_down(g, glfw.KEY_LEFT_SHIFT) else 4 // metres a second (over a land: there is far to go)
+	if eng.key_down(.W) do move += f
+	if eng.key_down(.S) do move -= f
+	if eng.key_down(.D) do move += right
+	if eng.key_down(.A) do move -= right
+	if eng.key_down(.E) do move.y += 1
+	if eng.key_down(.Q) do move.y -= 1
+	speed: f32 = (FREE_FAST if w.land.on else 16) if eng.key_down(.LEFT_SHIFT) else 4 // metres a second (over a land: there is far to go)
 	if move != {} do c.eye += linalg.normalize(move) * speed * min(dt, 0.1)
 	c.eye.y = max(c.eye.y, nw.ground_height(w, c.eye.xz) + 0.1)
 	return c.eye, f
@@ -787,21 +764,21 @@ auto_switch :: proc(c: ^Free_Camera, w: ^nw.World, eye, forward: [3]f32) {
 	} // (in the air: the height it has)
 }
 
-auto_frame :: proc(c: ^Free_Camera, g: ^gpu.Gpu, w: ^nw.World, dt: f32) -> ([3]f32, [3]f32) {
+auto_frame :: proc(c: ^Free_Camera, w: ^nw.World, dt: f32) -> ([3]f32, [3]f32) {
 	dt := min(dt, 0.1)
 	a := &c.fly
-	gpu.mouse_capture(g, true)
-	m := gpu.mouse_moved(g)
+	eng.capture_mouse(true)
+	m := eng.mouse_moved()
 	c.yaw += m.x * MOUSE_TURN
 	c.pitch = clamp(c.pitch - m.y * MOUSE_TURN, -89, 89)
 	y, p := math.to_radians(c.yaw), math.to_radians(c.pitch)
 	way, side := [2]f32{math.sin(y), -math.cos(y)}, [2]f32{math.cos(y), math.sin(y)}
 	climb, aside: f32
 	test := gpu.env("NME_AUTO")
-	if gpu.key_down(g, glfw.KEY_W) || test == "up" do climb += AUTO_CLIMB
-	if gpu.key_down(g, glfw.KEY_S) || test == "down" do climb -= AUTO_CLIMB
-	if gpu.key_down(g, glfw.KEY_D) do aside += 1
-	if gpu.key_down(g, glfw.KEY_A) do aside -= 1
+	if eng.key_down(.W) || test == "up" do climb += AUTO_CLIMB
+	if eng.key_down(.S) || test == "down" do climb -= AUTO_CLIMB
+	if eng.key_down(.D) do aside += 1
+	if eng.key_down(.A) do aside -= 1
 
 	taken_off := clamp(a.high / min(a.above, 30), 0.1, 1) // (from the ground: up first, then on)
 	a.flow +=
@@ -862,30 +839,22 @@ foot_switch :: proc(
 }
 
 // One frame on foot (playing: the keys and the mouse are the walker's; else it only stands or falls)
-foot_frame :: proc(
-	f: ^On_Foot,
-	g: ^gpu.Gpu,
-	w: ^nw.World,
-	dt: f32,
-	playing: bool,
-) -> (
-	eye, forward: [3]f32,
-) {
+foot_frame :: proc(f: ^On_Foot, w: ^nw.World, dt: f32, playing: bool) -> (eye, forward: [3]f32) {
 	ahead, right: f32
 	run := false
 	if gpu.env("NME_WALK") == "ahead" do ahead = 1 // (scripts: straight on)
 	if playing {
-		gpu.mouse_capture(g, true)
-		m, p := look_moved(g, dt), gpu.pad(g)
+		eng.capture_mouse(true)
+		m, p := look_moved(dt), eng.gamepad()
 		f.k.yaw += m.x
 		f.k.pitch = clamp(f.k.pitch + m.y, -89, 89)
 		ahead, right = ahead + p.left.y, right + p.left.x
-		if gpu.key_down(g, glfw.KEY_W) do ahead += 1
-		if gpu.key_down(g, glfw.KEY_S) do ahead -= 1
-		if gpu.key_down(g, glfw.KEY_D) do right += 1
-		if gpu.key_down(g, glfw.KEY_A) do right -= 1
-		run = gpu.key_down(g, glfw.KEY_LEFT_SHIFT) || p.fast > 0.4
-		if gpu.key_pressed(g, glfw.KEY_C) do f.k.crouch = !f.k.crouch
+		if eng.key_down(.W) do ahead += 1
+		if eng.key_down(.S) do ahead -= 1
+		if eng.key_down(.D) do right += 1
+		if eng.key_down(.A) do right -= 1
+		run = eng.key_down(.LEFT_SHIFT) || p.right_trigger > 0.4
+		if eng.key_pressed(.C) do f.k.crouch = !f.k.crouch
 	}
 	walker_move(w, &f.k, ahead, right, run, dt)
 	return walker_eye(&f.k), walker_forward(&f.k)

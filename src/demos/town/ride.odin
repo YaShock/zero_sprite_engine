@@ -7,12 +7,11 @@
 //   (2026-12-31, the user; until then D higher, A lower, and it turned to where the mouse looked)
 package main
 
+import eng "../../engine"
 import nw "../../engine/world"
-import "../../engine/world/gpu"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
-import "vendor:glfw"
 
 Ride :: struct {
 	y:          Gyro,
@@ -32,8 +31,8 @@ TOO_HIGH :: "Too high to land: go down to 10 m first" // (GYRO_LIFT; it stays fo
 RIDE_NECK :: f32(110) // degrees: no further to a side than that
 
 // E: aboard, or off it; in the air: seen from outside, or from its seat again
-ride_switch :: proc(r: ^Ride, f: ^On_Foot, g: ^gpu.Gpu, w: ^nw.World, menu: bool) {
-	if menu || !gpu.key_pressed(g, glfw.KEY_E) && !gpu.pad_pressed(g, glfw.GAMEPAD_BUTTON_X) do return
+ride_switch :: proc(r: ^Ride, f: ^On_Foot, w: ^nw.World, menu: bool) {
+	if menu || !eng.key_pressed(.E) && !(.X in eng.gamepad().pressed) do return
 	if r.y.on {
 		if gyro_leave(w, &r.y, &f.k) {
 			f.on = true
@@ -54,36 +53,27 @@ ride_switch :: proc(r: ^Ride, f: ^On_Foot, g: ^gpu.Gpu, w: ^nw.World, menu: bool
 	}
 }
 
-ride_frame :: proc(
-	r: ^Ride,
-	g: ^gpu.Gpu,
-	w: ^nw.World,
-	dt: f32,
-	playing: bool,
-) -> (
-	eye, forward: [3]f32,
-) {
+ride_frame :: proc(r: ^Ride, w: ^nw.World, dt: f32, playing: bool) -> (eye, forward: [3]f32) {
 	y := &r.y
 	r.said_for -= dt
 	wants: Gyro_Wants
 	if playing {
-		gpu.mouse_capture(g, true)
-		m, p := look_moved(g, dt), gpu.pad(g)
+		eng.capture_mouse(true)
+		m, p := look_moved(dt), eng.gamepad()
 		r.yaw += m.x
 		r.pitch = clamp(r.pitch + m.y, -80, 80)
 		wants = {
 			turn   = p.left.x,
 			higher = p.left.y,
-			faster = p.fast - p.slow,
+			faster = p.right_trigger - p.left_trigger,
 		}
-		if gpu.key_down(g, glfw.KEY_W) do wants.faster += 1
-		if gpu.key_down(g, glfw.KEY_S) do wants.faster -= 1
-		if gpu.key_down(g, glfw.KEY_D) do wants.turn += 1
-		if gpu.key_down(g, glfw.KEY_A) do wants.turn -= 1
-		if gpu.key_down(g, glfw.KEY_SPACE) do wants.higher += 1
-		if gpu.key_down(g, glfw.KEY_C) do wants.higher -= 1
-		if (gpu.key_pressed(g, glfw.KEY_F) || gpu.pad_pressed(g, glfw.GAMEPAD_BUTTON_A)) &&
-		   !r.outside {
+		if eng.key_down(.W) do wants.faster += 1
+		if eng.key_down(.S) do wants.faster -= 1
+		if eng.key_down(.D) do wants.turn += 1
+		if eng.key_down(.A) do wants.turn -= 1
+		if eng.key_down(.SPACE) do wants.higher += 1
+		if eng.key_down(.C) do wants.higher -= 1
+		if (eng.key_pressed(.F) || (.A in eng.gamepad().pressed)) && !r.outside {
 			if y.state == .Rising || y.state == .Flying {
 				if !gyro_land(y) do r.said, r.said_for = TOO_HIGH, 3
 			} else do gyro_lift(w, y)

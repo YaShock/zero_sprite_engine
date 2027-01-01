@@ -165,6 +165,17 @@ window_mouse_position :: proc() -> Vector2 {
 	return vk_mouse_position()
 }
 
+// How far the mouse moved since the last frame, in screen units
+mouse_moved :: proc() -> Vector2 {
+	return vk_window.moved
+}
+
+// Hides the cursor and lets it move without bounds (looking around with mouse_moved), or
+// gives it back
+capture_mouse :: proc(on: bool) {
+	vk_capture_mouse(on)
+}
+
 // The next character typed since the last frame, 0 when there are no more (call it until 0)
 char_pressed :: proc() -> rune {
 	return vk_char_pressed()

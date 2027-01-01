@@ -119,6 +119,7 @@ init_context :: proc(init: InitOptions) {
 	engine.vsync = init.vsync
 	engine.vsync_on = init.vsync == .On || (init.vsync == .Auto && init.fps > 0)
 	gfx_open_window(init)
+	load_input_script()
 	init_profiler(init.title)
 	if !init.no_shader_manifest {
 		load_shader_manifest(init.title)
@@ -373,6 +374,7 @@ begin_frame :: proc() -> (delta_time: f32, ok: bool) {
 	engine.time += f64(dt)
 	engine.frame_dt = dt
 	update_viewport()
+	hide_text_grids()
 	return dt, true
 }
 

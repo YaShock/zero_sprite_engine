@@ -813,6 +813,7 @@ clear_scene :: proc() {
 			remove_entity(layer.entity_ids[0])
 		}
 	}
+	clear(&grid_entities)
 }
 
 @(private)

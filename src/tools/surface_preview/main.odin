@@ -29,7 +29,6 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import "vendor:glfw"
 
 Push :: struct {
 	size_time: [4]f32,
@@ -209,11 +208,10 @@ main :: proc() {
 	mode: u32 = 0
 	if v, vok := strconv.parse_int(gpu.env("NME_PANEL")); vok && v >= 1 && v <= 4 do mode = u32(v)
 	saved := 0
-	f12_was := false
 	last_check := time.now()
 	for n := 0; gpu.frame_begin(&g, &frame); n += 1 {
 		t := eng.time()
-		for k in 0 ..= 4 do if glfw.GetKey(g.window, glfw.KEY_0 + i32(k)) == glfw.PRESS do mode = u32(k)
+		for k in 0 ..= 4 do if eng.key_down(eng.Key(int(eng.Key.ZERO) + k)) do mode = u32(k)
 		if time.since(last_check) > 250 * time.Millisecond { 	// the file saved again: its new values
 			last_check = time.now()
 			if st, err := os.modification_time_by_path(params_path); err == nil && st != stamp {
@@ -234,13 +232,11 @@ main :: proc() {
 			fmt.println("shot:", path, "ok" if eng.image_save(&frame, path) else "FAILED")
 			break
 		}
-		f12 := glfw.GetKey(g.window, glfw.KEY_F12) == glfw.PRESS
-		if f12 && !f12_was {
+		if eng.key_pressed(.F12) {
 			os.make_directory_all("debug/preview")
 			saved += 1
 			out := fmt.tprintf("debug/preview/%d.png", saved)
 			fmt.println("saved:", out, "ok" if eng.image_save(&frame, out) else "FAILED")
 		}
-		f12_was = f12
 	}
 }

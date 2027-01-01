@@ -1,5 +1,5 @@
-// The world's frame on the engine's (eng.begin_frame, eng.end_frame): its input and its text, its
-// picture shown on the engine's picture layer, and the camera for the engine's looks over it.
+// The world's frame on the engine's (eng.begin_frame, eng.end_frame): its picture shown on the
+// engine's picture layer, and the camera for the engine's looks over it.
 //
 // The clock is the engine's scene time (eng.time), the passes' times are eng.pass_times and
 // eng.passes_ms. Settings come from env vars:
@@ -9,16 +9,14 @@ package gpu
 import eng "../.."
 import "core:strconv"
 
-// Starts a frame (eng.begin_frame), times its passes and reads the input. `target` is the image
-// the frame's passes write (discarded: they write all of it). Returns false when the window
-// should close (or Esc, or the engine's benchmark is over).
+// Starts a frame (eng.begin_frame) and times its passes. `target` is the image the frame's passes
+// write (discarded: they write all of it). Returns false when the window should close (or Esc,
+// or the engine's benchmark is over).
 frame_begin :: proc(g: ^Gpu, target: ^eng.Image) -> bool {
 	if eng.key_down(.ESCAPE) do return false
 	if _, ok := eng.begin_frame(); !ok do return false
 	eng.profile_begin("update") // (the world's work for the frame, until frame_end, as a game's update)
 	eng.time_passes()
-	input_frame(g)
-	texts_hide(g)
 	g.distance = nil
 	frame_target(target)
 	return true
