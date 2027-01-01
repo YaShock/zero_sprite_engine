@@ -840,7 +840,7 @@ forest_frame :: proc(w: ^World, push: ^Push) {
 		some = true
 	}
 	f.ready = true
-	if some do eng.memory_barrier(g.cmd, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}, {.VERTEX_SHADER, .COMPUTE_SHADER}, {.SHADER_SAMPLED_READ})
+	if some do eng.memory_barrier(eng.frame_commands(), {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}, {.VERTEX_SHADER, .COMPUTE_SHADER}, {.SHADER_SAMPLED_READ})
 
 	if !f.taken do forest_pictures(w)
 	grass_frame(w)
@@ -900,7 +900,7 @@ mean_frame :: proc(w: ^World, push: ^Push) {
 	f.rays += add
 	if add > 0 && f.rays == FOREST_RAYS { 	// whole: back to the CPU, without waiting for it
 		eng.memory_barrier(
-			g.cmd,
+			eng.frame_commands(),
 			{.COMPUTE_SHADER},
 			{.SHADER_STORAGE_WRITE},
 			{.COPY},
@@ -909,9 +909,9 @@ mean_frame :: proc(w: ^World, push: ^Push) {
 		region := vk.BufferCopy {
 			size = vk.DeviceSize(f.sums.size),
 		}
-		vk.CmdCopyBuffer(g.cmd, f.sums.buffer, f.sums_back.buffer, 1, &region)
-		eng.memory_barrier(g.cmd, {.COPY}, {.TRANSFER_WRITE}, {.HOST}, {.HOST_READ})
-		f.back_in = gpu.FRAMES_IN_FLIGHT + 1
+		vk.CmdCopyBuffer(eng.frame_commands(), f.sums.buffer, f.sums_back.buffer, 1, &region)
+		eng.memory_barrier(eng.frame_commands(), {.COPY}, {.TRANSFER_WRITE}, {.HOST}, {.HOST_READ})
+		f.back_in = eng.FRAMES_IN_FLIGHT + 1
 	}
 }
 
@@ -1134,7 +1134,7 @@ forest_pictures :: proc(w: ^World) {
 		eng.compute_run(&f.levels, 32 * FOREST_CELL.x >> u32(l), 10 * FOREST_CELL.y >> u32(l), &p)
 	}
 	eng.memory_barrier(
-		g.cmd,
+		eng.frame_commands(),
 		{.COMPUTE_SHADER},
 		{.SHADER_STORAGE_WRITE},
 		{.FRAGMENT_SHADER, .COMPUTE_SHADER},

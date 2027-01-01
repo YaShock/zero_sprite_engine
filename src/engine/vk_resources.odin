@@ -10,6 +10,8 @@ package engine
 // end_frame, in order with the passes; the rest runs at once and waits for the GPU.
 
 import "core:mem"
+import "core:strings"
+import stbi "vendor:stb/image"
 import vk "vendor:vulkan"
 
 Image :: struct {
@@ -32,13 +34,6 @@ Buffer :: struct {
 
 // Bytes buffer_write and image_write may send in one frame
 FRAME_WRITES :: 16 << 20
-
-// The frame's command buffer, outside rendering, for what the engine records for other code
-@(private)
-frame_commands :: proc() -> vk.CommandBuffer {
-	cmd, _ := vulkan_frame()
-	return cmd
-}
 
 // ---------------------------------------------------------------------------------------
 // Images
@@ -132,6 +127,45 @@ image_write :: proc(img: ^Image, x, y, w, h: int, data: []byte) -> bool {
 	}
 	vk.CmdCopyBufferToImage(frame_commands(), buffer, img.image, .GENERAL, 1, &region)
 	return true
+}
+
+// Saves an R8G8B8A8_UNORM image that is in TRANSFER_SRC_OPTIMAL layout (show_picture leaves its
+// image so; call this after end_frame) as a PNG, or a BMP, which is faster to write, if `path`
+// ends in .bmp. Waits for the GPU. Returns whether the file was written.
+image_save :: proc(img: ^Image, path: string) -> bool {
+	wait_idle()
+	w, h := int(img.extent.width), int(img.extent.height)
+	buf := buffer_create(w * h * 4, {.TRANSFER_DST}, host = true)
+	defer buffer_destroy(&buf)
+	Copy :: struct {
+		img: ^Image,
+		buf: ^Buffer,
+	}
+	c := Copy{img, &buf}
+	run_once(proc(cmd: vk.CommandBuffer, user: rawptr) {
+			c := (^Copy)(user)
+			region := vk.BufferImageCopy {
+				imageSubresource = {aspectMask = {.COLOR}, layerCount = 1},
+				imageExtent = {c.img.extent.width, c.img.extent.height, 1},
+			}
+			vk.CmdCopyImageToBuffer(
+				cmd,
+				c.img.image,
+				.TRANSFER_SRC_OPTIMAL,
+				c.buf.buffer,
+				1,
+				&region,
+			)
+		}, &c)
+	// The writer reads each byte many times, and the GPU's buffer is slow to read
+	pixels := make([]byte, w * h * 4)
+	defer delete(pixels)
+	mem.copy(raw_data(pixels), buf.mapped, len(pixels))
+	file := strings.clone_to_cstring(path, context.temp_allocator)
+	if strings.has_suffix(path, ".bmp") {
+		return stbi.write_bmp(file, i32(w), i32(h), 4, raw_data(pixels)) != 0
+	}
+	return stbi.write_png(file, i32(w), i32(h), 4, raw_data(pixels), auto_cast (w * 4)) != 0
 }
 
 // A stack of square 8-bit pictures, each with all its smaller copies

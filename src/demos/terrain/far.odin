@@ -275,29 +275,26 @@ bundles_into :: proc(
 @(private = "file")
 Pass_Sum :: struct {
 	direct, far, light, all: f64,
-	n:                       int,
 }
-@(private = "file")
-sums: Pass_Sum
-@(private = "file")
-summing: bool
 
-far_timed :: proc(names: []string, ms: []f64) {
-	if !summing do return
-	for name, i in names {
-		switch name {
+// The milliseconds a frame of the passes measured, by what they do
+@(private = "file")
+far_sums :: proc(measured: ^eng.PassSums) -> (sums: Pass_Sum) {
+	for p in measured.passes {
+		ms := p.ms / f64(measured.frames)
+		switch p.name {
 		case "terrain_live_grid", "terrain_live_hide", "terrain_live_seen", "terrain_live_listed":
-			sums.direct += ms[i]
+			sums.direct += ms
 		case "terrain_far_draw", "terrain_live_far", "terrain_live_far_sharp":
-			sums.far += ms[i]
+			sums.far += ms
 		case "terrain_live_shade":
-			sums.light += ms[i]
+			sums.light += ms
 		case "picture":
 			continue
 		}
-		sums.all += ms[i]
+		sums.all += ms
 	}
-	sums.n += 1
+	return
 }
 
 far_test :: proc(a: ^Live, stand, look: [3]f32) {
@@ -327,16 +324,16 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 		w := v
 		w.eye += side * FAR_FROM * FAR_MOVED * 0.9
 		draw(a, w, true)
-		gpu.image_save_png(g, &a.frame, fmt.tprintf("debug/terrain/%s_circle.png", v.name))
+		eng.image_save(&a.frame, fmt.tprintf("debug/terrain/%s_circle.png", v.name))
 		a.far.tint = true
 		draw(a, w, true)
-		gpu.image_save_png(g, &a.frame, fmt.tprintf("debug/terrain/%s_tint.png", v.name))
+		eng.image_save(&a.frame, fmt.tprintf("debug/terrain/%s_tint.png", v.name))
 		a.far.tint = false
 		draw(a, w, false)
-		gpu.image_save_png(g, &a.frame, fmt.tprintf("debug/terrain/%s_all.png", v.name))
+		eng.image_save(&a.frame, fmt.tprintf("debug/terrain/%s_all.png", v.name))
 		a.crude = true
 		draw(a, w, false)
-		gpu.image_save_png(g, &a.frame, fmt.tprintf("debug/terrain/%s_crude.png", v.name))
+		eng.image_save(&a.frame, fmt.tprintf("debug/terrain/%s_crude.png", v.name))
 		a.crude = false
 	}
 	a.samples = 1
@@ -351,6 +348,8 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 		speed, up, turn: f32,
 	}
 	only := strings.clone(gpu.env("NME_T_ONLY"))
+	measured: eng.PassSums
+	defer delete(measured.passes)
 	names := [3]string{"all, crude", "all, hidden left out", "circle"}
 	for m in ([]Move{{"standing", 0, 1.6, 0}, {"walk, 3 m/s", 3, 1.6, 0}, {"run, 6 m/s", 6, 1.6, 0}, {"turning, 180 deg/s", 0, 1.6, 180}, {"flight, 50 m/s", 50, 200, 0}, {"flight, 100 m/s", 100, 200, 0}}) do for way in 0 ..= 2 {
 		on := way == 2
@@ -362,10 +361,12 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 		if on do fill(a, {"", eye, look})
 		a.far.on = on
 		cpu := 0.0
+		eng.pass_sums_clear(&measured)
 		FRAMES :: 300
 		for n in 0 ..< FRAMES {
-			if n == 60 do summing, sums, a.far.stats, cpu = true, {}, {}, 0
+			if n == 60 do a.far.stats, cpu = {}, 0
 			if !gpu.frame_begin(g, &a.frame) do return
+			if n >= 60 do eng.pass_sums_add(&measured)
 			eye += -along * m.speed / 60
 			turn := math.to_radians(m.turn) * f32(n) / 60
 			d := along * math.cos(turn) + side * math.sin(turn)
@@ -377,10 +378,9 @@ far_test :: proc(a: ^Live, stand, look: [3]f32) {
 			gpu.frame_end(g, &a.frame)
 			free_all(context.temp_allocator)
 		}
-		summing = false
-		n := f64(sums.n)
+		sums := far_sums(&measured)
 		st := a.far.stats
-		fmt.printfln("%-20s %-20s GPU %.2f ms (drawn %.2f, slices %.2f, light %.2f), CPU %.2f; slices a frame %.1f, the most %d, moved at most %.1f x the measure; rows filled %.0f%%", m.name, names[way], sums.all / n, sums.direct / n, sums.far / n, sums.light / n, cpu / 240, f64(st.taken) / f64(max(st.frames, 1)), st.worst, st.behind, 100 * st.rows / f64(max(st.taken, 1)))
+		fmt.printfln("%-20s %-20s GPU %.2f ms (drawn %.2f, slices %.2f, light %.2f), CPU %.2f; slices a frame %.1f, the most %d, moved at most %.1f x the measure; rows filled %.0f%%", m.name, names[way], sums.all, sums.direct, sums.far, sums.light, cpu / 240, f64(st.taken) / f64(max(st.frames, 1)), st.worst, st.behind, 100 * st.rows / f64(max(st.taken, 1)))
 	}
 	land_settle(a, stand)
 }
@@ -466,7 +466,7 @@ far_calm :: proc(a: ^Live, stand, along, side: [3]f32) {
 		if !gpu.frame_begin(g, &a.frame) do return
 		live_draw(a, {"", at, linalg.normalize([3]f32{-1, -0.05, 0})}, false, true)
 		gpu.frame_end(g, &a.frame)
-		gpu.image_save_png(g, &a.frame, fmt.tprintf("debug/terrain/end_%d.png", way))
+		eng.image_save(&a.frame, fmt.tprintf("debug/terrain/end_%d.png", way))
 	}
 	fmt.println("the last ring moved on:", c0, "->", l.centre[land.RINGS - 1])
 }
@@ -476,6 +476,8 @@ reach_test :: proc(a: ^Live, shore, look: [3]f32) {
 	g, l := &a.g, &a.land
 	os.make_directory_all("debug/terrain")
 	hill := [2]f32{SHORE_HILL.x, SHORE_HILL.y}
+	measured: eng.PassSums
+	defer delete(measured.passes)
 	for v in ([]View{{"shore_2m", shore, look}, {"shore_50m", shore + {0, 48, 0}, look}, {"shore_300m", shore + {0, 298, 0}, linalg.normalize(look + {0, -0.03, 0})}, {"peak", {hill.x, land_height(l, hill) + 1.6, hill.y}, linalg.normalize(look + {0, -0.05, 0})}}) {
 		// (0: as the air lets; the first is thrown away: the card waking up)
 		for km, turn in ([]f32{0, 0, 45, 30, 20, 0}) {
@@ -485,8 +487,7 @@ reach_test :: proc(a: ^Live, shore, look: [3]f32) {
 			if !gpu.frame_begin(g, &a.frame) do return
 			live_draw(a, v, true, true)
 			gpu.frame_end(g, &a.frame)
-			gpu.image_save_png(
-				g,
+			eng.image_save(
 				&a.frame,
 				fmt.tprintf(
 					"debug/terrain/reach_%s_%s.png",
@@ -496,18 +497,19 @@ reach_test :: proc(a: ^Live, shore, look: [3]f32) {
 			)
 			a.samples = 1
 			cpu := 0.0
+			eng.pass_sums_clear(&measured)
 			for n in 0 ..< 240 {
-				if n == 60 do summing, sums, cpu = true, {}, 0
+				if n == 60 do cpu = 0
 				if !gpu.frame_begin(g, &a.frame) do return
+				if n >= 60 do eng.pass_sums_add(&measured)
 				t := time.tick_now()
 				live_draw(a, v, true, true)
 				cpu += time.duration_milliseconds(time.tick_since(t))
 				gpu.frame_end(g, &a.frame)
 				free_all(context.temp_allocator)
 			}
-			summing = false
-			n := f64(sums.n)
-			if turn > 0 do fmt.printfln("%-11s end %4.1f km%s: ground and things %.3f ms, light %.3f, CPU %.2f, %d tiles", v.name, reach_of(a, v.eye.y) / 1000, ", trees to 10" if trees else "", sums.direct / n, sums.light / n, cpu / 180, a.n_tiles)
+			sums := far_sums(&measured)
+			if turn > 0 do fmt.printfln("%-11s end %4.1f km%s: ground and things %.3f ms, light %.3f, CPU %.2f, %d tiles", v.name, reach_of(a, v.eye.y) / 1000, ", trees to 10" if trees else "", sums.direct, sums.light, cpu / 180, a.n_tiles)
 		}
 	}
 	a.reach_most, a.things_most = 0, 0

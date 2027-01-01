@@ -37,7 +37,7 @@ over_picture :: proc(w: ^World, pass: ^eng.GpuProgram, push: Push, view: [2]u32,
 	push.sun = {}
 	if w.land.on do push.sun = {w.s.file.atmosphere.haze if w.s.file.atmosphere.haze > 0 else 1, w.land.reach, 0, 0}
 	eng.memory_barrier(
-		w.g.cmd,
+		eng.frame_commands(),
 		{.COMPUTE_SHADER},
 		{.SHADER_WRITE},
 		{.COLOR_ATTACHMENT_OUTPUT, .FRAGMENT_SHADER},
@@ -45,7 +45,7 @@ over_picture :: proc(w: ^World, pass: ^eng.GpuProgram, push: Push, view: [2]u32,
 	)
 	eng.raster_draw(pass, &w.hdr, nil, {}, corners, n, &push, size = view, onto = true)
 	eng.memory_barrier(
-		w.g.cmd,
+		eng.frame_commands(),
 		{.FRAGMENT_SHADER},
 		{.SHADER_WRITE},
 		{.COMPUTE_SHADER},

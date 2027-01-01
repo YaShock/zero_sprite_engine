@@ -167,9 +167,6 @@ App :: struct {
 	grown:                                                            f64, // ms
 }
 app: App
-names: [dynamic]string
-sums_ms: [dynamic]f64
-timed := -1
 
 main :: proc() {
 	a := &app
@@ -337,15 +334,6 @@ main :: proc() {
 		)
 	}
 	if a.meadow_new {tile_create(a, pic, store); map_create(a, pic, store)}
-	g.on_timings = proc(g: ^gpu.Gpu, n: []string, ms: []f64) {
-		if timed < 0 do return
-		for name, i in n {
-			k, found := slice.linear_search(names[:], name)
-			if !found {append(&names, name); append(&sums_ms, 0); k = len(names) - 1}
-			sums_ms[k] += ms[i]
-		}
-		timed += 1
-	}
 	a.side =
 		0 if gpu.env("NME_W_SIDE") == "30" else 3 if gpu.env("NME_W_TREE") == "whole" || a.meadow_new else 1
 	grass_read(a)
@@ -1216,7 +1204,7 @@ walk :: proc(a: ^App) {
 			2,
 			fmt.tprintf(
 				"GPU %.1f ms (4 samples a pixel; no upscaler here)   %d twigs drawn",
-				g.gpu_ms,
+				eng.passes_ms(),
 				a.counts[0],
 			),
 		)
@@ -1224,14 +1212,13 @@ walk :: proc(a: ^App) {
 		gpu.frame_end(g, &a.frame)
 		if gpu.key_pressed(g, glfw.KEY_F12) {
 			os.make_directory_all("debug/wood")
-			gpu.image_save_png(
-				g,
+			eng.image_save(
 				&a.frame,
 				fmt.tprintf("debug/wood/wood-%d.png", time.time_to_unix(time.now())),
 			)
 			last = time.tick_now()
 		}
-		if path := gpu.shot_due(n - 1); path != "" {gpu.image_save_png(g, &a.frame, path); break}
+		if path := gpu.shot_due(n - 1); path != "" {eng.image_save(&a.frame, path); break}
 		if sun_due {sun_due = false; sun_set(a)}
 		if wood_due {wood_due = false; eng.wait_idle(); plant(a)}
 		if auto && n > 200 do break
@@ -1260,7 +1247,7 @@ rise :: proc(a: ^App) {
 			draw(a, v)
 			gpu.frame_end(g, &a.frame)
 			if k < 21 do continue
-			gpu.image_save_png(g, &a.frame, fmt.tprintf("%s/f%02d.png", into, k - 21))
+			eng.image_save(&a.frame, fmt.tprintf("%s/f%02d.png", into, k - 21))
 			v.eye += {n.x, n.y, 0} * 0.01 + ahead * n.z * 0.01
 		}
 		return
@@ -1282,22 +1269,21 @@ rise :: proc(a: ^App) {
 		if !gpu.frame_begin(g, &a.frame) do return
 		draw(a, v)
 		gpu.frame_end(g, &a.frame)
-		gpu.image_save_png(g, &a.frame, fmt.tprintf("%s/%v_%v.png", into, high, way))
+		eng.image_save(&a.frame, fmt.tprintf("%s/%v_%v.png", into, high, way))
 		held: [16]u32
 		eng.buffer_read(&a.args, bytes_of(held[:]))
 		a.samples = 1
-		clear(&names); clear(&sums_ms)
+		sums: eng.PassSums
+		defer delete(sums.passes)
 		for n in 0 ..< 50 {
-			if n == 15 do timed = 0
 			if !gpu.frame_begin(g, &a.frame) do return
+			if n >= 15 do eng.pass_sums_add(&sums)
 			draw(a, v)
 			gpu.frame_end(g, &a.frame)
 			free_all(context.temp_allocator)
 		}
-		n := f64(timed)
-		timed = -1
 		fmt.printf("%6.1f m %-10v blades %5.2f M (3 parts %d, 2 parts %d)", high, way, f64(held[12] + held[13] + held[14]) / 1e6, held[12], held[13])
-		for name, i in names do if len(name) > 5 && name[:5] == "wood_" do fmt.printf(" %s %.2f", name[5:], sums_ms[i] / n)
+		for p in sums.passes do if strings.has_prefix(p.name, "wood_") do fmt.printf(" %s %.2f", p.name[5:], eng.pass_mean(&sums, p.name))
 		fmt.println()
 	}
 }
@@ -1321,7 +1307,7 @@ measure :: proc(a: ^App) {
 			if !gpu.frame_begin(g, &a.frame) do return
 			draw(a, v)
 			gpu.frame_end(g, &a.frame)
-			gpu.image_save_png(g, &a.frame, fmt.tprintf("%s/f%02d.png", into, n))
+			eng.image_save(&a.frame, fmt.tprintf("%s/f%02d.png", into, n))
 			v.eye += (right * step.x + ahead * step.y) * 0.01
 		}
 		return
@@ -1341,21 +1327,20 @@ measure :: proc(a: ^App) {
 		if !gpu.frame_begin(g, &a.frame) do return
 		draw(a, v)
 		gpu.frame_end(g, &a.frame)
-		gpu.image_save_png(g, &a.frame, fmt.tprintf("%s/%s_%s.png", into, v.name, ("wood" if formula else "meadow") if meadow else ("formula" if formula else "picture")))
+		eng.image_save(&a.frame, fmt.tprintf("%s/%s_%s.png", into, v.name, ("wood" if formula else "meadow") if meadow else ("formula" if formula else "picture")))
 		if gpu.env("NME_W_SHORT") != "" do continue
 		a.samples = 1
-		clear(&names); clear(&sums_ms)
+		sums: eng.PassSums
+		defer delete(sums.passes)
 		for n in 0 ..< 200 {
-			if n == 60 do timed = 0
 			if !gpu.frame_begin(g, &a.frame) do return
+			if n >= 60 do eng.pass_sums_add(&sums)
 			draw(a, v)
 			gpu.frame_end(g, &a.frame)
 			free_all(context.temp_allocator)
 		}
-		n := f64(timed)
-		timed = -1
 		fmt.printf("%-7s %-8s", v.name, ("wood" if formula else "meadow") if meadow else ("formula" if formula else "picture"))
-		for name, i in names do if len(name) > 5 && name[:5] == "wood_" do fmt.printf(" %s %.3f", name[5:], sums_ms[i] / n)
+		for p in sums.passes do if strings.has_prefix(p.name, "wood_") do fmt.printf(" %s %.3f", p.name[5:], eng.pass_mean(&sums, p.name))
 		fmt.printfln("   twigs %d", a.counts[0])
 	}
 	taken, _ := eng.gpu_memory_taken()

@@ -141,6 +141,7 @@ Profiler :: struct {
 	total_allocs:    int,
 	rss, rss_start:  int,
 	rss_peak:        int,
+	gpu_memory:      int, // gpu_memory_taken at the last sample: by the report, programs have freed theirs
 	cpu_percent:     f64,
 	cpu_sum:         f64,
 	cpu_samples:     int,
@@ -188,6 +189,11 @@ init_profiler :: proc(title: string) {
 	if os.get_env("ZSE_PROFILE_OVERLAY", context.temp_allocator) == "off" {
 		profiler.overlay = false
 	}
+}
+
+// Whether the profiler is on (ZSE_PROFILE, ZSE_PROFILE_SECONDS, F3)
+profiling :: proc() -> bool {
+	return profiler.active
 }
 
 @(private)
@@ -442,6 +448,7 @@ sample_process :: proc() {
 	profiler.last_sample = now
 	profiler.rss = read_rss()
 	profiler.rss_peak = max(profiler.rss_peak, profiler.rss)
+	profiler.gpu_memory, _ = gpu_memory_taken()
 }
 
 // The render phase's batch flush, where some drivers wait for the display (see run).
@@ -945,6 +952,10 @@ Report :: struct {
 		rss_start_mb, rss_end_mb, rss_peak_mb: f64,
 		allocations_per_frame:                 f64,
 		allocations:                           int,
+		gpu_mb, gpu_peak_mb:                   f64, // of the GPU's, by images and buffers made with image_create and buffer_create
+	},
+	files:       struct {
+		read_mb, written_mb: f64, // since the start
 	},
 	cpu_percent: f64, // of one core
 	entities:    struct {
@@ -1109,13 +1120,18 @@ write_report :: proc() {
 	}
 	r.looks, r.draws = looks[:], rounded(draws, 1)
 
+	_, gpu_most := gpu_memory_taken()
 	r.memory = {
 		rss_start_mb          = rounded(megabytes(profiler.rss_start), 1),
 		rss_end_mb            = rounded(megabytes(read_rss()), 1),
 		rss_peak_mb           = rounded(megabytes(profiler.rss_peak), 1),
 		allocations_per_frame = rounded(f64(profiler.total_allocs) / f64(r.frames), 1),
 		allocations           = profiler.total_allocs,
+		gpu_mb                = rounded(megabytes(profiler.gpu_memory), 1),
+		gpu_peak_mb           = rounded(megabytes(gpu_most), 1),
 	}
+	read, written := read_file_bytes()
+	r.files = {rounded(megabytes(read), 1), rounded(megabytes(written), 1)}
 	r.cpu_percent = rounded(profiler.cpu_sum / f64(max(profiler.cpu_samples, 1)), 1)
 	r.entities = {len(scene.entities), profiler.max_entities}
 

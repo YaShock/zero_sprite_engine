@@ -10,7 +10,66 @@ Each entry records a commit with the engine's own profiler results, so performan
 
 Hardware for all entries so far: NVIDIA GeForce RTX 3070 Laptop GPU.
 
-## Move the world's images, buffers and programs into the engine
+## Move the world's frames, clock and report into the engine
+
+The second part of phase 3 of `docs/LAYOUT.md`.
+
+- The world's `frame_begin` and `frame_end` are thin now: the picture's copy onto its layer is the engine's `show_picture`, the frame's command buffer `frame_commands` (with `frame_slot` and `FRAMES_IN_FLIGHT`, in place of `vulkan_frame`), and saving an image `image_save`. `world/gpu` went from 2,200 lines to 1,800.
+- **One clock.** The world's own is gone: town and the surface preview take the engine's scene time. `set_fixed_step` makes every frame advance by a fixed step (films), and `skip_time` leaves out what a reload or a change between day and night takes. With a fixed step, town's first frame is at one step now, as the engine's is, not at 0, so its pictures are one step later than older builds'. `NME_FIXED_DT` is another name for `ZSE_FIXED_DT`.
+- **One report.** `NME_PROFILE_SECONDS` writes the engine's JSON report in place of NME's text report, for the scene as it is set up (town doesn't play itself, and no overlay is drawn). It warms up for the engine's 5 s, not 2, unless `NME_PROFILE_WARMUP` says otherwise. Every report also has the GPU memory of images and buffers (`gpu_mb`, `gpu_peak_mb`) and the bytes read from and written to files; the world's have a row `disk`.
+- The demos' own measurements (terrain's and wood's) use `passes_ms`, `PassSums`, `pass_sums_add` and `pass_mean` in place of a callback and five ways of adding up.
+- Dropped: `pace.odin`, NME's late-start Vsync, which did nothing since the merge. `NME_VSYNC=late` isn't read any more (it was plain Vsync); `TOWN=tv` asks for `on`.
+- Touched `.odin` files are formatted.
+- Frames, compared with the old build with only its clock's first step changed: of 17 frames of the demos and presets, 10 are identical; the other seven (AlgoGame, Light Room and town's street, bricks, column, sun and looks presets) differ as much as two runs of the old build do. Eight scripted plays have identical positions, and seven of them identical last pictures (the eighth, `gyro`, varies between runs). A recorded film is identical byte for byte. The validation layers report the same messages, and terrain's and wood's measuring modes print the same counts and similar times. Every demo and tool type-checks, also for Windows; `editor --check` passes.
+- Performance: no change that can be told from noise. Town's and the stress test's losses in the tables below are not the new code's: in some runs the GPU stays slow for the whole run, with either build, and nothing changed in how the stress test draws. Three more runs of each build (GPU ms/frame, all five):
+
+| Demo | Old | New |
+|---|---|---|
+| Town | 2.69, 2.68, 2.64, **4.31**, 2.80 | 2.75, **5.79**, 2.67, 2.99, **5.74** |
+| Stress test | 2.63, 2.53, 2.62, 2.74, **4.98** | 2.53, 2.57, 2.66, **5.06**, **4.79** |
+
+  Town's `update` takes 0.87 ms old and 0.89 ms new on average over the five runs, each between 0.83 and 0.94. The rest of this entry is from the first two runs of each.
+
+Measured alternately with 7a9801a in one session (old, new, new, old).
+
+Vulkan:
+
+| Demo | FPS | Frame ms (median / p99 / worst) | Hitches | GPU ms/frame | CPU | Startup ms | Shaders compiled |
+|---|---|---|---|---|---|---|---|
+| Breakout | 80.8 | 11.70 / 19.64 / 38.92 | 10 | 0.94 | 96% | 41 | 0 (36 from manifest in 6 ms) |
+| Tower defense | 58.3 | 16.72 / 23.81 / 45.73 | 3 | 0.38 | 88% | 52 | 0 (42 from manifest in 8 ms) |
+| Galcon | 58.6 | 16.75 / 22.11 / 28.78 | 0 | 0.98 | 90% | 35 | 0 (29 from manifest in 4–5 ms) |
+| AlgoGame | 52.2 | 18.43 / 27.60 / 38.65 | 1 | 2.16 | 96% | 62 | 0 (24 from manifest in 4 ms) |
+| Light Room | 40.3 | 23.95 / 34.81 / 55.72 | 1 | 3.65 | 98% | 204 | 0 (37 from manifest in 19 ms) |
+| Town | 51.8 | 18.10 / 33.58 / 55.56 | 18 | 4.27 | 146% | 5593 | 2 |
+
+Most expensive looks (GPU ms/frame, Vulkan): Breakout: `wall_background_look` 0.49 ms, `brick_look` 0.36 ms; Tower defense: `terrain_look` 0.10 ms, `enemy_look` 0.08 ms; Galcon: `space_look` 0.69 ms, `planet_look` 0.24 ms; AlgoGame: `unless_hidden` 0.44 ms, `light_splats_look` 0.42 ms, `jelly_look` 0.38 ms; Light Room: `surface_buffer_look` 0.83 ms, `room_look` 0.54 ms, `object_gbuffer_look` 0.47 ms; Town: `land` 1.02 ms, `scene_shade_land` 0.66 ms, `upscale_blend` 0.44 ms.
+
+Stress test, the average of two runs (frames-old-1, frames-old-2 in parentheses), Vulkan:
+
+| Stage | Entities | Setup ms | Frame avg ms | Frame p99 ms |
+|---|---|---|---|---|
+| 1. still variety | 400 | 12.2 | 21.0 (20.4) | 27.6 (26.4) |
+| 2. animated | 800 | 11.7 | 25.1 (23.2) | 36.0 (28.8) |
+| 3. movers and lights | 1,160 | 7.4 | 27.5 (24.2) | 42.3 (30.0) |
+| 4. spawn churn | 1,160 | 0 | 29.3 (25.6) | 51.5 (33.0) |
+| 5. double load | 1,860 | 18.9 | 29.5 (27.6) | 38.0 (34.7) |
+
+Over the whole run: draw calls per frame 603 → 601 on Vulkan; GPU 2.58 → 2.55 ms on Vulkan.
+
+Vulkan, old → new:
+
+| Demo | FPS | GPU ms/frame | `update` ms | `render` ms | `present` ms | Startup ms |
+|---|---|---|---|---|---|---|
+| Breakout | 80.5 → 80.8 | 1.49 → 0.94 (-37%) | 0.120 → 0.127 (+5%) | 0.228 → 0.192 (-16%) | 11.34 → 11.28 (-1%) | 37 → 41 (+10%) |
+| Tower defense | 59.5 → 58.3 (-2%) | 0.39 → 0.38 | 0.050 → 0.054 (+9%) | 0.276 → 0.293 (+7%) | 13.32 → 14.42 (+8%) | 50 → 52 (+5%) |
+| Galcon | 59.5 → 58.6 (-2%) | 1.00 → 0.98 (-3%) | 0.142 → 0.138 (-3%) | 0.317 → 0.369 (+17%) | 13.36 → 14.47 (+8%) | 39 → 35 (-10%) |
+| Stress test | 41.0 → 38.0 (-7%) | 2.58 → 2.55 (-1%) | 0.312 → 0.326 (+4%) | 1.737 → 1.800 (+4%) | 21.62 → 23.47 (+9%) | 76 → 72 (-4%) |
+| AlgoGame | 54.9 → 52.2 (-5%) | 2.02 → 2.16 (+7%) | 1.893 → 1.942 (+3%) | 0.740 → 0.796 (+8%) | 14.59 → 15.42 (+6%) | 65 → 62 (-4%) |
+| Light Room | 40.5 → 40.3 | 3.71 → 3.65 (-2%) | 0.668 → 0.651 (-3%) | 0.570 → 0.573 | 22.71 → 22.78 | 206 → 204 (-1%) |
+| Town | 59.4 → 51.8 (-13%) | 2.68 → 4.27 (+59%) | 0.851 → 0.899 (+6%) | 0.142 → 0.153 (+7%) | 15.54 → 17.99 (+16%) | 7349 → 5593 (-24%) |
+
+## 7a9801a — Move the world's images, buffers and programs into the engine
 
 The first part of phase 3 of `docs/LAYOUT.md`.
 

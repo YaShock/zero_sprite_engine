@@ -62,12 +62,10 @@ App :: struct {
 	rings:                                                                            int,
 }
 
-app: App // (the timings' callback adds to it)
+app: App
 times: struct {
 	on:      bool,
-	names:   [dynamic]string,
-	sum:     [dynamic]f64,
-	n:       int,
+	sums:    eng.PassSums,
 	listing: f64, // the CPU's list of tiles
 }
 
@@ -101,19 +99,6 @@ main :: proc() {
 	defer gpu.shutdown(&a.g)
 	resources(a)
 	a.rings = RINGS
-	a.g.on_timings = proc(g: ^gpu.Gpu, names: []string, ms: []f64) {
-		if !times.on do return
-		for name, i in names {
-			k, found := slice.linear_search(times.names[:], name)
-			if !found {
-				append(&times.names, name)
-				append(&times.sum, 0)
-				k = len(times.names) - 1
-			}
-			times.sum[k] += ms[i]
-		}
-		times.n += 1
-	}
 	os.make_directory_all("debug/terrain")
 	for v in views() {
 		if only := gpu.env("NME_T_VIEW"); only != "" && only != v.name do continue
@@ -126,7 +111,7 @@ main :: proc() {
 		case "shots":
 			for w in WAYS do if wanted(w) {
 				frame(a, view, w, true)
-				gpu.image_save_png(&a.g, &a.frame, fmt.tprintf("debug/terrain/%s_%s.png", v.name, w.name))
+				eng.image_save(&a.frame, fmt.tprintf("debug/terrain/%s_%s.png", v.name, w.name))
 			}
 		case "calm":
 			calm(a, view)
@@ -366,6 +351,7 @@ frame :: proc(
 ) -> bool {
 	g := &a.g
 	if !gpu.frame_begin(g, &a.frame) do return false
+	if times.on do eng.pass_sums_add(&times.sums)
 	p := push_of(a, v)
 	if w.name != "B" {
 		eng.writes_begin()
@@ -420,15 +406,14 @@ timing :: proc(a: ^App, v: View) {
 				steps = fmt.tprintf("steps a pixel %.1f, the most %d", f64(c[0]) / f64(max(c[1], 1)), c[2])
 			} else do steps = fmt.tprintf("%d triangles", 0)
 			for _ in 0 ..< 60 do if !frame(a, v, w, true) do return
-			times.on, times.n, times.listing = true, 0, 0
-			clear(&times.names)
-			clear(&times.sum)
+			times.on, times.listing = true, 0
+			eng.pass_sums_clear(&times.sums)
 			for _ in 0 ..< 240 do if !frame(a, v, w, true) do return
 			times.on = false
 			b := strings.builder_make(context.temp_allocator)
 			find := 0.0
-			for name, i in times.names {
-				ms := times.sum[i] / f64(times.n)
+			for p in times.sums.passes {
+				name, ms := p.name, p.ms / f64(times.sums.frames)
 				if name != "terrain_shade" && name != "picture" && name != "(tiles)" {
 					find += ms
 					fmt.sbprintf(&b, " %s %.3f", name[8:], ms)

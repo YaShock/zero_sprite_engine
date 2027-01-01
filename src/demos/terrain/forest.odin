@@ -15,6 +15,7 @@ import "core:math"
 import "core:math/linalg"
 import "core:os"
 import "core:slice"
+import "core:strings"
 import "core:time"
 import "vendor:glfw"
 
@@ -37,12 +38,6 @@ Forest :: struct {
 	edges, tint, soft:                    bool, // soft: the layer by its points alone, no crowns
 }
 forest: Forest
-@(private = "file")
-f_names: [dynamic]string
-@(private = "file")
-f_ms: [dynamic]f64
-@(private = "file")
-f_n: int // frames summed; below 0: none
 
 forest_main :: proc(mode: string) {
 	a, fo := &live, &forest
@@ -120,20 +115,6 @@ forest_main :: proc(mode: string) {
 	)
 	fo.mean_pass = gpu.compute_create("terrain_forest_mean", []eng.Binding{h, &fo.mean}, S)
 	fo.begins, fo.wide, fo.edges = 2, 1, true
-	f_n = -1
-	g.on_timings = proc(g: ^gpu.Gpu, names: []string, ms: []f64) {
-		if f_n < 0 do return
-		for name, i in names {
-			k, found := slice.linear_search(f_names[:], name)
-			if !found {
-				append(&f_names, name)
-				append(&f_ms, 0)
-				k = len(f_names) - 1
-			}
-			f_ms[k] += ms[i]
-		}
-		f_n += 1
-	}
 	for k in 0 ..< 40 { 	// how deep one sees into the forest
 		if !gpu.frame_begin(g, &a.frame) do return
 		p := live_push(a, spots[0])
@@ -286,7 +267,7 @@ layer_make :: proc(a: ^Live, v: View) {
 		fo.places_at = middle
 	}
 	fo.ready = true
-	if some do eng.memory_barrier(g.cmd, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}, {.VERTEX_SHADER, .COMPUTE_SHADER}, {.SHADER_SAMPLED_READ})
+	if some do eng.memory_barrier(eng.frame_commands(), {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}, {.VERTEX_SHADER, .COMPUTE_SHADER}, {.SHADER_SAMPLED_READ})
 }
 
 forest_draw :: proc(a: ^Live, v: View) {
@@ -464,15 +445,14 @@ forest_walk :: proc(a: ^Live, spots: []View) {
 		gpu.text_line(
 			&a.text,
 			3,
-			fmt.tprintf("GPU %.1f ms (4 samples a pixel; no upscaler here)", g.gpu_ms),
+			fmt.tprintf("GPU %.1f ms (4 samples a pixel; no upscaler here)", eng.passes_ms()),
 		)
 		gpu.text_draw(g, &a.text)
 		gpu.frame_end(g, &a.frame)
 		if gpu.key_pressed(g, glfw.KEY_F12) || auto && n % 240 == 0 {
 			os.make_directory_all("debug/terrain")
 			shot += 1
-			gpu.image_save_png(
-				g,
+			eng.image_save(
 				&a.frame,
 				fmt.tprintf(
 					"%s/forest-%d-%d.png",
@@ -498,6 +478,8 @@ forest_test :: proc(a: ^Live, spots: []View) {
 		way, begins, wide: int,
 		soft:              bool,
 	}
+	sums: eng.PassSums
+	defer delete(sums.passes)
 	tries := []Try {
 		{"trees", 1, 0, 0, false},
 		{"200", 0, 0, 1, false},
@@ -518,25 +500,19 @@ forest_test :: proc(a: ^Live, spots: []View) {
 			if !gpu.frame_begin(g, &a.frame) do return
 			forest_draw(a, v)
 			gpu.frame_end(g, &a.frame)
-			gpu.image_save_png(
-				g,
-				&a.frame,
-				fmt.tprintf("debug/terrain/forest_%s_%s.png", v.name, t.name),
-			)
+			eng.image_save(&a.frame, fmt.tprintf("debug/terrain/forest_%s_%s.png", v.name, t.name))
 			if gpu.env("NME_T_SHORT") != "" do continue
 			a.samples = 1
-			clear(&f_names); clear(&f_ms)
+			eng.pass_sums_clear(&sums)
 			for n in 0 ..< 200 {
-				if n == 60 do f_n = 0
 				if !gpu.frame_begin(g, &a.frame) do return
+				if n >= 60 do eng.pass_sums_add(&sums)
 				forest_draw(a, v)
 				gpu.frame_end(g, &a.frame)
 				free_all(context.temp_allocator)
 			}
-			n := f64(f_n)
-			f_n = -1
 			fmt.printf("  %-6s", t.name)
-			for name, i in f_names do if len(name) > 8 && name[:8] == "terrain_" do fmt.printf(" %s %.3f", name[8:], f_ms[i] / n)
+			for p in sums.passes do if strings.has_prefix(p.name, "terrain_") do fmt.printf(" %s %.3f", p.name[8:], eng.pass_mean(&sums, p.name))
 			c: [8]u32
 			eng.buffer_read(&a.args, slice.to_bytes(c[:]))
 			fmt.printfln("  trees drawn %d", c[1] + c[5])

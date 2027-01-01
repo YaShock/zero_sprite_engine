@@ -19,14 +19,14 @@
 //   NME_AUTO=on          start in G's flight by itself (over a land); up, down: with W or S held (scripts)
 //   NME_KEYS=W@100-200,x3@50-80  these keys and mouse moves instead of the real ones, by frame (engine/input.odin; with NME_SHOT too)
 //   NME_FLY=<file>       fly along the file's path, round and round (fly.odin); NME_FLY_LOG=<file.csv>: each frame's
-//                        second and milliseconds (with NME_PROFILE_SECONDS)
+//                        second and milliseconds (with NME_PROFILE_SECONDS: ZSE_PROFILE_SECONDS without playing by itself)
 //   NME_WAY_LOG=<file.csv>  each frame's eye, where it looks (degrees), and the gyrocopter's place, heading, speed, height, state, the real second
 //   NME_DEMO=boxes       start with the moving boxes (E1: boxes added and moved every frame)
 //   NME_FOV=<deg>        the view up and down, instead of the file's (70.53, 103 across): 27.97 (47.8 across)
 //                        is true to life on a 32 inch 16:9 screen seen from 80 cm, full screen
 //   NME_CAMERA=ex,ey,ez,fx,fy,fz  stand at e looking along f;  NME_TIME=<s>  the clock held there
-//   NME_FIXED_DT=<s>     the clock advances this much a frame (repeatable runs: 0.016667, as ZSE's
-//                        ZSE_FIXED_DT and Godot's --fixed-fps 60)
+//   ZSE_FIXED_DT=<s>     (or NME_FIXED_DT) the clock advances this much a frame (repeatable runs:
+//                        0.016667, as Godot's --fixed-fps 60)
 //   NME_DESTRUCTION=off|static, NME_DEBRIS=off  the file's breakable wall (E2, destruction.odin)
 //   NME_SHOT=<file.png>  save one frame (after NME_SHOT_FRAMES, 150 with GI) and quit (F12's repro)
 //   NME_SHOT_COUNT=<n>   with it: that many frames one after another, as <file>_0001.bmp and on
@@ -102,7 +102,6 @@ main :: proc() {
 			fullscreen = gpu.env("NME_FULLSCREEN") == "on",
 			borderless = gpu.env("NME_FULLSCREEN") == "window",
 			vsync = gpu.env("NME_VSYNC") == "on",
-			late = gpu.env("NME_VSYNC") == "late",
 		},
 	)
 	defer gpu.shutdown(&g)
@@ -134,13 +133,12 @@ main :: proc() {
 	// shots: frames drawn at each view before saving it (GI's probes settle over ~100 frames)
 	per_shot := 150 if wd.gi_on else 40 if wd.up.mode == .Temporal else 4 // (the upscaler builds its picture over ~20)
 	if v, vok := strconv.parse_int(gpu.env("NME_SHOT_FRAMES")); vok && v > 0 do per_shot = v
-	prof: gpu.Profile
-	gpu.profile_start(&prof, &g, "town")
 	shot_one := gpu.env("NME_SHOT")
 	shot_count := strconv.parse_int(gpu.env("NME_SHOT_COUNT")) or_else 0
 	shot_every := max(strconv.parse_int(gpu.env("NME_SHOT_EVERY")) or_else 1, 1)
 	interactive :=
-		shots_dir == "" && (shot_one == "" && !prof.enabled || gpu.env("NME_KEYS") != "")
+		shots_dir == "" &&
+		(shot_one == "" && gpu.env("NME_PROFILE_SECONDS") == "" || gpu.env("NME_KEYS") != "")
 	if interactive { 	// every world a portal leads to, open from the start: stepping through takes no loading
 		nw.park(wd)
 		for k := 0; k < len(worlds); k += 1 do next: for _, i in worlds[k].s.file.portals {
@@ -193,7 +191,6 @@ main :: proc() {
 	defer delete(demo.boxes)
 	ruin: Destruction
 	destruction_start(&ruin, wd)
-	fixed_dt, has_fixed := strconv.parse_f32(gpu.env("NME_FIXED_DT"))
 
 	free: Free_Camera
 	foot: On_Foot // E8: walking (F, or NME_WALK=on)
@@ -213,9 +210,8 @@ main :: proc() {
 	defer delete(reload_problem)
 	reload_at := -1 // NME_RELOAD_AT=<frames>: reloaded each so many frames (scripts)
 	if v, vok := strconv.parse_int(gpu.env("NME_RELOAD_AT")); vok && v > 0 do reload_at = v
-	clock := gpu.clock_start()
 	defer gpu.record_close(&rec)
-	defer if rec.on do fmt.println(gpu.record_stop(&g, &rec, &clock))
+	defer if rec.on do fmt.println(gpu.record_stop(&rec))
 	last_t: f32
 	cpu_ms: f32
 	for n := 0;; n += 1 {
@@ -248,14 +244,13 @@ main :: proc() {
 				message = fmt.aprintf("Scene reloaded in %.1f s", time.duration_seconds(time.since(from)))
 				message_until = glfw.GetTime() + 3
 				fmt.println(message)
-				clock.last = glfw.GetTime() // the scene's clock goes on from where it was
+				eng.skip_time()
 			}
 		}
 		if n > 0 && n == int(crater[0]) do nw.land_change(wd, {kind = .Crater, at = crater.yz, r = crater.w})
 		gpu.record_pace(&rec)
 		if !gpu.frame_begin(&g, frame) do break
-		t := f32(gpu.clock_tick(&clock, g.pace.step))
-		if has_fixed do t = f32(n) * fixed_dt
+		t := eng.time()
 		dt := t - last_t
 		last_t = t
 		if flying && gpu.env("NME_FLY_LOG") != "" do fmt.sbprintfln(&flight.log, "%.4f,%.4f", t, dt * 1000)
@@ -296,8 +291,7 @@ main :: proc() {
 			if gpu.key_pressed(&g, glfw.KEY_R) ||
 			   gpu.pad_pressed(&g, glfw.GAMEPAD_BUTTON_START) ||
 			   rec.failed && rec.on {
-				said :=
-					gpu.record_stop(&g, &rec, &clock) if rec.on else gpu.record_start(&g, &rec, &clock, frame, "town")
+				said := gpu.record_stop(&rec) if rec.on else gpu.record_start(&rec, frame, "town")
 				if said != "" {
 					fmt.println(said)
 					delete(message)
@@ -319,7 +313,7 @@ main :: proc() {
 				}
 				nw.resume(wd)
 				nw.set_day(wd, day)
-				clock.last = glfw.GetTime()
+				eng.skip_time()
 				fmt.printfln(
 					"%s, in %.0f ms",
 					"day" if day else "night",
@@ -406,7 +400,7 @@ main :: proc() {
 					wd = o
 					nw.resume(wd)
 					s, frame = &wd.s, &wd.frame
-					gpu.frame_target(&g, frame)
+					gpu.frame_target(frame)
 					world_new(&g, wd, &text, &said, &menu)
 					ruin = {}
 					destruction_start(&ruin, wd)
@@ -436,20 +430,19 @@ main :: proc() {
 			part := sounds_film(sounds)
 			gpu.record_sound(&rec, &part)
 		}
-		gpu.record_frame(&g, &rec, frame) // (before the text: none in the film)
+		gpu.record_frame(&rec, frame) // (before the text: none in the film)
 		if text_on && !snap { 	// the debug shot without the text
 			fps := 1000 / max(cpu_ms, 0.001)
 			gpu.text_line(
 				&text,
 				0,
 				fmt.tprintf(
-					"NME  %.0f fps   frame %.2f ms   GPU %.2f ms   %dx%d%s",
+					"NME  %.0f fps   frame %.2f ms   GPU %.2f ms   %dx%d",
 					fps,
 					cpu_ms,
-					g.gpu_ms,
+					eng.passes_ms(),
 					frame.extent.width,
 					frame.extent.height,
-					fmt.tprintf("   Vsync, input to screen %.0f ms", g.pace.lag * 1000) if g.pace.can else "",
 				),
 			)
 			gpu.text_line(
@@ -538,26 +531,21 @@ main :: proc() {
 			if shot_count > 0 {
 				if (n + 1 - per_shot) % shot_every != 0 do continue
 				k := (n + 1 - per_shot) / shot_every + 1
-				gpu.image_save_png(
-					&g,
+				eng.image_save(
 					frame,
 					fmt.tprintf("%s_%04d.bmp", strings.trim_suffix(shot_one, ".png"), k),
 				) or_break
 				if k < shot_count do continue
 				break
 			}
-			fmt.println(
-				"shot:",
-				shot_one,
-				"ok" if gpu.image_save_png(&g, frame, shot_one) else "FAILED",
-			)
+			fmt.println("shot:", shot_one, "ok" if eng.image_save(frame, shot_one) else "FAILED")
 			break
 		}
 		if shots_dir != "" && shot_view == "" do continue
 		if shot_view != "" {
 			out := fmt.tprintf("%s/%s.png", shots_dir, shot_view)
-			fmt.println("shot:", out, "ok" if gpu.image_save_png(&g, frame, out) else "FAILED")
-			if g.shader_clock { 	// image_save_png waited for the GPU
+			fmt.println("shot:", out, "ok" if eng.image_save(frame, out) else "FAILED")
+			if g.shader_clock { 	// image_save waited for the GPU
 				c := ([^]u32)(wd.clk.mapped)
 				warps := f64(max(c[7], 1))
 				fmt.printfln(
@@ -572,7 +560,6 @@ main :: proc() {
 			}
 			continue
 		}
-		if !gpu.profile_frame(&prof, &g) do break
 	}
 }
 
@@ -607,7 +594,7 @@ debug_shot :: proc(
 	y, mo, d := time.date(now)
 	h, mi, sec := time.clock(now)
 	name := fmt.tprintf("debug/town-%04d%02d%02d-%02d%02d%02d", y, int(mo), d, h, mi, sec)
-	ok := gpu.image_save_png(g, &w.frame, fmt.tprintf("%s.png", name))
+	ok := eng.image_save(&w.frame, fmt.tprintf("%s.png", name))
 	cwd, _ := os.get_working_directory(context.temp_allocator)
 	camera := fmt.tprintf(
 		"%.3f,%.3f,%.3f,%.4f,%.4f,%.4f",
@@ -646,7 +633,7 @@ debug_shot :: proc(
 	fmt.sbprintfln(&b, "time:    %.3f s", t)
 	fmt.sbprintfln(&b, "moving boxes: %s", "on" if boxes else "off")
 	fmt.sbprintfln(&b, "objects: %d, shapes drawn %d", nw.count(w), w.n_placed)
-	fmt.sbprintfln(&b, "frame %.2f ms, GPU %.2f ms", cpu_ms, g.gpu_ms)
+	fmt.sbprintfln(&b, "frame %.2f ms, GPU %.2f ms", cpu_ms, eng.passes_ms())
 	fmt.sbprintfln(&b, "settings (F1 menu): %s", settings)
 	fmt.sbprintln(&b, "")
 	// the settings that draw it again, as a command for the platform's shell

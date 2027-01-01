@@ -20,7 +20,7 @@ import "core:strings"
 //   morning  the sun 6° up, haze and mist   mixed    House2, House3 and the ten-house wall, 230 m off
 //   open     90 houses, the far ones from pictures     day      the game at midday
 //   hills    a hamlet among hills (with low, forest, town, hamlet, villages, mist, auto)
-//   tv       Vsync, 60 frames a second, frames begun as late as can be
+//   tv       Vsync
 //   full     a frameless window the screen's size
 //   looks    the engine's looks in the world: three shapes where the first view meets it (looks.odin)
 //   bricks   the town by day, its courtyard walls wearing a look as their material (town_looks.json)
@@ -55,7 +55,7 @@ town_presets :: proc() {
 		"NME_FULLSCREEN" = "window" if has(words, "full") else "",
 	}
 	defer delete(v)
-	if has(words, "tv") do v["NME_VSYNC"] = "late"
+	if has(words, "tv") do v["NME_VSYNC"] = "on"
 	for a in words {
 		switch a {
 		case "fire":

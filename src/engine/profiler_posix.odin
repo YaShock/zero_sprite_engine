@@ -41,3 +41,23 @@ read_cpu_ticks :: proc() -> int {
 cpu_ticks_per_second :: proc() -> int {
 	return int(posix.sysconf(._CLK_TCK))
 }
+
+// Bytes read from and written to files since the start, from /proc/self/io (Linux; 0 elsewhere)
+@(private)
+read_file_bytes :: proc() -> (read, written: int) {
+	data, err := os.read_entire_file("/proc/self/io", context.temp_allocator)
+	if err != nil {
+		return
+	}
+	text := string(data)
+	for line in strings.split_lines_iterator(&text) {
+		name, _, value := strings.partition(line, ": ")
+		switch name {
+		case "rchar":
+			read = strconv.parse_int(value) or_else 0
+		case "wchar":
+			written = strconv.parse_int(value) or_else 0
+		}
+	}
+	return
+}

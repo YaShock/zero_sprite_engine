@@ -14,7 +14,7 @@ package engine
 //   it (layout transitions, copies, uploads) ends it, and the next draw resumes it.
 // - Each image's layout is tracked and changed where needed, with full barriers.
 // - Per-frame data (instance records, the frame block, 2D vertices, uploads) goes into a
-//   ring of host-visible buffers owned by the frame; VK_FRAMES frames are in flight, and
+//   ring of host-visible buffers owned by the frame; FRAMES_IN_FLIGHT frames are in flight, and
 //   whatever is unloaded is destroyed once the GPU is done with the frame that last used it.
 // - Descriptors are pushed per draw (VK_KHR_push_descriptor), with one pipeline layout for
 //   every shader.
@@ -27,8 +27,8 @@ import "core:strings"
 import "vendor:glfw"
 import vk "vendor:vulkan"
 
-@(private)
-VK_FRAMES :: 2
+// Frames the CPU and the GPU work on at once (frame_slot)
+FRAMES_IN_FLIGHT :: 2
 
 // Bytes of uniform data a look's draw binds of its instance records (vfx/glsl/header_vk.glsl)
 @(private)
@@ -132,7 +132,7 @@ VkState :: struct {
 	swap_vsync:      bool, // what the swapchain was made with
 	vsync:           bool, // what it should be made with
 	pool:            vk.CommandPool,
-	frames:          [VK_FRAMES]VkFrame,
+	frames:          [FRAMES_IN_FLIGHT]VkFrame,
 	frame:           int,
 	images:          [dynamic]VkImage, // texture ids are indices + 1
 	free_images:     [dynamic]int,
@@ -1016,7 +1016,7 @@ vk_end_drawing :: proc() {
 			panic("Vulkan: vkQueuePresentKHR failed")
 		}
 	}
-	vkx.frame = (vkx.frame + 1) % VK_FRAMES
+	vkx.frame = (vkx.frame + 1) % FRAMES_IN_FLIGHT
 	vk_start_frame()
 	vk_poll_input()
 }

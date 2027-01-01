@@ -540,7 +540,7 @@ flare_draw :: proc(w: ^World, push: ^Push, view: [2]u32, to, colour: [3]f32, wid
 		{f32(view.x), f32(view.y), 1 / f32(w.hdr.extent.width), 1 / f32(w.hdr.extent.height)},
 	}
 	eng.memory_barrier(
-		w.g.cmd,
+		eng.frame_commands(),
 		{.COMPUTE_SHADER},
 		{.SHADER_WRITE},
 		{.VERTEX_SHADER},

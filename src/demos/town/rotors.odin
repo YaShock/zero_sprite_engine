@@ -216,7 +216,7 @@ rotors_draw :: proc(w: ^nw.World, push: nw.Push, view: [2]u32) {
 	if r.n == 0 do return
 	eng.buffer_update(&r.ubo, ([^]byte)(&r.block)[:size_of(r.block)])
 	eng.memory_barrier(
-		w.g.cmd,
+		eng.frame_commands(),
 		{.COPY},
 		{.TRANSFER_WRITE},
 		{.VERTEX_SHADER, .FRAGMENT_SHADER},

@@ -170,7 +170,7 @@ grass_frame :: proc(w: ^World) {
 		p: Make
 		eng.compute_run(&m.grow, 32, 32, &p)
 		eng.memory_barrier(
-			g.cmd,
+			eng.frame_commands(),
 			{.COMPUTE_SHADER},
 			{.SHADER_STORAGE_WRITE},
 			{.VERTEX_SHADER},

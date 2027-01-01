@@ -142,6 +142,12 @@ vk_frame_time :: proc() -> f32 {
 	return vk_window.frame_time
 }
 
+// The next frame time counts from now
+@(private)
+vk_skip_frame_time :: proc() {
+	vk_window.last_present = glfw.GetTime()
+}
+
 @(private)
 vk_screen_size :: proc() -> Vector2 {
 	w, h := glfw.GetWindowSize(vk_window.handle)

@@ -2,7 +2,7 @@
 // the engine for the features it needs, records its frame into the engine's command buffer and
 // copies its picture onto the engine's picture layer, which the engine draws and shows.
 //
-// The frame is compute passes writing storage images, and frame_end copies the final image to
+// The frame is compute passes writing storage images, and frame_end shows the final image on
 // the picture layer. Raster is a tool, not content (eng.raster_draw: the shapes' box faces drawn
 // as the places to meet them exactly); never triangles.
 package gpu
@@ -14,7 +14,6 @@ import "core:time"
 import "vendor:glfw"
 import vk "vendor:vulkan"
 
-FRAMES_IN_FLIGHT :: 2 // the engine's (VulkanContext.frames)
 // The engine's layers over the world's window (gpu.init):
 PICTURE_LAYER :: 0 // the world's picture, and its depth when the world shares it (picture_distance)
 LOOKS_LAYER :: 1 // the engine's looks in the world: a depth layer, through camera 0, the world's camera (set_camera)
@@ -22,18 +21,10 @@ TEXT_LAYER :: 2 // text and 2D over all of it (text.odin)
 
 Gpu :: struct {
 	window:          glfw.WindowHandle, // the engine's
-	device_name:     string,
 	extent:          vk.Extent2D, // the window's pixels, as the world was opened
-	vsync:           bool,
-	pace:            Pace, // pace.odin
-	slot:            int, // frame slot in flight (the engine's)
-	cmd:             vk.CommandBuffer, // the frame's command buffer (the engine's), between frame_begin and frame_end
-	on_timings:      proc(g: ^Gpu, names: []string, ms: []f64), // called with last finished frame's pass times
 	fragment_writes: bool, // programs that draw may write images too
 	shader_clock:    bool, // NME_STATS=clock: VK_KHR_shader_clock on (scene_march_clock)
-	user:            rawptr,
 	input:           Input, // input.odin
-	gpu_ms:          f64, // the last finished frame's GPU time (its stamps' sum)
 	texts:           [dynamic]int, // the engine's entities of the text grids (text.odin)
 	distance:        ^eng.Image, // the frame's distances to share with the engine this frame (picture_distance)
 }
@@ -45,7 +36,6 @@ Settings :: struct {
 	fullscreen: bool, // the whole of a monitor (NME_MONITOR: which, by number or name; else the one the window is on)
 	borderless: bool, // the same (the engine's windows fill a monitor without a frame either way)
 	vsync:      bool,
-	late:       bool, // NME_VSYNC=late: Vsync with each frame begun as late as can be; not in the engine yet, so plain Vsync (pace.odin)
 }
 
 // What the device was made with (device_request), for init
@@ -65,20 +55,24 @@ env :: proc(key: string) -> string {
 }
 
 // Opens the engine's window and device for the world (eng.init_context) and readies the
-// world's own parts of it: its input, its pace and its shaders.
+// world's own parts of it: its input and its shaders.
 init :: proc(g: ^Gpu, s: Settings) {
-	// The engine's settings for repeatable frames serve the world's clock too (frame.odin)
-	if env("NME_FIXED_DT") == "" && env("ZSE_FIXED_DT") != "" do os.set_env("NME_FIXED_DT", env("ZSE_FIXED_DT"))
+	// NME's names of the engine's settings
+	if v := env("NME_FIXED_DT"); v != "" do os.set_env("ZSE_FIXED_DT", v)
+	if v := env("NME_PROFILE_SECONDS"); v != "" { 	// (the scene as it is set up, measured without the overlay)
+		os.set_env("ZSE_PROFILE_SECONDS", v)
+		if env("ZSE_PROFILE_OVERLAY") == "" do os.set_env("ZSE_PROFILE_OVERLAY", "off")
+	}
+	if v := env("NME_PROFILE_WARMUP"); v != "" do os.set_env("ZSE_PROFILE_WARMUP", v)
 	if env("NME_VALIDATE") == "on" do os.set_env("ZSE_VALIDATE", "on") // (the engine makes the device)
 	g.shader_clock = env("NME_STATS") == "clock"
 	made.stats, made.clock = env("NME_SHADER_STATS") == "on", g.shader_clock
-	g.vsync = s.vsync || s.late
 	eng.init_context(
 		{
 			title = string(s.title),
 			width = s.width,
 			height = s.height,
-			vsync = .On if g.vsync else .Off,
+			vsync = .On if s.vsync else .Off,
 			match_window = true, // the virtual screen is the window's pixels
 			num_layers = TEXT_LAYER + 1,
 			no_shader_manifest = true, // (the world compiles no looks)
@@ -105,13 +99,11 @@ init :: proc(g: ^Gpu, s: Settings) {
 	}
 
 	c := eng.vulkan_context()
-	g.window, g.device_name = c.window, c.name
-	assert(c.frames == FRAMES_IN_FLIGHT)
+	g.window = c.window
 	g.fragment_writes = bool(c.features.fragmentStoresAndAtomics)
 	card_print()
 	w, h := glfw.GetFramebufferSize(g.window)
 	g.extent = {u32(w), u32(h)}
-	pace_open(g)
 
 	// the shaders that are stale, all at once (shaders.odin), before the programs ask for them one by one
 	precompile_shaders(all_shader_files())
@@ -145,20 +137,10 @@ device_request :: proc(physical: vk.PhysicalDevice, r: ^eng.DeviceRequest) {
 	}
 }
 
-has_layer :: proc(name: string) -> bool {
-	n: u32
-	vk.EnumerateInstanceLayerProperties(&n, nil)
-	props := make([]vk.LayerProperties, n, context.temp_allocator)
-	vk.EnumerateInstanceLayerProperties(&n, raw_data(props))
-	for &p in props {
-		if string(cstring(&p.layerName[0])) == name do return true
-	}
-	return false
-}
-
 // Closes the engine (eng.close_context), after everything made on its device is destroyed
 shutdown :: proc(g: ^Gpu) {
 	eng.wait_idle()
 	delete(g.texts)
+	if eng.profiling() do disk_row()
 	eng.close_context()
 }

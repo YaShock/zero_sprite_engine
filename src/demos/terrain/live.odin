@@ -60,13 +60,6 @@ Live :: struct {
 }
 
 live: Live
-slow_names: [dynamic]string // the last frame's passes (NME_T_AUTO)
-slow_ms: [dynamic]f64
-live_times: struct {
-	on:          bool,
-	n:           int,
-	grid, shade: f64,
-}
 
 live_main :: proc(mode: string) {
 	a := &live
@@ -184,17 +177,6 @@ live_main :: proc(mode: string) {
 			[]eng.Binding{&a.exact, &a.found, &a.counts},
 			S,
 		)
-	}
-	g.on_timings = proc(g: ^gpu.Gpu, names: []string, ms: []f64) {
-		far_timed(names, ms)
-		clear(&slow_names); clear(&slow_ms)
-		append(&slow_names, ..names); append(&slow_ms, ..ms)
-		if !live_times.on do return
-		for name, i in names {
-			if name == "terrain_live_grid" do live_times.grid += ms[i]
-			if name == "terrain_live_shade" do live_times.shade += ms[i]
-		}
-		live_times.n += 1
 	}
 	os.make_directory_all("debug/terrain")
 	village(a, {stand.x, stand.z})
@@ -473,7 +455,7 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 				"%s, %s   GPU %.1f ms (4 samples a pixel)   longest frame of the last second %.0f ms",
 				"broken rock" if rough_world else "coast" if sea_world else "hills",
 				"flying" if fly else "walking",
-				g.gpu_ms,
+				eng.passes_ms(),
 				shown,
 			),
 		)
@@ -504,29 +486,28 @@ walk :: proc(a: ^Live, stand, look: [3]f32) {
 		)
 		gpu.text_draw(g, &a.text)
 		gpu.frame_end(g, &a.frame)
-		if path := gpu.shot_due(n - 1); path != "" {gpu.image_save_png(g, &a.frame, path); break}
+		if path := gpu.shot_due(n - 1); path != "" {eng.image_save(&a.frame, path); break}
 		if gpu.key_pressed(g, glfw.KEY_F12) || auto && (n == 360 || n == 740) {
 			os.make_directory_all("debug/terrain")
 			shot += 1
-			gpu.image_save_png(
-				g,
+			eng.image_save(
 				&a.frame,
 				fmt.tprintf("debug/terrain/walk-%d-%d.png", time.time_to_unix(time.now()), shot),
 			)
 			last = time.tick_now()
 		}
-		if auto && (n % 100 == 0 || g.gpu_ms > 11) {
+		if auto && (n % 100 == 0 || eng.passes_ms() > 11) {
 			fmt.printf(
 				"frame %d: slices %d, GPU %.1f ms, a frame %.1f ms, growing %v, shaking %v, job %v;",
 				n,
 				a.far.stats.taken,
-				g.gpu_ms,
+				eng.passes_ms(),
 				dt * 1000,
 				l.growing,
 				l.quake.amp > 0,
 				l.job.state,
 			)
-			for name, i in slow_names do fmt.printf(" %s %.1f", name, slow_ms[i])
+			for p in eng.pass_times() do fmt.printf(" %s %.1f", p.name, p.ms)
 			fmt.println()
 		}
 		a.far.stats.taken = 0
@@ -735,6 +716,8 @@ change :: proc(a: ^Live, stand, look: [3]f32) {
 moving :: proc(a: ^Live, stand, look: [3]f32) {
 	l := &a.land
 	g := &a.g
+	sums: eng.PassSums
+	defer delete(sums.passes)
 	along := linalg.normalize([3]f32{look.x, 0, look.z})
 	if gpu.env("NME_T_SHORT") == "" do for part in ([]struct {
 			name:      string,
@@ -743,15 +726,14 @@ moving :: proc(a: ^Live, stand, look: [3]f32) {
 		}{{"standing", 0, 1.6, false}, {"run, 6 m/s", 6, 1.6, false}, {"flight, 50 m/s", 50, 60, false}, {"run, everything changing", 6, 1.6, true}, {"flight, everything changing", 50, 60, true}}) {
 		land_settle(a, stand)
 		l.stats = {}
-		live_times = {
-			on = true,
-		}
+		eng.pass_sums_clear(&sums)
 		sum, worst: f64
 		FRAMES :: 480
 		eye := stand
 		for f in 0 ..< FRAMES {
 			t0 := time.tick_now()
 			if !gpu.frame_begin(g, &a.frame) do return
+			eng.pass_sums_add(&sums)
 			eye += along * part.speed / 60
 			if part.events {
 				if f == 5 do volcano_at(l, {eye.x, eye.z} + {along.x, along.z} * 800)
@@ -769,9 +751,7 @@ moving :: proc(a: ^Live, stand, look: [3]f32) {
 			free_all(context.temp_allocator)
 			if left := time.Duration(16_600_000) - time.tick_since(t0); left > 0 do time.sleep(left)
 		}
-		live_times.on = false
-		n := f64(live_times.n)
-		fmt.printfln("%-28s GPU: ground %.3f ms, plain shading %.3f; CPU a frame %.2f ms, the worst %.2f; %d changes made on the side, the longest %.0f ms; late %d", part.name, live_times.grid / n, live_times.shade / n, sum / FRAMES, worst, l.stats.jobs, l.stats.make_worst, l.stats.late)
+		fmt.printfln("%-28s GPU: ground %.3f ms, plain shading %.3f; CPU a frame %.2f ms, the worst %.2f; %d changes made on the side, the longest %.0f ms; late %d", part.name, eng.pass_mean(&sums, "terrain_live_grid"), eng.pass_mean(&sums, "terrain_live_shade"), sum / FRAMES, worst, l.stats.jobs, l.stats.make_worst, l.stats.late)
 		for l.growing || l.job.state != .None || len(l.asked) > 0 {
 			l.grown = l.lasts
 			land_settle(a, stand)
@@ -780,22 +760,21 @@ moving :: proc(a: ^Live, stand, look: [3]f32) {
 	}
 	// the card at its full pace (paced, it slows its clock and the times mean nothing)
 	paced :: proc(a: ^Live, what: string, v: View, houses := true) {
+		sums: eng.PassSums
+		defer delete(sums.passes)
 		for k in 0 ..< 300 {
-			if k == 60 do live_times = {
-				on = true,
-			}
 			if !gpu.frame_begin(&a.g, &a.frame) do return
+			if k >= 60 do eng.pass_sums_add(&sums)
 			live_draw(a, v, houses, true)
 			gpu.frame_end(&a.g, &a.frame)
 			free_all(context.temp_allocator)
 		}
-		live_times.on = false
 		fmt.printfln(
 			"%-28s GPU at full pace: ground %.3f ms (%.2f million triangles), plain shading %.3f",
 			what,
-			live_times.grid / f64(live_times.n),
+			eng.pass_mean(&sums, "terrain_live_grid"),
 			f64(a.n_tiles) * 2048 / 1e6,
-			live_times.shade / f64(live_times.n),
+			eng.pass_mean(&sums, "terrain_live_shade"),
 		)
 	}
 	w := View{"", stand, look}
@@ -818,7 +797,7 @@ moving :: proc(a: ^Live, stand, look: [3]f32) {
 		gpu.frame_begin(&a.g, &a.frame)
 		live_draw(a, v, true, true)
 		gpu.frame_end(&a.g, &a.frame)
-		gpu.image_save_png(&a.g, &a.frame, fmt.tprintf("debug/terrain/%s.png", name))
+		eng.image_save(&a.frame, fmt.tprintf("debug/terrain/%s.png", name))
 	}
 	v := View{"", stand + {0, 22, 0} - along * 60, linalg.normalize(along + {0, -0.16, 0})}
 	shot(a, "change_1_village", v)

@@ -77,7 +77,7 @@ Engine :: struct {
 	px_factor:      f32, // target pixels per screen pixel: > 1 while drawing an out-of-focus layer's image
 	bake_constants: bool, // see InitOptions
 	quitting:       bool, // quit() was called: run() ends after this frame
-	fixed_dt:       f32, // ZSE_FIXED_DT: every frame advances this many seconds (repeatable frames for comparing builds); 0 = real time
+	fixed_dt:       f32, // every frame advances this many seconds (ZSE_FIXED_DT: repeatable frames for comparing builds; set_fixed_step); 0 = real time
 	shot_at:        f64, // ZSE_SHOT: scene time at which to save a screenshot and quit; 0 = none
 	shot_file:      string, // where (ZSE_SHOT_FILE, default <title>.png)
 	cameras:        [MAX_CAMERAS]Camera3D, // 3D cameras for ray-casting looks (camera3d.odin)
@@ -122,6 +122,10 @@ init_context :: proc(init: InitOptions) {
 	init_profiler(init.title)
 	if !init.no_shader_manifest {
 		load_shader_manifest(init.title)
+	}
+	if s, ok := strconv.parse_f32(os.get_env("ZSE_FIXED_DT", context.temp_allocator));
+	   ok && s > 0 {
+		engine.fixed_dt = s
 	}
 	if s, ok := strconv.parse_f64(os.get_env("ZSE_SHOT", context.temp_allocator)); ok && s > 0 {
 		engine.shot_at = s
@@ -195,6 +199,25 @@ find_monitor :: proc(number_or_name: string) -> int {
 // Scales how fast scene time (shader animation, lifetimes) advances; 0 freezes the scene.
 set_time_scale :: proc(scale: f32) {
 	engine.time_scale = scale
+}
+
+// Makes every frame advance scene time by `seconds` (times set_time_scale), however long it
+// takes, as ZSE_FIXED_DT does; 0 goes back to real time. For films, whose frames are that far
+// apart when they are played.
+set_fixed_step :: proc(seconds: f32) {
+	engine.fixed_dt = seconds
+	skip_time()
+}
+
+// The step set_fixed_step or ZSE_FIXED_DT set; 0 in real time
+fixed_step :: proc() -> f32 {
+	return engine.fixed_dt
+}
+
+// Leaves out of scene time what has passed since the last frame: call it after something long
+// (a level loaded), so that the scene goes on from where it was instead of leaping ahead
+skip_time :: proc() {
+	vk_skip_frame_time()
 }
 
 screen_size :: proc() -> Vector2 {
@@ -338,14 +361,6 @@ run :: proc(on_update: proc(delta_time: f32)) {
 // and end_frame draws the layers and shows the frame. run also counts allocations for the
 // profiler and frees the temporary allocator after each frame, which these leave to the program.
 begin_frame :: proc() -> (delta_time: f32, ok: bool) {
-	@(static) fixed_read: bool
-	if !fixed_read {
-		fixed_read = true
-		if s, ok := strconv.parse_f32(os.get_env("ZSE_FIXED_DT", context.temp_allocator));
-		   ok && s > 0 {
-			engine.fixed_dt = s
-		}
-	}
 	if gfx_window_should_close() || engine.quitting || profiler_should_quit() {
 		return 0, false
 	}

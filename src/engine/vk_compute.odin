@@ -452,9 +452,10 @@ MAX_PASSES :: 127 // a frame; more aren't timed
 @(private)
 PassTimer :: struct {
 	queries: vk.QueryPool, // per frame slot a timestamp at the start and one after each pass
-	names:   [VK_FRAMES][dynamic]string,
+	names:   [FRAMES_IN_FLIGHT][dynamic]string,
 	timing:  bool, // this frame (time_passes)
 	times:   [dynamic]PassTime, // of the last finished frame
+	total:   f64, // ms, their sum; of the frame before while there are none
 }
 
 @(private)
@@ -471,7 +472,7 @@ time_passes :: proc() {
 				&vk.QueryPoolCreateInfo {
 					sType = .QUERY_POOL_CREATE_INFO,
 					queryType = .TIMESTAMP,
-					queryCount = VK_FRAMES * (MAX_PASSES + 1),
+					queryCount = FRAMES_IN_FLIGHT * (MAX_PASSES + 1),
 				},
 				nil,
 				&t.queries,
@@ -496,10 +497,12 @@ time_passes :: proc() {
 		   {._64},
 	   ) ==
 		   .SUCCESS {
+		t.total = 0
 		for name, i in names {
 			passed := (ticks[i + 1] - ticks[i]) & vkx.timestamp_mask
 			ms := f64(passed) * f64(vkx.props.limits.timestampPeriod) / 1e6
 			append(&t.times, PassTime{name, ms})
+			t.total += ms
 		}
 	}
 	clear(names)
@@ -515,7 +518,53 @@ pass_times :: proc() -> []PassTime {
 	return pass_timer.times[:]
 }
 
-// Ends a GPU pass named `name` of the commands recorded since the last one (vulkan_frame): timed
+// The GPU time of all passes of the last finished frame, in milliseconds (time_passes); unlike
+// pass_times it stays while no newer frame has finished
+passes_ms :: proc() -> f64 {
+	return pass_timer.total
+}
+
+// The passes' GPU times added up over several frames, for a program's own measurements
+PassSums :: struct {
+	passes: [dynamic]PassTime, // each pass's time over all the frames, in order of first use
+	frames: int,
+}
+
+// Adds the last finished frame's pass times: call it once in each frame to measure, after
+// time_passes
+pass_sums_add :: proc(s: ^PassSums) {
+	times := pass_times()
+	if len(times) == 0 {
+		return
+	}
+	next: for t in times {
+		for &p in s.passes {
+			if p.name == t.name {
+				p.ms += t.ms
+				continue next
+			}
+		}
+		append(&s.passes, t)
+	}
+	s.frames += 1
+}
+
+pass_sums_clear :: proc(s: ^PassSums) {
+	clear(&s.passes)
+	s.frames = 0
+}
+
+// The milliseconds a frame of the pass named `name`, 0 if it didn't run
+pass_mean :: proc(s: ^PassSums, name: string) -> f64 {
+	for p in s.passes {
+		if p.name == name {
+			return p.ms / f64(max(s.frames, 1))
+		}
+	}
+	return 0
+}
+
+// Ends a GPU pass named `name` of the commands recorded since the last one (frame_commands): timed
 // for pass_times, and, while the profiler runs (ZSE_PROFILE, F3), listed there with the looks as
 // "<name> (gpu pass)". The name isn't copied: it must live for some frames.
 gpu_pass :: proc(name: string) {

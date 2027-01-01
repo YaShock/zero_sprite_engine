@@ -36,13 +36,13 @@ Record :: struct {
 	on:      bool,
 	frames:  int,
 	path:    string,
-	was:     f64, // the clock's own step
+	was:     f32, // the clock's own step (eng.fixed_step)
 	size:    [2]u32,
 	target:  ^eng.Image,
 	pass:    eng.GpuProgram,
 	made:    eng.Buffer, // the frame's bytes, on the card
 	slots:   [SLOTS]eng.Buffer, // and where the CPU reads them
-	copied:  [FRAMES_IN_FLIGHT]bool, // a frame slot's copy still to be handed on
+	copied:  [eng.FRAMES_IN_FLIGHT]bool, // a frame slot's copy still to be handed on
 	free:    sync.Sema,
 	full:    sync.Sema,
 	left:    int, // the film's frames, once it is over (-1: not yet)
@@ -64,13 +64,13 @@ Join :: struct {
 }
 
 // "" or what is wrong
-record_start :: proc(g: ^Gpu, r: ^Record, c: ^Clock, target: ^eng.Image, title: string) -> string {
+record_start :: proc(r: ^Record, target: ^eng.Image, title: string) -> string {
 	if r.on do return ""
 	record_close(r)
 	r^ = {
 		size = {target.extent.width &~ 3, target.extent.height &~ 1},
 		left = -1,
-		was  = c.fixed,
+		was  = eng.fixed_step(),
 	}
 	os.make_directory("videos")
 	now := time.now()
@@ -149,7 +149,8 @@ record_start :: proc(g: ^Gpu, r: ^Record, c: ^Clock, target: ^eng.Image, title: 
 	for &b in r.slots do b = eng.buffer_create(bytes, {.TRANSFER_DST}, host = true, cached = true)
 	sync.sema_post(&r.free, SLOTS)
 	r.feeder = thread.create_and_start_with_poly_data(r, record_feed)
-	r.on, c.fixed, r.next_at = true, 1.0 / RECORD_RATE, glfw.GetTime()
+	r.on, r.next_at = true, glfw.GetTime()
+	eng.set_fixed_step(1.0 / RECORD_RATE)
 	return ""
 }
 
@@ -176,7 +177,7 @@ record_pace :: proc(r: ^Record) {
 	r.next_at = max(r.next_at, now) + 1.0 / RECORD_RATE
 }
 
-record_frame :: proc(g: ^Gpu, r: ^Record, target: ^eng.Image) {
+record_frame :: proc(r: ^Record, target: ^eng.Image) {
 	if !r.on do return
 	if r.target != target { 	// (the first, or another world's through a portal)
 		if r.target != nil {
@@ -186,30 +187,19 @@ record_frame :: proc(g: ^Gpu, r: ^Record, target: ^eng.Image) {
 		r.target = target
 		r.pass = compute_create("record_nv12", []eng.Binding{target, &r.made}, 8)
 	}
-	if r.copied[g.slot] do sync.sema_post(&r.full) // (this slot's last frame is done: frame_begin waited for it)
-	r.copied[g.slot] = true
+	slot := eng.frame_slot()
+	if r.copied[slot] do sync.sema_post(&r.full) // (this slot's last frame is done: frame_begin waited for it)
+	r.copied[slot] = true
 	sync.sema_wait(&r.free) // (ffmpeg behind: the game waits for it)
-	size := r.size
-	eng.memory_barrier(
-		g.cmd,
-		{.COPY},
-		{.TRANSFER_READ},
-		{.COMPUTE_SHADER},
-		{.SHADER_STORAGE_WRITE},
-	) // (the frame before's copy)
+	size, cmd := r.size, eng.frame_commands()
+	eng.memory_barrier(cmd, {.COPY}, {.TRANSFER_READ}, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}) // (the frame before's copy)
 	eng.compute_run(&r.pass, size.x / 4, size.y / 2, &size)
-	eng.memory_barrier(
-		g.cmd,
-		{.COMPUTE_SHADER},
-		{.SHADER_STORAGE_WRITE},
-		{.COPY},
-		{.TRANSFER_READ},
-	)
+	eng.memory_barrier(cmd, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}, {.COPY}, {.TRANSFER_READ})
 	region := vk.BufferCopy {
 		size = vk.DeviceSize(r.made.size),
 	}
-	vk.CmdCopyBuffer(g.cmd, r.made.buffer, r.slots[r.frames % SLOTS].buffer, 1, &region)
-	eng.memory_barrier(g.cmd, {.COPY}, {.TRANSFER_WRITE}, {.HOST}, {.HOST_READ})
+	vk.CmdCopyBuffer(cmd, r.made.buffer, r.slots[r.frames % SLOTS].buffer, 1, &region)
+	eng.memory_barrier(cmd, {.COPY}, {.TRANSFER_WRITE}, {.HOST}, {.HOST_READ})
 	eng.gpu_pass("record_copy")
 	r.frames += 1
 }
@@ -287,7 +277,7 @@ record_close :: proc(r: ^Record) {
 }
 
 // What to say of it. The file is whole a moment later
-record_stop :: proc(g: ^Gpu, r: ^Record, c: ^Clock) -> string {
+record_stop :: proc(r: ^Record) -> string {
 	if !r.on do return ""
 	eng.wait_idle()
 	for on in r.copied do if on do sync.sema_post(&r.full)
@@ -299,8 +289,8 @@ record_stop :: proc(g: ^Gpu, r: ^Record, c: ^Clock) -> string {
 	if r.target != nil do eng.program_destroy(&r.pass)
 	eng.buffer_destroy(&r.made)
 	for &b in r.slots do eng.buffer_destroy(&b)
-	c.fixed, r.on = r.was, false
-	c.last = glfw.GetTime()
+	r.on = false
+	eng.set_fixed_step(r.was)
 	said :=
 		fmt.tprintf("RECORDING FAILED: %s", r.path) if r.failed else fmt.tprintf("Saved %s, %.1f s", r.path, f64(r.frames) / RECORD_RATE)
 	if r.sound != nil do os.close(r.sound)

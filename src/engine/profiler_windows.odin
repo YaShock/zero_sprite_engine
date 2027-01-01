@@ -17,10 +17,16 @@ PROCESS_MEMORY_COUNTERS :: struct {
 	PeakPagefileUsage:          win.SIZE_T,
 }
 
+@(private)
+IO_COUNTERS :: struct {
+	reads, writes, others, read_bytes, write_bytes, other_bytes: u64,
+}
+
 foreign import kernel32 "system:Kernel32.lib"
 
 @(default_calling_convention = "system", private)
 foreign kernel32 {
+	GetProcessIoCounters :: proc(process: win.HANDLE, counters: ^IO_COUNTERS) -> win.BOOL ---
 	K32GetProcessMemoryInfo :: proc(process: win.HANDLE, counters: ^PROCESS_MEMORY_COUNTERS, cb: win.DWORD) -> win.BOOL ---
 }
 
@@ -52,4 +58,14 @@ read_cpu_ticks :: proc() -> int {
 @(private)
 cpu_ticks_per_second :: proc() -> int {
 	return 10_000_000
+}
+
+// Bytes read from and written to files since the start
+@(private)
+read_file_bytes :: proc() -> (read, written: int) {
+	counters: IO_COUNTERS
+	if !GetProcessIoCounters(win.GetCurrentProcess(), &counters) {
+		return
+	}
+	return int(counters.read_bytes), int(counters.write_bytes)
 }

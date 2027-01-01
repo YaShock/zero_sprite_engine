@@ -211,9 +211,8 @@ main :: proc() {
 	saved := 0
 	f12_was := false
 	last_check := time.now()
-	clock := gpu.clock_start()
 	for n := 0; gpu.frame_begin(&g, &frame); n += 1 {
-		t := f32(gpu.clock_tick(&clock))
+		t := eng.time()
 		for k in 0 ..= 4 do if glfw.GetKey(g.window, glfw.KEY_0 + i32(k)) == glfw.PRESS do mode = u32(k)
 		if time.since(last_check) > 250 * time.Millisecond { 	// the file saved again: its new values
 			last_check = time.now()
@@ -232,7 +231,7 @@ main :: proc() {
 		eng.compute_run(&pass, frame.extent.width, frame.extent.height, &push)
 		gpu.frame_end(&g, &frame)
 		if path := gpu.shot_due(n); path != "" {
-			fmt.println("shot:", path, "ok" if gpu.image_save_png(&g, &frame, path) else "FAILED")
+			fmt.println("shot:", path, "ok" if eng.image_save(&frame, path) else "FAILED")
 			break
 		}
 		f12 := glfw.GetKey(g.window, glfw.KEY_F12) == glfw.PRESS
@@ -240,7 +239,7 @@ main :: proc() {
 			os.make_directory_all("debug/preview")
 			saved += 1
 			out := fmt.tprintf("debug/preview/%d.png", saved)
-			fmt.println("saved:", out, "ok" if gpu.image_save_png(&g, &frame, out) else "FAILED")
+			fmt.println("saved:", out, "ok" if eng.image_save(&frame, out) else "FAILED")
 		}
 		f12_was = f12
 	}

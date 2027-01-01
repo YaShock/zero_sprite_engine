@@ -396,7 +396,7 @@ resolve_parts :: proc(w: ^World, c: ^eng.GpuProgram, parts: [][4]u32, push: Push
 	own := push
 	for b in parts do if b.z > b.x && b.w > b.y {
 		own.right.w, own.up.w = f32(b.x), f32(b.y)
-		eng.compute_record(w.g.cmd, c, {b.z - b.x, b.w - b.y, 1}, &own)
+		eng.compute_record(eng.frame_commands(), c, {b.z - b.x, b.w - b.y, 1}, &own)
 	}
 	eng.gpu_pass(c.name)
 }
